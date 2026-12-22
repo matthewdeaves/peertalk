@@ -2,13 +2,22 @@
  * pt_core.c -- PeerTalk core: init, shutdown, callbacks, peer management
  */
 
+/* clock_gettime under -std=c90 */
+#if defined(PT_PLATFORM_POSIX) && !defined(__APPLE__)
+#define _POSIX_C_SOURCE 200112L /* NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) */
+#endif
+
 #include "pt_internal.h"
 
 #include <stdlib.h> /* malloc, free */
 #include <string.h>
 
 #ifdef PT_PLATFORM_POSIX
-#include <time.h>       /* time() */
+#ifdef __APPLE__
+#include <mach/mach_time.h> /* clock_gettime() only exists from 10.12 */
+#else
+#include <time.h>       /* clock_gettime() */
+#endif
 #include <sys/utsname.h> /* uname() */
 #endif
 
@@ -22,10 +31,19 @@
 /* Time                                                                */
 /* ------------------------------------------------------------------ */
 
+/* Seconds from a clock nobody can set, never 0. */
 static unsigned long pt_get_time(void)
 {
-#if defined(PT_PLATFORM_POSIX)
-    return (unsigned long)time(NULL);
+#if defined(PT_PLATFORM_POSIX) && defined(__APPLE__)
+    mach_timebase_info_data_t tb;
+    mach_timebase_info(&tb);
+    /* in double: ticks * numer overflows 64 bits within minutes on PPC */
+    return (unsigned long)((double)mach_absolute_time() * tb.numer /
+                           tb.denom / 1e9) + 1;
+#elif defined(PT_PLATFORM_POSIX)
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (unsigned long)ts.tv_sec + 1;
 #elif defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
     /* TickCount() returns ticks at ~60Hz, safe at main loop time */
     return (unsigned long)(TickCount() / 60 + 1);

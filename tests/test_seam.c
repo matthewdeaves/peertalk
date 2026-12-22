@@ -28,6 +28,8 @@
 #include <sys/socket.h>  /* socketpair -- real stream for the POSIX send test */
 #include <errno.h>
 #include <sys/select.h>  /* FD_SETSIZE */
+#include <sys/time.h>  /* gettimeofday */
+#include <time.h>
 #include <sys/resource.h> /* setrlimit -- allow fds beyond FD_SETSIZE */
 #include <fcntl.h>    /* fcntl(F_GETFD) -- probe whether an fd is still open */
 
@@ -2402,6 +2404,46 @@ static void test_self_slot_removed(void)
     reset_all_peers();
 }
 
+/* The wall clock jumping forward must not drop quiet links.  This time()
+   overrides the C library's for the whole program. */
+static time_t g_wall_jump = 0;
+
+time_t time(time_t *out)
+{
+    struct timeval tv;
+    time_t t;
+    gettimeofday(&tv, NULL);
+    t = tv.tv_sec + g_wall_jump;
+    if (out) *out = t;
+    return t;
+}
+
+static void test_wall_clock_jump(void)
+{
+    PT_PlatformOps *saved;
+    PT_Peer_Internal *p;
+
+    printf("[wall_clock_jump]\n");
+    reset_all_peers();
+    saved = install_mock_ops();
+    g_script_n = g_script_cursor = 0;
+    PT_Poll((PT_Context *)g_ctx);
+    reset_recorders();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    p->ip_addr = inet_addr("10.0.0.9");
+    p->last_tcp_activity = g_ctx->current_time;
+    p->last_tcp_send = g_ctx->current_time;
+    p->last_seen = g_ctx->current_time;
+    g_ctx->peer_count = 1;
+    g_wall_jump = 3600;
+    PT_Poll((PT_Context *)g_ctx);
+    g_wall_jump = 0;
+    CHECK(p->state == PT_PEER_CONNECTED && g_disconnected == 0,
+          "link kept across a clock step");
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
 int main(void)
 {
     PT_Context *pub;
@@ -2488,6 +2530,7 @@ int main(void)
     test_multi_homed();
     test_own_address_refresh();
     test_self_slot_removed();
+    test_wall_clock_jump();
     test_restarted_peer();
     test_posix_fd_beyond_setsize();
     test_debug_send_huge_len();
