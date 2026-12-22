@@ -21,7 +21,8 @@ static size_t pt_memory_calculate_size(int max_peers, size_t tcp_recv,
     size_t per_peer;
     size_t peers_array;
 
-    per_peer = PT_PEER_METADATA + tcp_recv + tcp_send + udp_buf + reassembly;
+    per_peer = PT_PEER_METADATA + tcp_recv + tcp_send + udp_buf + reassembly +
+               PT_TXQ_SIZE(reassembly);
     peers_array = (size_t)max_peers * sizeof(PT_Peer_Internal);
     return PT_GLOBAL_OVERHEAD + peers_array + ((size_t)max_peers * per_peer);
 }
@@ -86,11 +87,14 @@ static void mac_size_from_memory(long avail,
     per_peer = sizeof(PT_Peer_Internal) + PT_PEER_METADATA +
                *out_tcp_recv + *out_tcp_send +
                *out_udp_buf + *out_reassembly +
+               PT_TXQ_SIZE(*out_reassembly) +
                PT_PLATFORM_PER_PEER_OVERHEAD;
 
     *out_max_peers = (int)(((size_t)budget - PT_GLOBAL_OVERHEAD) / per_peer);
     if (*out_max_peers < 2) *out_max_peers = 2;
-    if (*out_max_peers > 32) *out_max_peers = 32;
+    if (*out_max_peers > PT_MAC_MAX_PEERS) {
+        *out_max_peers = PT_MAC_MAX_PEERS;
+    }
 }
 #endif
 
@@ -167,6 +171,10 @@ int pt_memory_allocate(PT_Context_Internal *ctx,
         ctx->peers[i].reassembly_total = 0;
         ctx->peers[i].reassembly_received = 0;
         ptr += reassembly;
+
+        ctx->peers[i].txq = ptr;
+        ctx->peers[i].txq_size = PT_TXQ_SIZE(reassembly);
+        ptr += PT_TXQ_SIZE(reassembly);
 
         /* Skip metadata padding */
         ptr += PT_PEER_METADATA;

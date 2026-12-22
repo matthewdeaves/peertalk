@@ -45,8 +45,8 @@
 
 #define PT_DISCOVERY_INTERVAL   2   /* seconds between broadcasts */
 #define PT_DISCOVERY_TIMEOUT    15  /* seconds before peer lost */
-#define PT_TCP_TIMEOUT          60  /* seconds of TCP inactivity */
-#define PT_KEEPALIVE_INTERVAL   20  /* seconds between TCP keepalives */
+#define PT_TCP_TIMEOUT          8  /* seconds of TCP inactivity */
+#define PT_KEEPALIVE_INTERVAL   2  /* seconds between TCP keepalives */
 #define PT_CONNECT_TIMEOUT      15  /* seconds to establish TCP */
 #define PT_REASSEMBLY_TIMEOUT   5   /* seconds for chunk reassembly */
 #define PT_MESH_RETRY_INTERVAL  2   /* seconds between auto-mesh dial sweeps */
@@ -63,6 +63,11 @@
 
 /* Global overhead for memory sizing */
 #define PT_GLOBAL_OVERHEAD      1024
+/* Per-peer queue of framed reliable bytes the transport has not taken yet.
+   Holds at least one message as large as the reassembly buffer. */
+#define PT_TXQ_SIZE(reasm)      ((reasm) + (reasm) / 8 + 1024)
+#define PT_MAC_MAX_PEERS        7     /* 8 players */
+#define PT_MAX_IFACES           8     /* POSIX: local interfaces tracked */
 #define PT_PEER_METADATA        128
 
 /* Seconds elapsed since `then`, or 0 if the clock has stepped backwards.
@@ -168,7 +173,10 @@ typedef struct PT_PlatformOps {
     PT_Status (*tcp_listen)(struct PT_Context_Internal *ctx);
     PT_Status (*tcp_connect)(struct PT_Context_Internal *ctx,
                              struct PT_Peer_Internal *peer);
-    PT_Status (*tcp_send)(struct PT_Context_Internal *ctx,
+    /* Hand the transport more of a peer's byte stream.  Never blocks.
+       Returns how many bytes it took (0..len; it owns those now) or -1 if
+       the connection is broken.  Core keeps the rest and offers it again. */
+    long      (*tcp_send)(struct PT_Context_Internal *ctx,
                           struct PT_Peer_Internal *peer,
                           const void *data, size_t len);
     void      (*tcp_disconnect)(struct PT_Context_Internal *ctx,
@@ -244,6 +252,14 @@ typedef struct PT_Peer_Internal {
     unsigned char *udp_buf;
     size_t         udp_buf_size;
 
+    /* Outbound reliable queue (ring).  tx_failed: the link can no longer
+       keep its delivery promise; PT_Poll disconnects the peer. */
+    unsigned char *txq;
+    size_t         txq_size;
+    size_t         txq_head;
+    size_t         txq_len;
+    int            tx_failed;
+
     unsigned char *reassembly_buf;
     size_t         reassembly_buf_size;
     unsigned char  reassembly_type;
@@ -263,6 +279,12 @@ typedef struct PT_Peer_Internal {
 typedef struct PT_Context_Internal {
     char          name[PT_NAME_MAX + 1];
     unsigned long local_ip;         /* network byte order */
+
+    /* Every address of this host and its netmask (POSIX fills these;
+       empty on Classic, where local_ip is the only one). */
+    unsigned long own_ip[PT_MAX_IFACES];
+    unsigned long own_mask[PT_MAX_IFACES];
+    int           own_count;
 
     /* Platform abstraction */
     PT_PlatformOps *platform_ops;
@@ -301,6 +323,13 @@ typedef struct PT_Context_Internal {
        68k stack overflow on Mac SE with ~8KB stack) */
     unsigned char udp_send_buf[PT_UDP_MTU_SAFE + PT_UDP_HEADER_SIZE];
 
+    /* Inbound PT_FAST payloads are handed to callbacks from here: they sit
+       at an odd offset in the datagram, which faults a 68000. */
+    union {
+        long          align;
+        unsigned char b[PT_UDP_MTU_SAFE];
+    } udp_rx;
+
     /* Debug broadcast (Option C: network pipe, no clog coupling) */
     unsigned short debug_port;       /* 0 = disabled */
     char           debug_prefix[52]; /* "[name@255.255.255.255] " + NUL */
@@ -328,6 +357,9 @@ void      pt_discovery_receive(PT_Context_Internal *ctx,
 void      pt_discovery_check_timeouts(PT_Context_Internal *ctx);
 
 /* pt_messaging.c */
+void      pt_txq_flush(PT_Context_Internal *ctx, PT_Peer_Internal *peer);
+void      pt_messaging_send_goodbye(PT_Context_Internal *ctx,
+                                    PT_Peer_Internal *peer);
 void      pt_messaging_send_keepalive(PT_Context_Internal *ctx,
                                       PT_Peer_Internal *peer);
 void      pt_messaging_process_tcp_data(PT_Context_Internal *ctx,
@@ -340,6 +372,9 @@ void      pt_messaging_check_reassembly_timeouts(PT_Context_Internal *ctx);
 /* pt_core.c */
 void      pt_format_ip(unsigned long ip, char *buf);
 int       pt_ip_cmp(unsigned long a, unsigned long b);
+/* The local address a peer at peer_ip sees us as. */
+unsigned long pt_local_ip_for(const PT_Context_Internal *ctx,
+                              unsigned long peer_ip);
 void      pt_fire_error(PT_Context_Internal *ctx,
                         PT_Peer_Internal *peer,
                         PT_Status err, const char *desc);

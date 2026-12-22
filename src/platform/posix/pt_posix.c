@@ -353,35 +353,23 @@ static PT_Status posix_tcp_connect(PT_Context_Internal *ctx,
     return PT_OK;
 }
 
-static PT_Status posix_tcp_send(PT_Context_Internal *ctx,
-                                PT_Peer_Internal *peer,
-                                const void *data, size_t len)
+static long posix_tcp_send(PT_Context_Internal *ctx,
+                           PT_Peer_Internal *peer,
+                           const void *data, size_t len)
 {
-    size_t total = 0;
+    ssize_t sent;
 
     (void)ctx;
 
-    if (peer->platform_peer.tcp_fd < 0) return PT_ERR_NOT_CONNECTED;
+    if (peer->platform_peer.tcp_fd < 0) return -1;
 
-    while (total < len) {
-        ssize_t sent = send(peer->platform_peer.tcp_fd,
-                    (const char *)data + total,
-                    len - total, MSG_NOSIGNAL);
-        if (sent < 0) {
-            if (errno == EINTR) continue;
-            break;   /* EAGAIN (buffer full) or a hard error */
-        }
-        total += (size_t)sent;
-    }
+    do {
+        sent = send(peer->platform_peer.tcp_fd, data, len, MSG_NOSIGNAL);
+    } while (sent < 0 && errno == EINTR);
 
-    if (total == len) return PT_OK;
-
-    /* A partial write leaves a truncated frame on the wire and every later
-     * frame would be mis-parsed.  Fail the connection (the partner sees EOF,
-     * our next poll reports it closed) instead of letting the stream
-     * desync.  Nothing written (total == 0) leaves the stream intact. */
-    if (total > 0) shutdown(peer->platform_peer.tcp_fd, SHUT_RDWR);
-    return PT_ERR_SEND_FAILED;
+    if (sent >= 0) return (long)sent;
+    if (errno == EAGAIN || errno == EWOULDBLOCK || errno == ENOBUFS) return 0;
+    return -1;
 }
 
 static void posix_tcp_disconnect(PT_Context_Internal *ctx,

@@ -61,9 +61,10 @@ static int                 g_disconnect_calls;   /* backend tcp_disconnect */
 static int                 g_connect_calls;       /* backend tcp_connect */
 static int                 g_errors;              /* on_error fired count */
 static int                 g_tcp_sends;           /* mock tcp_send call count */
-static int                 g_tcp_send_fail_at;    /* 1-based call to fail at; 0=never */
+static int                 g_tcp_send_fail;       /* mock link is broken */
+static long                g_tcp_window = -1;     /* bytes it still takes */
 static size_t              g_tcp_last_frame_len;  /* len passed to last tcp_send */
-static unsigned char       g_tcp_last_frame[8];   /* first bytes (header) of it */
+static unsigned char       g_tcp_last_frame[128];   /* first bytes (header) of it */
 static int                 g_discovered;          /* on_peer_discovered count */
 static int                 g_lost;                /* on_peer_lost count */
 static int                 g_udp_broadcasts;      /* mock udp_broadcast calls */
@@ -137,7 +138,8 @@ static void reset_recorders(void)
     g_connect_calls = 0;
     g_errors = 0;
     g_tcp_sends = 0;
-    g_tcp_send_fail_at = 0;
+    g_tcp_send_fail = 0;
+    g_tcp_window = -1;
     g_tcp_last_frame_len = 0;
     memset(g_tcp_last_frame, 0, sizeof(g_tcp_last_frame));
     g_discovered = 0;
@@ -355,21 +357,22 @@ static PT_Status mock_udp_send(PT_Context_Internal *c,
                                unsigned short p, const void *d, size_t l)
 { (void)c; (void)pe; (void)p; (void)d; (void)l; return PT_OK; }
 
-/* Counts calls and captures each frame's header so tests can assert what
-   was sent (keepalive frames, chunk seq/total).  Set g_tcp_send_fail_at to
-   a 1-based call index to make that call (and any after it) fail -- used to
-   test send-error propagation and chunked-send abort. */
-static PT_Status mock_tcp_send(PT_Context_Internal *c, PT_Peer_Internal *pe,
-                               const void *d, size_t l)
+/* Counts calls and captures the bytes of the last one so tests can assert
+   what was sent (keepalive frames, chunk seq/total).  g_tcp_window limits
+   how much is taken (-1 = all); g_tcp_send_fail makes the link broken. */
+static long mock_tcp_send(PT_Context_Internal *c, PT_Peer_Internal *pe,
+                          const void *d, size_t l)
 {
-    size_t n = l < sizeof(g_tcp_last_frame) ? l : sizeof(g_tcp_last_frame);
+    size_t n;
     (void)c; (void)pe;
     g_tcp_sends++;
+    if (g_tcp_send_fail) return -1;
+    if (g_tcp_window >= 0 && (long)l > g_tcp_window) l = (size_t)g_tcp_window;
+    if (g_tcp_window >= 0) g_tcp_window -= (long)l;
+    n = l < sizeof(g_tcp_last_frame) ? l : sizeof(g_tcp_last_frame);
     g_tcp_last_frame_len = l;
     memcpy(g_tcp_last_frame, d, n);
-    if (g_tcp_send_fail_at != 0 && g_tcp_sends >= g_tcp_send_fail_at)
-        return PT_ERR_SEND_FAILED;
-    return PT_OK;
+    return (long)l;
 }
 
 static void mock_tcp_disconnect(PT_Context_Internal *c, PT_Peer_Internal *pe)
@@ -1648,6 +1651,7 @@ static void ip_view(unsigned long local, unsigned long remote, int *init,
     p->inbound = 0;
     p->platform_peer.tcp_fd = 7;
     g_ctx->peer_count = 1;
+    p->last_tcp_activity = g_ctx->current_time; /* a live link */
     *init = PT_ShouldInitiate((PT_Context *)g_ctx, (PT_Peer *)p) ? 1 : 0;
     *rself = PT_GetPeerRank((PT_Context *)g_ctx, NULL);
     *rpeer = PT_GetPeerRank((PT_Context *)g_ctx, (PT_Peer *)p);
@@ -1913,43 +1917,34 @@ static void test_peer_timeouts(void)
 /* POSIX backend: partial TCP send                                      */
 /* ------------------------------------------------------------------ */
 
-/* If send() stalls part-way through a frame the wire holds a truncated
-   frame; any later frame would be mis-parsed by the receiver.  The backend
-   must fail the connection (the partner sees EOF) rather than return an
-   error and leave the stream open to desync. */
-static void test_posix_partial_send_fails_connection(void)
+/* A send() that stalls part-way reports how far it got, so the core can
+   resume there; a broken socket reports -1.  Neither may leave the core
+   guessing where the stream stands. */
+static void test_posix_partial_send_reports_count(void)
 {
     static unsigned char big[1 << 20];
-    unsigned char sink[65536];
     PT_Peer_Internal *p = fresh_peer(PT_PEER_CONNECTED);
     PT_PlatformOps *posix = posix_get_ops();
     int sv[2];
-    ssize_t n;
-    PT_Status st;
-    int saw_eof = 0, i;
+    long took;
 
-    printf("[posix_partial_send_fails_connection]\n");
+    printf("[posix_partial_send_reports_count]\n");
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) {
         CHECK(0, "socketpair");
         return;
     }
     fcntl(sv[0], F_SETFL, fcntl(sv[0], F_GETFL, 0) | O_NONBLOCK);
-    fcntl(sv[1], F_SETFL, fcntl(sv[1], F_GETFL, 0) | O_NONBLOCK);
     p->platform_peer.tcp_fd = sv[0];
 
-    st = posix->tcp_send(g_ctx, p, big, sizeof(big));
-    CHECK(st == PT_ERR_SEND_FAILED, "oversized send reports failure");
-
-    /* Drain what made it onto the wire, then look for EOF. */
-    for (i = 0; i < 1000 && !saw_eof; i++) {
-        n = recv(sv[1], sink, sizeof(sink), 0);
-        if (n == 0) saw_eof = 1;
-        else if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) break;
-    }
-    CHECK(saw_eof, "partner sees EOF (connection failed, not left desynced)");
+    took = posix->tcp_send(g_ctx, p, big, sizeof(big));
+    CHECK(took > 0 && took < (long)sizeof(big), "partial count returned");
+    took = posix->tcp_send(g_ctx, p, big, sizeof(big));
+    CHECK(took == 0, "full buffer takes nothing");
+    close(sv[1]);
+    took = posix->tcp_send(g_ctx, p, big, sizeof(big));
+    CHECK(took == -1, "broken link reported");
 
     close(sv[0]);
-    close(sv[1]);
     p->platform_peer.tcp_fd = -1;
 }
 
@@ -2240,45 +2235,55 @@ static void test_send_error_paths(void)
     g_ctx->message_types[TCP_TYPE] = PT_RELIABLE;
     orig_size = g_ctx->peers[0].tcp_send_size;
 
-    /* --- single-frame send failure propagates, timer untouched --- */
+    /* --- broken link propagates, timer untouched, peer reported --- */
     reset_all_peers();
     reset_recorders();
     p = &g_ctx->peers[0];
     p->in_use = 1;
     p->state = PT_PEER_CONNECTED;
+    pt_peer_reset_rx(p);
     p->last_tcp_send = 5;
-    g_tcp_send_fail_at = 1;             /* first (only) send fails */
+    g_tcp_send_fail = 1;
     st = PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, TCP_TYPE, "hi", 2);
-    CHECK(st == PT_ERR_SEND_FAILED, "single send: failure propagated");
-    CHECK(g_tcp_sends == 1, "single send: exactly one attempt");
+    CHECK(st == PT_ERR_SEND_FAILED, "broken link: failure propagated");
+    CHECK(g_tcp_sends == 1, "broken link: exactly one attempt");
     CHECK(p->last_tcp_send == 5,
-          "single send: last_tcp_send NOT advanced on failure");
+          "broken link: last_tcp_send NOT advanced on failure");
+    PT_Poll((PT_Context *)g_ctx);
+    CHECK(p->state == PT_PEER_DISCONNECTED && g_disconnected == 1,
+          "broken link: peer reported disconnected");
 
-    /* --- chunked send aborts at the failing chunk --- */
+    /* --- a transport that takes part is offered the rest, in order --- */
     reset_all_peers();
     reset_recorders();
     p = &g_ctx->peers[0];
     p->in_use = 1;
     p->state = PT_PEER_CONNECTED;
+    pt_peer_reset_rx(p);
+    g_tcp_window = 3;
+    st = PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, TCP_TYPE, big, 10);
+    CHECK(st == PT_OK, "partial: accepted");
+    CHECK(p->txq_len == 11, "partial: remainder queued");
+    g_tcp_window = -1;
+    pt_txq_flush(g_ctx, p);
+    CHECK(p->txq_len == 0 && g_tcp_last_frame_len == 11 &&
+          g_tcp_last_frame[0] == 0, "partial: remainder sent");
+
+    /* --- chunked send: all chunks queued, CHUNK flag + total set --- */
+    reset_all_peers();
+    reset_recorders();
+    p = &g_ctx->peers[0];
+    p->in_use = 1;
+    p->state = PT_PEER_CONNECTED;
+    pt_peer_reset_rx(p);
     p->tcp_send_size = 20;             /* max_chunk_payload = 12 -> 3 chunks/30B */
-    g_tcp_send_fail_at = 2;            /* second chunk fails */
-    st = PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, TCP_TYPE, big, 30);
-    CHECK(st == PT_ERR_SEND_FAILED, "chunked: failure propagated");
-    CHECK(g_tcp_sends == 2, "chunked: aborted at failing chunk (no 3rd send)");
-
-    /* --- chunked send success: all chunks sent, CHUNK flag + total set --- */
-    reset_all_peers();
-    reset_recorders();
-    p = &g_ctx->peers[0];
-    p->in_use = 1;
-    p->state = PT_PEER_CONNECTED;
-    p->tcp_send_size = 20;
     st = PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, TCP_TYPE, big, 30);
     CHECK(st == PT_OK, "chunked ok: PT_Send succeeded");
-    CHECK(g_tcp_sends == 3, "chunked ok: 3 chunks for 30 bytes @ 12/chunk");
-    CHECK((g_tcp_last_frame[3] & PT_CHUNK_FLAG) != 0,
+    CHECK(g_tcp_last_frame_len == 3 * PT_TCP_CHUNK_HEADER + 30,
+          "chunked ok: 3 chunks for 30 bytes @ 12/chunk");
+    CHECK((g_tcp_last_frame[43] & PT_CHUNK_FLAG) != 0,
           "chunked ok: last frame carries the CHUNK flag");
-    CHECK(g_tcp_last_frame[7] == 3, "chunked ok: total-chunks field == 3");
+    CHECK(g_tcp_last_frame[47] == 3, "chunked ok: total-chunks field == 3");
 
     g_ctx->peers[0].tcp_send_size = orig_size;
     g_ctx->message_types[TCP_TYPE] = PT_FAST;
@@ -2372,7 +2377,7 @@ int main(void)
     test_peer_timeouts();
 
     /* POSIX backend */
-    test_posix_partial_send_fails_connection();
+    test_posix_partial_send_reports_count();
     test_posix_fd_beyond_setsize();
     test_debug_send_huge_len();
 

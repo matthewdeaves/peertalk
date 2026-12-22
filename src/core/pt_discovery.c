@@ -86,6 +86,12 @@ void pt_discovery_receive(PT_Context_Internal *ctx,
 
     /* Filter own IP */
     if (source_ip == ctx->local_ip) return;
+    {
+        int i;
+        for (i = 0; i < ctx->own_count; i++) {
+            if (source_ip == ctx->own_ip[i]) return;
+        }
+    }
 
     /* Handle leave packet — immediately remove peer */
     if (pkt[5] == PT_DISCOVERY_FLAG_LEAVE) {
