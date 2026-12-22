@@ -21,6 +21,13 @@
 #include <arpa/inet.h>
 #include <net/if.h>
 #include <ifaddrs.h>
+#include <sys/utsname.h>  /* uname() */
+#ifdef __APPLE__
+#include <mach/mach_time.h> /* clock_gettime() only exists from 10.12 */
+#else
+#include <time.h>         /* clock_gettime() */
+#endif
+#include <stdlib.h>       /* malloc, free */
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
@@ -76,6 +83,64 @@ typedef struct {
 #define UDP_DRAIN_MAX 32 /* datagrams per socket per poll */
 
 static PosixState g_posix;
+
+/* ------------------------------------------------------------------ */
+/* Platform layer: heap, sizing, clock                                 */
+/* ------------------------------------------------------------------ */
+
+void pt_platform_prepare(void)
+{
+}
+
+void pt_platform_sizes(PT_Sizes *s)
+{
+    (void)s; /* memory is plentiful: core's defaults stand */
+}
+
+void *pt_sys_alloc(size_t n)
+{
+    void *p = malloc(n);
+    if (p) memset(p, 0, n);
+    return p;
+}
+
+void pt_sys_free(void *p)
+{
+    free(p);
+}
+
+/* From a clock nobody can set. */
+unsigned long pt_platform_time(void)
+{
+#ifdef __APPLE__
+    mach_timebase_info_data_t tb;
+    mach_timebase_info(&tb);
+    /* in double: ticks * numer overflows 64 bits within minutes on PPC */
+    return (unsigned long)((double)mach_absolute_time() * tb.numer /
+                           tb.denom / 1e9) + 1;
+#else
+    /* On failure keep the last reading: timers stand still, so nothing
+       times out on a clock that cannot be read. */
+    static time_t last;
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) last = ts.tv_sec;
+    return (unsigned long)last + 1;
+#endif
+}
+
+void pt_platform_log_info(void)
+{
+    struct utsname u;
+    if (uname(&u) == 0) {
+        CLOG_INFO("Platform: %s %s %s", u.sysname, u.release, u.machine);
+    }
+    CLOG_INFO("Backend: POSIX");
+}
+
+void pt_platform_peer_clear(PT_PlatformPeer *p)
+{
+    p->tcp_fd = -1;
+}
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */

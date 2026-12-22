@@ -8,159 +8,25 @@
 
 #include "pt_internal.h"
 
-#include <stdlib.h> /* malloc, free */
-
-#if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
-#include <Memory.h>
-#endif
-
-/* Zeroed memory from the system, for PT_Init only. */
-void *pt_sys_alloc(size_t n)
+/* One block: the peers array, then each peer's buffers. */
+int pt_memory_allocate(PT_Context_Internal *ctx)
 {
-#if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
-    return NewPtrClear((Size)n);
-#else
-    void *p = malloc(n);
-    if (p) memset(p, 0, n);
-    return p;
-#endif
-}
-
-void pt_sys_free(void *p)
-{
-#if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
-    DisposePtr((Ptr)p);
-#else
-    free(p);
-#endif
-}
-
-/* Mark a peer as having no transport. */
-void pt_platform_peer_clear(PT_PlatformPeer *p)
-{
-#if defined(PT_PLATFORM_POSIX)
-    p->tcp_fd = -1;
-#elif defined(PT_PLATFORM_MACTCP)
-    p->tcp_stream = NULL;
-#elif defined(PT_PLATFORM_OT)
-    p->endpoint = NULL;
-#endif
-}
-
-static size_t pt_memory_calculate_size(int max_peers, size_t tcp_recv,
-                                       size_t tcp_send, size_t backlog)
-{
-    size_t per_peer;
-    size_t peers_array;
-
-    per_peer = PT_PEER_METADATA + tcp_recv + tcp_send + PT_MAX_MESSAGE_SIZE +
-               PT_TXQ_SIZE(backlog);
-    peers_array = (size_t)max_peers * sizeof(PT_Peer_Internal);
-    return PT_GLOBAL_OVERHEAD + peers_array + ((size_t)max_peers * per_peer);
-}
-
-/* Classic Mac: determine buffer sizes from available memory */
-#if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
-
-/*
- * Platform buffer overhead: memory allocated by the network stack
- * per TCP stream/endpoint, plus fixed UDP overhead. These allocations
- * happen inside platform init (via TCPCreate/OTOpenEndpoint) and
- * must be accounted for in the FreeMem() budget. (R15)
- *
- * MacTCP: ~8 KB per TCP stream buffer; UDP memory is in the system heap,
- *         with this much kept for when it cannot be
- * OT:     ~4 KB per TCP endpoint + 4 KB per UDP endpoint (x2 UDP)
- */
-#if defined(PT_PLATFORM_MACTCP)
-#define PT_PLATFORM_PER_PEER_OVERHEAD  8192  /* per TCP stream */
-#define PT_PLATFORM_FIXED_OVERHEAD     4096
-#else /* PT_PLATFORM_OT */
-#define PT_PLATFORM_PER_PEER_OVERHEAD  4096  /* per TCP endpoint */
-#define PT_PLATFORM_FIXED_OVERHEAD     8192  /* 2 UDP endpoints x 4 KB */
-#endif
-
-/* Left free per peer when choosing how many fit, so that the peer count for a
-   given FreeMem() stays what it has been. */
-#define PT_MAC_PEER_HEADROOM 512
-
-static void mac_size_from_memory(long avail,
-                                 int *out_max_peers,
-                                 size_t *out_tcp_recv,
-                                 size_t *out_tcp_send,
-                                 size_t *out_backlog)
-{
-    size_t per_peer;
-    long budget;
-
-    if (avail >= 8L * 1024L * 1024L) {
-        /* 8 MB+ free: generous sizing */
-        *out_tcp_recv = 8192;
-        *out_tcp_send = 4096;
-        *out_backlog = 65536;
-    } else if (avail >= 2L * 1024L * 1024L) {
-        /* 2-8 MB free: medium sizing */
-        *out_tcp_recv = 4100;
-        *out_tcp_send = 2048;
-        *out_backlog = 16384;
-    } else {
-        /* < 2 MB free: conservative sizing.
-         * tcp_recv must be >= 4100 to hold a complete chunk frame from
-         * a POSIX sender (tcp_send_size=4096) plus partial next header.
-         * Without this, chunked messages from POSIX peers time out. (R21) */
-        *out_tcp_recv = 4100;
-        *out_tcp_send = 1024;
-        *out_backlog = 4096;
-    }
-
-    /* Subtract fixed platform overhead from available budget */
-    budget = avail - PT_PLATFORM_FIXED_OVERHEAD;
-    if (budget < (long)PT_GLOBAL_OVERHEAD) budget = (long)PT_GLOBAL_OVERHEAD + 1;
-
-    /* Include platform per-peer overhead in the per-peer cost */
-    per_peer = sizeof(PT_Peer_Internal) + PT_PEER_METADATA +
-               *out_tcp_recv + *out_tcp_send +
-               PT_MAC_PEER_HEADROOM + PT_MAX_MESSAGE_SIZE +
-               PT_TXQ_SIZE(*out_backlog) +
-               PT_PLATFORM_PER_PEER_OVERHEAD;
-
-    *out_max_peers = (int)(((size_t)budget - PT_GLOBAL_OVERHEAD) / per_peer);
-    if (*out_max_peers < 2) *out_max_peers = 2;
-    if (*out_max_peers > PT_MAC_MAX_PEERS) {
-        *out_max_peers = PT_MAC_MAX_PEERS;
-    }
-}
-#endif
-
-int pt_memory_allocate(PT_Context_Internal *ctx,
-                       int max_peers, size_t tcp_recv,
-                       size_t tcp_send, size_t backlog)
-{
+    PT_Sizes sz;
     size_t total;
     unsigned char *block;
     unsigned char *ptr;
     int i;
 
-#if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
-    /* MaxApplZone/MoreMasters already called in PT_Init (R17).
-     * Safe to call FreeMem() here — heap is fully extended. */
+    sz.max_peers = PT_DEFAULT_MAX_PEERS;
+    sz.tcp_recv = PT_DEFAULT_TCP_RECV;
+    sz.tcp_send = PT_DEFAULT_TCP_SEND;
+    sz.send_buf = 0;
+    sz.backlog = PT_DEFAULT_BACKLOG;
+    pt_platform_sizes(&sz);
 
-    /* Override caller's defaults with sizes based on FreeMem() */
-    {
-        long free_mem = FreeMem();
-        long avail = (free_mem * 3) / 4; /* use 75% conservatively */
-        CLOG_INFO("FreeMem() = %ld, using %ld for PeerTalk", free_mem, avail);
-        mac_size_from_memory(avail, &max_peers, &tcp_recv,
-                             &tcp_send, &backlog);
-        CLOG_INFO("Mac sizing: %d peers, tcp_recv=%lu, tcp_send=%lu, "
-                  "backlog=%lu",
-                  max_peers, (unsigned long)tcp_recv,
-                  (unsigned long)tcp_send, (unsigned long)backlog);
-    }
-#endif
-
-    total = pt_memory_calculate_size(max_peers, tcp_recv, tcp_send,
-                                     backlog);
+    total = (size_t)sz.max_peers *
+            (sizeof(PT_Peer_Internal) + sz.tcp_recv + sz.send_buf +
+             PT_MAX_MESSAGE_SIZE + PT_TXQ_SIZE(sz.backlog));
 
     block = (unsigned char *)pt_sys_alloc(total);
     if (!block) {
@@ -169,26 +35,22 @@ int pt_memory_allocate(PT_Context_Internal *ctx,
 
     ctx->memory_block = block;
     ctx->memory_size = total;
-    ctx->max_peers = max_peers;
+    ctx->max_peers = sz.max_peers;
+    ctx->peers = (PT_Peer_Internal *)block;
+    ptr = block + (size_t)sz.max_peers * sizeof(PT_Peer_Internal);
 
-    /* Carve peers array from the front of the block (after global overhead) */
-    ptr = block + PT_GLOBAL_OVERHEAD;
-    ctx->peers = (PT_Peer_Internal *)ptr;
-    ptr += (size_t)max_peers * sizeof(PT_Peer_Internal);
-
-    /* Assign per-peer buffers from the rest of the contiguous block */
-    for (i = 0; i < max_peers; i++) {
+    for (i = 0; i < sz.max_peers; i++) {
         ctx->peers[i].in_use = 0;
         ctx->peers[i].state = PT_PEER_DISCONNECTED;
 
         ctx->peers[i].tcp_recv_buf = ptr;
-        ctx->peers[i].tcp_recv_size = tcp_recv;
+        ctx->peers[i].tcp_recv_size = sz.tcp_recv;
         ctx->peers[i].tcp_recv_len = 0;
-        ptr += tcp_recv;
+        ptr += sz.tcp_recv;
 
-        ctx->peers[i].tcp_send_buf = ptr;
-        ctx->peers[i].tcp_send_size = tcp_send;
-        ptr += tcp_send;
+        ctx->peers[i].tcp_send_buf = sz.send_buf ? ptr : NULL;
+        ctx->peers[i].tcp_send_size = sz.tcp_send;
+        ptr += sz.send_buf;
 
         ctx->peers[i].reassembly_buf = ptr;
         ctx->peers[i].reassembly_buf_size = PT_MAX_MESSAGE_SIZE;
@@ -197,11 +59,8 @@ int pt_memory_allocate(PT_Context_Internal *ctx,
         ptr += PT_MAX_MESSAGE_SIZE;
 
         ctx->peers[i].txq = ptr;
-        ctx->peers[i].txq_size = PT_TXQ_SIZE(backlog);
-        ptr += PT_TXQ_SIZE(backlog);
-
-        /* Skip metadata padding */
-        ptr += PT_PEER_METADATA;
+        ctx->peers[i].txq_size = PT_TXQ_SIZE(sz.backlog);
+        ptr += PT_TXQ_SIZE(sz.backlog);
 
         pt_platform_peer_clear(&ctx->peers[i].platform_peer);
     }

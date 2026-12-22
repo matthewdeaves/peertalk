@@ -40,10 +40,10 @@ cppcheck "${common[@]}" --platform=unix64 -DPT_PLATFORM_POSIX \
 
 echo "== MacTCP (68k/PPC) =="
 cppcheck "${common[@]}" --platform=unix32 -DPT_PLATFORM_MACTCP \
-    "$repo/src/platform/mactcp/pt_mactcp.c"
+    "$repo/src/platform/mactcp/pt_mactcp.c" "$repo/src/platform/mac/pt_mac_system.c"
 
 echo "== Open Transport (PPC/68k) =="
 cppcheck "${common[@]}" --platform=unix32 -DPT_PLATFORM_OT \
-    "$repo/src/platform/opentransport/pt_ot.c"
+    "$repo/src/platform/opentransport/pt_ot.c" "$repo/src/platform/mac/pt_mac_system.c"
 
 echo "cppcheck: clean (no un-suppressed findings)"

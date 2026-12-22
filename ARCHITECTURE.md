@@ -76,6 +76,10 @@ graph LR
 
 ## Platform Backends
 
+Besides moving bytes, each platform supplies the heap, buffer sizing and
+clock: `pt_posix.c`, and `mac/pt_mac_system.c` shared by MacTCP and Open
+Transport. The core has no platform branches (`tools/check-layers.sh`).
+
 ```mermaid
 graph TB
     subgraph POSIX ["POSIX"]

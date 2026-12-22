@@ -2,96 +2,9 @@
  * pt_core.c -- PeerTalk core: init, shutdown, callbacks, peer management
  */
 
-/* clock_gettime under -std=c90 */
-#if defined(PT_PLATFORM_POSIX) && !defined(__APPLE__)
-#define _POSIX_C_SOURCE 200112L /* NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) */
-#endif
-
 #include "pt_internal.h"
 
 #include <string.h>
-
-#ifdef PT_PLATFORM_POSIX
-#ifdef __APPLE__
-#include <mach/mach_time.h> /* clock_gettime() only exists from 10.12 */
-#else
-#include <time.h>       /* clock_gettime() */
-#endif
-#include <sys/utsname.h> /* uname() */
-#endif
-
-#if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
-#include <Events.h>
-#include <Memory.h>
-#include <Gestalt.h>
-#endif
-
-/* ------------------------------------------------------------------ */
-/* Time                                                                */
-/* ------------------------------------------------------------------ */
-
-/* Seconds from a clock nobody can set, never 0. */
-static unsigned long pt_get_time(void)
-{
-#if defined(PT_PLATFORM_POSIX) && defined(__APPLE__)
-    mach_timebase_info_data_t tb;
-    mach_timebase_info(&tb);
-    /* in double: ticks * numer overflows 64 bits within minutes on PPC */
-    return (unsigned long)((double)mach_absolute_time() * tb.numer /
-                           tb.denom / 1e9) + 1;
-#elif defined(PT_PLATFORM_POSIX)
-    /* On failure keep the last reading: timers stand still, so nothing
-       times out on a clock that cannot be read. */
-    static time_t last;
-    struct timespec ts;
-    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) last = ts.tv_sec;
-    return (unsigned long)last + 1;
-#elif defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
-    /* TickCount() returns ticks at ~60Hz, safe at main loop time */
-    return (unsigned long)(TickCount() / 60 + 1);
-#else
-    return 0;
-#endif
-}
-
-/* ------------------------------------------------------------------ */
-/* Platform identification (R24)                                       */
-/* ------------------------------------------------------------------ */
-
-static void pt_log_platform_info(void)
-{
-#if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
-    /* Gestalt with predefined selectors is Table B-3 safe */
-    long machine_type = 0;
-    long proc_type = 0;
-    long sys_ver = 0;
-
-    if (Gestalt(gestaltMachineType, &machine_type) != noErr)
-        machine_type = -1;
-    if (Gestalt(gestaltProcessorType, &proc_type) != noErr)
-        proc_type = -1;
-    if (Gestalt(gestaltSystemVersion, &sys_ver) != noErr)
-        sys_ver = 0;
-
-    CLOG_INFO("Platform: machine=%ld, cpu=%ld, system=%lx",
-              machine_type, proc_type, sys_ver);
-#if defined(PT_PLATFORM_MACTCP)
-    CLOG_INFO("Backend: MacTCP");
-#else
-    CLOG_INFO("Backend: Open Transport");
-#endif
-
-#elif defined(PT_PLATFORM_POSIX)
-    {
-        struct utsname u;
-        if (uname(&u) == 0) {
-            CLOG_INFO("Platform: %s %s %s", u.sysname, u.release,
-                      u.machine);
-        }
-        CLOG_INFO("Backend: POSIX");
-    }
-#endif
-}
 
 /* ------------------------------------------------------------------ */
 /* IP formatting                                                       */
@@ -492,22 +405,7 @@ PT_Status PT_Init(PT_Context **out_ctx, const char *name)
         namelen = strlen(name);
     }
 
-#if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
-#if !TARGET_API_MAC_CARBON
-    /* Extend heap BEFORE any allocation (R17).
-     * Must be the first Memory Manager call in the application.
-     * Without this, the heap stays at SIZE resource minimum and
-     * NewPtrClear below will fail or leave no room for buffers.
-     * Carbon (OS X): the classic application heap model doesn't apply and
-     * MaxApplZone/MoreMasters aren't provided -- the OS X allocator backs
-     * NewPtrClear directly. */
-    MaxApplZone();
-    MoreMasters();
-    MoreMasters();
-    MoreMasters();
-    MoreMasters();
-#endif
-#endif
+    pt_platform_prepare();
 
     ctx = (PT_Context_Internal *)pt_sys_alloc(sizeof(PT_Context_Internal));
     if (!ctx) return PT_ERR_INIT;
@@ -523,10 +421,8 @@ PT_Status PT_Init(PT_Context **out_ctx, const char *name)
         }
     }
 
-    /* Allocate memory (Classic Mac overrides sizes via FreeMem) */
-    if (pt_memory_allocate(ctx, PT_DEFAULT_MAX_PEERS,
-                           PT_DEFAULT_TCP_RECV, PT_DEFAULT_TCP_SEND,
-                           PT_DEFAULT_BACKLOG) != 0) {
+    /* The platform may size these from the memory it has. */
+    if (pt_memory_allocate(ctx) != 0) {
         pt_sys_free(ctx);
         return PT_ERR_INIT;
     }
@@ -540,9 +436,9 @@ PT_Status PT_Init(PT_Context **out_ctx, const char *name)
         return status;
     }
 
-    ctx->current_time = pt_get_time();
+    ctx->current_time = pt_platform_time();
 
-    pt_log_platform_info();
+    pt_platform_log_info();
     CLOG_INFO("PeerTalk initialized: name='%s', max_peers=%d",
               ctx->name, ctx->max_peers);
 
@@ -890,7 +786,7 @@ void PT_Poll(PT_Context *pub_ctx)
     if (!ctx) return;
 
     pt_api_enter(ctx);
-    ctx->current_time = pt_get_time();
+    ctx->current_time = pt_platform_time();
 
     /* Discovery broadcast timer */
     if (ctx->discovery_active &&

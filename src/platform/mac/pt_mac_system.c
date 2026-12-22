@@ -1,0 +1,130 @@
+/*
+ * pt_mac_system.c -- the Classic Mac and Carbon platform layer: heap, buffer
+ * sizing and clock, shared by the MacTCP and Open Transport backends.
+ */
+
+#include "pt_internal.h"
+
+#include <Events.h>
+#include <Gestalt.h>
+#include <Memory.h>
+
+/* Memory the network stack takes for each TCP stream or endpoint, and for
+   the two UDP ones, out of what FreeMem() reported (R15).  MacTCP: ~8 KB per
+   stream; UDP memory is in the system heap, with this much kept for when it
+   cannot be.  OT: ~4 KB per endpoint. */
+#if defined(PT_PLATFORM_MACTCP)
+#define PT_STACK_PER_PEER   8192
+#define PT_STACK_FIXED      4096
+#else
+#define PT_STACK_PER_PEER   4096
+#define PT_STACK_FIXED      8192
+#endif
+
+/* Left free per peer when choosing how many fit. */
+#define PT_MAC_PEER_HEADROOM 640
+
+void pt_platform_prepare(void)
+{
+#if !TARGET_API_MAC_CARBON
+    /* Extend the heap before any allocation (R17): without this it stays at
+       the SIZE resource minimum.  Carbon (OS X) has no such heap model. */
+    MaxApplZone();
+    MoreMasters();
+    MoreMasters();
+    MoreMasters();
+    MoreMasters();
+#endif
+}
+
+void pt_platform_sizes(PT_Sizes *s)
+{
+    long free_mem = FreeMem();
+    long avail = (free_mem * 3) / 4; /* use 75% conservatively */
+    long budget;
+    size_t per_peer;
+
+    CLOG_INFO("FreeMem() = %ld, using %ld for PeerTalk", free_mem, avail);
+
+    /* tcp_recv must hold a whole chunk frame from a POSIX sender (4096) and
+       the next header (R21). */
+    if (avail >= 8L * 1024L * 1024L) {
+        s->tcp_recv = 8192;
+        s->tcp_send = 4096;
+        s->backlog = 65536;
+    } else if (avail >= 2L * 1024L * 1024L) {
+        s->tcp_recv = 4100;
+        s->tcp_send = 2048;
+        s->backlog = 16384;
+    } else {
+        s->tcp_recv = 4100;
+        s->tcp_send = 1024;
+        s->backlog = 4096;
+    }
+#if defined(PT_PLATFORM_MACTCP)
+    /* MacTCP sends from our memory; OTSnd copies. */
+    s->send_buf = s->tcp_send;
+#endif
+
+    budget = avail - PT_STACK_FIXED;
+    if (budget < 0) budget = 0;
+    per_peer = sizeof(PT_Peer_Internal) + s->tcp_recv + s->send_buf +
+               PT_MAX_MESSAGE_SIZE + PT_TXQ_SIZE(s->backlog) +
+               PT_MAC_PEER_HEADROOM + PT_STACK_PER_PEER;
+
+    s->max_peers = (int)((size_t)budget / per_peer);
+    if (s->max_peers < 2) s->max_peers = 2;
+    if (s->max_peers > PT_MAC_MAX_PEERS) s->max_peers = PT_MAC_MAX_PEERS;
+
+    CLOG_INFO("Mac sizing: %d peers, tcp_recv=%lu, tcp_send=%lu, backlog=%lu",
+              s->max_peers, (unsigned long)s->tcp_recv,
+              (unsigned long)s->tcp_send, (unsigned long)s->backlog);
+}
+
+void *pt_sys_alloc(size_t n)
+{
+    return NewPtrClear((Size)n);
+}
+
+void pt_sys_free(void *p)
+{
+    DisposePtr((Ptr)p);
+}
+
+unsigned long pt_platform_time(void)
+{
+    /* TickCount() is ~60 Hz since boot */
+    return (unsigned long)(TickCount() / 60 + 1);
+}
+
+void pt_platform_log_info(void)
+{
+    /* Gestalt with predefined selectors is Table B-3 safe */
+    long machine_type = 0;
+    long proc_type = 0;
+    long sys_ver = 0;
+
+    if (Gestalt(gestaltMachineType, &machine_type) != noErr)
+        machine_type = -1;
+    if (Gestalt(gestaltProcessorType, &proc_type) != noErr)
+        proc_type = -1;
+    if (Gestalt(gestaltSystemVersion, &sys_ver) != noErr)
+        sys_ver = 0;
+
+    CLOG_INFO("Platform: machine=%ld, cpu=%ld, system=%lx",
+              machine_type, proc_type, sys_ver);
+#if defined(PT_PLATFORM_MACTCP)
+    CLOG_INFO("Backend: MacTCP");
+#else
+    CLOG_INFO("Backend: Open Transport");
+#endif
+}
+
+void pt_platform_peer_clear(PT_PlatformPeer *p)
+{
+#if defined(PT_PLATFORM_MACTCP)
+    p->tcp_stream = NULL;
+#else
+    p->endpoint = NULL;
+#endif
+}

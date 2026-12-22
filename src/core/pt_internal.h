@@ -63,15 +63,12 @@
 #define PT_DEFAULT_TCP_SEND     4096
 #define PT_DEFAULT_BACKLOG      65536 /* sizes the send queue */
 
-/* Global overhead for memory sizing */
-#define PT_GLOBAL_OVERHEAD      1024
 /* Per-peer queue of framed reliable bytes the transport has not taken yet.
    Holds at least one message of PT_MAX_MESSAGE_SIZE with its chunk
    headers, so the backlog passed here must not be smaller than that. */
 #define PT_TXQ_SIZE(backlog)    ((backlog) + (backlog) / 8 + 1024)
 #define PT_MAC_MAX_PEERS        7     /* 8 players */
 #define PT_MAX_IFACES           8     /* POSIX: local interfaces tracked */
-#define PT_PEER_METADATA        128
 
 /* Seconds elapsed since `then`, or 0 if the clock has stepped backwards.
    POSIX time() is wall-clock: an NTP/manual step back would otherwise make
@@ -325,13 +322,25 @@ typedef struct PT_Context_Internal {
 /* ------------------------------------------------------------------ */
 
 /* pt_memory.c */
-int    pt_memory_allocate(PT_Context_Internal *ctx,
-                          int max_peers, size_t tcp_recv,
-                          size_t tcp_send,
-                          size_t reassembly);
+int    pt_memory_allocate(PT_Context_Internal *ctx);
 void   pt_memory_free(PT_Context_Internal *ctx);
-void  *pt_sys_alloc(size_t n);      /* zeroed; PT_Init only */
+
+/* The platform layer (pt_posix.c, or pt_mac_system.c for both Mac
+   backends): what differs by system and is needed besides moving bytes. */
+typedef struct {
+    int    max_peers;
+    size_t tcp_recv;    /* receive buffer per peer */
+    size_t tcp_send;    /* largest run of the stream framed at once */
+    size_t send_buf;    /* bytes per peer the backend sends from; 0 = none */
+    size_t backlog;     /* sizes the send queue */
+} PT_Sizes;
+
+void   pt_platform_prepare(void);          /* before the first allocation */
+void   pt_platform_sizes(PT_Sizes *s);     /* in: defaults */
+void  *pt_sys_alloc(size_t n);             /* zeroed; PT_Init only */
 void   pt_sys_free(void *p);
+unsigned long pt_platform_time(void);      /* seconds, never 0 or set back */
+void   pt_platform_log_info(void);
 void   pt_platform_peer_clear(PT_PlatformPeer *p);
 
 /* pt_discovery.c */

@@ -3,7 +3,7 @@
  * driven through the public API against a fake transport.  Each test runs
  * in its own process: the backends keep static state.
  */
-#include "peertalk.h"
+#include "pt_internal.h"
 #include "fake.h"
 
 #include <stdio.h>
@@ -121,6 +121,26 @@ static void fill(unsigned char *p, size_t n, int seed)
 }
 
 /* ---- tests ------------------------------------------------------- */
+
+/* MacTCP sends from our memory; Open Transport copies, so it has no buffer. */
+static void t_send_buffer(void)
+{
+    const PT_Context_Internal *in;
+    const PT_Peer_Internal *p;
+    int with_buf;
+
+    start();
+    in = (const PT_Context_Internal *)ctx;
+    p = &in->peers[0];
+#if defined(PT_PLATFORM_MACTCP)
+    with_buf = p->tcp_send_buf == p->tcp_recv_buf + p->tcp_recv_size &&
+               p->reassembly_buf == p->tcp_send_buf + p->tcp_send_size;
+#else
+    with_buf = p->tcp_send_buf == NULL &&
+               p->reassembly_buf == p->tcp_recv_buf + p->tcp_recv_size;
+#endif
+    CHECK(with_buf, "a send buffer only where one is used");
+}
 
 /* Items 1 and 9: the transport takes only part of a message. */
 static void t_partial_send(void)
@@ -920,6 +940,7 @@ typedef struct { const char *name; void (*fn)(void); } Test;
 int main(int argc, char **argv)
 {
     static const Test tests[] = {
+        {"send_buffer", t_send_buffer},
         {"partial_send", t_partial_send},
         {"overflow", t_overflow},
         {"read_all", t_read_all},

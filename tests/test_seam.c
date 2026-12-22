@@ -1917,7 +1917,7 @@ static void test_discovery_timeout(void)
 /* Per-peer timeout sweep (pt_check_peer_timeouts, extracted from       */
 /* PT_Poll so it is reachable without a real backend).  Each branch is  */
 /* driven by hand-setting ctx->current_time relative to the peer's      */
-/* timers, exactly as PT_Poll does after pt_get_time().                 */
+/* timers, exactly as PT_Poll does after pt_platform_time().                 */
 /* ------------------------------------------------------------------ */
 
 static void test_peer_timeouts(void)
@@ -2914,18 +2914,26 @@ static void test_empty_name(void)
     PT_SetName((PT_Context *)g_ctx, saved);
 }
 
-/* Every per-peer byte reserved at init has a user. */
+/* The block holds each peer's struct and the buffers it uses, end to end,
+   and nothing else.  POSIX sends straight from the queue. */
 static void test_memory_accounted(void)
 {
-    const PT_Peer_Internal *a = &g_ctx->peers[0];
-    size_t per_peer = sizeof(*a) + PT_PEER_METADATA + a->tcp_recv_size +
-                      a->tcp_send_size + a->reassembly_buf_size +
-                      a->txq_size;
+    const PT_Peer_Internal *p = g_ctx->peers;
+    const unsigned char *end =
+        (const unsigned char *)(p + g_ctx->max_peers);
+    int i, ok = (const unsigned char *)p == g_ctx->memory_block;
 
     printf("[memory_accounted]\n");
-    CHECK(g_ctx->memory_size ==
-          PT_GLOBAL_OVERHEAD + (size_t)g_ctx->max_peers * per_peer,
-          "no unused per-peer buffer");
+    for (i = 0; i < g_ctx->max_peers; i++, p++) {
+        ok = ok && p->tcp_send_buf == NULL && p->tcp_recv_buf == end;
+        end += p->tcp_recv_size;
+        ok = ok && p->reassembly_buf == end;
+        end += p->reassembly_buf_size;
+        ok = ok && p->txq == end;
+        end += p->txq_size;
+    }
+    CHECK(ok, "no padding, no unused buffer");
+    CHECK(end == g_ctx->memory_block + g_ctx->memory_size, "block fully used");
 }
 
 /* Shuts the context down, so it runs last. */
