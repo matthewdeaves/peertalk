@@ -44,6 +44,7 @@
 #define PT_CHUNK_FLAG           0x01
 
 #define PT_DISCOVERY_INTERVAL   2   /* seconds between broadcasts */
+#define PT_DEFAULT_NAME      "peer"  /* used for an empty name */
 #define PT_DISCOVERY_TIMEOUT    15  /* seconds before peer lost */
 #define PT_TCP_TIMEOUT          8  /* seconds of TCP inactivity */
 #define PT_KEEPALIVE_INTERVAL   2  /* seconds between TCP keepalives */

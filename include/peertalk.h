@@ -88,6 +88,7 @@ typedef void (*PT_ErrorCallback)(
 /* Lifecycle (2)                                                       */
 /* ------------------------------------------------------------------ */
 
+/* An empty name (here or in PT_SetName) is replaced with "peer". */
 PT_Status PT_Init(PT_Context **ctx, const char *name);
 void      PT_Shutdown(PT_Context *ctx);
 

@@ -2557,6 +2557,47 @@ static void debug_sink(const char *msg, int len, void *u)
     PT_DebugSend(g_sink_ctx, msg, (size_t)len);
 }
 
+/* A TCP caller that never announces must not hold its slot for ever. */
+static void test_unannounced_times_out(void)
+{
+    PT_PlatformOps *saved;
+    PT_PlatformPeer incoming;
+    PT_Peer_Internal *p;
+    int listening = g_ctx->discovery_listening;
+
+    printf("[unannounced_times_out]\n");
+    reset_all_peers();
+    saved = install_mock_ops();
+    g_ctx->current_time = 1000;
+    g_ctx->discovery_listening = 1;
+    memset(&incoming, 0, sizeof(incoming));
+    incoming.tcp_fd = -1;
+    p = pt_handle_incoming_connection(g_ctx, inet_addr("10.0.0.77"),
+                                      &incoming);
+    CHECK(p != NULL, "accepted");
+    if (p) {
+        pt_handle_peer_disconnect(g_ctx, p, PT_DISCONNECT_ERROR);
+        g_ctx->current_time = 1000 + PT_DISCOVERY_TIMEOUT + 1;
+        pt_discovery_check_timeouts(g_ctx);
+        CHECK(!p->in_use, "nameless slot freed");
+    }
+    g_ctx->discovery_listening = listening;
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+/* An empty name could not be announced; a default is used. */
+static void test_empty_name(void)
+{
+    char saved[PT_NAME_MAX + 1];
+
+    printf("[empty_name]\n");
+    strcpy(saved, g_ctx->name);
+    CHECK(PT_SetName((PT_Context *)g_ctx, "") == PT_OK, "accepted");
+    CHECK(strcmp(g_ctx->name, "peer") == 0, "default name used");
+    PT_SetName((PT_Context *)g_ctx, saved);
+}
+
 /* Shuts the context down, so it runs last. */
 static void test_shutdown_log_sink(PT_Context *pub)
 {
@@ -2669,6 +2710,8 @@ int main(void)
     test_wall_clock_jump();
     test_udp_drain_bounded();
     test_reused_fd();
+    test_unannounced_times_out();
+    test_empty_name();
     test_restarted_peer();
     test_posix_fd_beyond_setsize();
     test_debug_send_huge_len();

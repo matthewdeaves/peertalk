@@ -337,6 +337,8 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
     peer->platform_peer = *ppeer;
     peer->state = PT_PEER_CONNECTED;
     peer->inbound = 1;
+    /* so a caller that never announces still times out after it drops */
+    peer->last_seen = ctx->current_time;
     peer->last_tcp_activity = ctx->current_time;
     peer->last_tcp_send = ctx->current_time;
     pt_peer_reset_rx(peer);
@@ -488,6 +490,10 @@ PT_Status PT_Init(PT_Context **out_ctx, const char *name)
 
     namelen = strlen(name);
     if (namelen > PT_NAME_MAX) return PT_ERR_INVALID_ARG;
+    if (namelen == 0) {
+        name = PT_DEFAULT_NAME;
+        namelen = strlen(name);
+    }
 
 #if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
 #if !TARGET_API_MAC_CARBON
@@ -1047,6 +1053,10 @@ PT_Status PT_SetName(PT_Context *pub_ctx, const char *name)
     if (!ctx || !name) return PT_ERR_INVALID_ARG;
     namelen = strlen(name);
     if (namelen > PT_NAME_MAX) return PT_ERR_INVALID_ARG;
+    if (namelen == 0) {
+        name = PT_DEFAULT_NAME;
+        namelen = strlen(name);
+    }
     memcpy(ctx->name, name, namelen + 1);
     pt_discovery_build_packet(ctx);
 
