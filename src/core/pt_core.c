@@ -502,15 +502,12 @@ static void pt_shutdown_now(PT_Context_Internal *ctx)
        send through streams the backend has released */
     ctx->debug_port = 0;
 
-    /* Disconnect all connected peers without a goodbye: nothing polls after
-     * this, so a send could not be completed, and waiting for one would hang
-     * the machine.  Every backend closes abruptly (OT OTSndDisconnect, MacTCP
-     * TCPAbort, POSIX close()), so a peer still connected sees
-     * PT_DISCONNECT_ERROR, not PT_QUIT, on all platforms alike.  The clean-quit
-     * signal at shutdown is the leave broadcast above, which fires the
-     * partner's on_peer_lost whether it arrives before or after the close.  If
-     * it arrives first the partner releases the connection itself and may
-     * discard TCP data it had not read.  Documented, not redesigned. */
+    /* Disconnect all connected peers without a TCP goodbye: nothing polls
+     * after this, so a send could not be completed, and waiting for one would
+     * hang the machine.  Every backend closes abruptly (OT OTSndDisconnect,
+     * MacTCP TCPAbort, POSIX close()).  The leave broadcast above is what
+     * makes the partner report PT_QUIT; it releases the connection on hearing
+     * it and may discard TCP data it had not read. */
     for (i = 0; i < ctx->max_peers; i++) {
         if (ctx->peers[i].in_use &&
             ctx->peers[i].state == PT_PEER_CONNECTED) {

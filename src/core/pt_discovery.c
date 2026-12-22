@@ -174,11 +174,12 @@ void pt_discovery_receive(PT_Context_Internal *ctx,
         peer = pt_find_peer_by_ip(ctx, source_ip);
         if (peer) {
             CLOG_INFO("Peer leaving: %s", peer->name);
-            /* The slot may still own a transport; freeing it without
-               releasing it would leak the socket/endpoint.  A leave that
-               beats the TCP close is a graceless close, hence ERROR
-               (see PT_Shutdown).  Attribution is by source IP, as for
-               every UDP packet (ARCHITECTURE.md, trust boundary). */
+            /* It quit, however its link ends: backends read UDP before the
+               connections, so this is heard first.  Removing the peer then
+               releases any transport it still has.  Attribution is by
+               source IP, as for every UDP packet (ARCHITECTURE.md, trust
+               boundary). */
+            pt_handle_peer_disconnect(ctx, peer, PT_QUIT);
             pt_remove_peer(ctx, peer);
         }
         return;

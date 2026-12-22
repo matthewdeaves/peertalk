@@ -995,6 +995,33 @@ static void t_udp_no_sys_heap(void)
 }
 #endif
 
+/* A peer that said it was leaving is reported as quitting however its link
+   then ends, and the next connection starts clean. */
+static void t_leave_then_end(void)
+{
+    static const unsigned char leave[] = {'P','T','L','K',2,1,'h','i',0};
+    int c, orderly;
+
+    start();
+    for (orderly = 0; orderly < 2; orderly++) {
+        disc_pkt(PEER_IP);
+        poll_n(1);
+        c = accept_one(PEER_IP);
+        g_disc = 0;
+        fake_udp(7353, leave, sizeof(leave), PEER_IP);
+        fake_close(c, orderly);
+        poll_n(3);
+        CHECK(g_disc == 1 && g_reason == PT_QUIT, "reported as quit");
+    }
+    c = accept_one(PEER_IP);
+    g_disc = 0;
+    fake_close(c, 0);
+    poll_n(3);
+    CHECK(g_disc == 1 && g_reason == PT_DISCONNECT_ERROR, "no leave, error");
+    PT_Shutdown(ctx);
+}
+
+
 typedef struct { const char *name; void (*fn)(void); } Test;
 
 int main(int argc, char **argv)
@@ -1006,6 +1033,7 @@ int main(int argc, char **argv)
         {"read_all", t_read_all},
         {"data_with_connect", t_data_with_connect},
         {"udp_burst", t_udp_burst},
+        {"leave_then_end", t_leave_then_end},
 #ifdef PT_PLATFORM_OT
         {"udp_error", t_udp_error},
         {"godata_race", t_godata_race},

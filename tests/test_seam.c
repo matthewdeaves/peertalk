@@ -205,6 +205,8 @@ static void reset_all_peers(void)
         p->name[0] = '\0';
         p->last_seen = 0;
         p->connect_start = 0;
+        p->txq_holder = NULL;
+        p->dial_held = 0;
         p->tcp_recv_len = 0;
         p->reassembly_total = 0;
         p->reassembly_received = 0;
@@ -1489,8 +1491,7 @@ static void test_discovery_leave(void)
 }
 
 /* A LEAVE for a peer that still owns a transport must not just free the
-   slot: a CONNECTED peer is disconnected (on_disconnected, ERROR -- a
-   graceless close, see PT_Shutdown) and a mid-dial peer has its dial
+   slot: a CONNECTED peer is disconnected (on_disconnected, QUIT) and a mid-dial peer has its dial
    released.  Otherwise the socket/endpoint leaks and the app never hears
    the connection end. */
 static void test_discovery_leave_connected(void)
@@ -1515,7 +1516,7 @@ static void test_discovery_leave_connected(void)
     pt_discovery_receive(g_ctx, pkt, len, 0x0A000009UL);
     CHECK(g_disconnect_calls == 1, "transport released on leave");
     CHECK(g_disconnected == 1, "on_disconnected fired");
-    CHECK(g_last_reason == PT_DISCONNECT_ERROR, "reason is ERROR");
+    CHECK(g_last_reason == PT_QUIT, "reason is QUIT: it said it was leaving");
     CHECK(g_lost == 1, "on_peer_lost fired");
     CHECK(strcmp(g_order, "X") == 0, "disconnect reported before peer_lost");
     CHECK(p->in_use == 0 && g_ctx->peer_count == 0, "slot freed");
@@ -2928,6 +2929,72 @@ static void test_posix_leave_on_accept(void)
     reset_all_peers();
 }
 
+/* A peer's leave and its link's end arrive together: it quit. */
+static void leave_then_end(int reset)
+{
+    unsigned char pkt[PT_DISCOVERY_MAX];
+    struct sockaddr_in from, to;
+    struct linger now = {1, 0};
+    int tcp, udp, i;
+    size_t len;
+
+    reset_all_peers();
+    reset_recorders();
+    memset(&from, 0, sizeof(from));
+    from.sin_family = AF_INET;
+    from.sin_addr.s_addr = inet_addr("127.0.0.2");
+    to = from;
+    to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    tcp = socket(AF_INET, SOCK_STREAM, 0);
+    udp = socket(AF_INET, SOCK_DGRAM, 0);
+    if (bind(tcp, (struct sockaddr *)&from, sizeof(from)) != 0 ||
+        bind(udp, (struct sockaddr *)&from, sizeof(from)) != 0) {
+        printf("  skip: no 127.0.0.2 on this host\n");
+    } else {
+        to.sin_port = htons(PT_TCP_PORT);
+        CHECK(connect(tcp, (struct sockaddr *)&to, sizeof(to)) == 0, "a caller");
+        for (i = 0; i < 200 && g_ctx->peer_count == 0; i++) {
+            PT_Poll((PT_Context *)g_ctx);
+            usleep(500);
+        }
+        len = build_discovery(pkt, PT_WIRE_VERSION, PT_DISCOVERY_FLAG_LEAVE,
+                              "Bob");
+        to.sin_port = htons(PT_DISCOVERY_PORT);
+        sendto(udp, pkt, len, 0, (struct sockaddr *)&to, sizeof(to));
+        if (reset) setsockopt(tcp, SOL_SOCKET, SO_LINGER, &now, sizeof(now));
+        close(tcp);
+        tcp = -1;
+        for (i = 0; i < 200 && g_disconnected == 0; i++) {
+            PT_Poll((PT_Context *)g_ctx);
+            usleep(500);
+        }
+        CHECK(g_disconnected == 1 && g_last_reason == PT_QUIT,
+              reset ? "leave then reset is a quit"
+                    : "leave then close is a quit");
+    }
+    if (tcp >= 0) close(tcp);
+    close(udp);
+    reset_all_peers();
+}
+
+static void test_posix_leave_then_end(void)
+{
+    unsigned long local_ip = g_ctx->local_ip;
+    int own = g_ctx->own_count;
+
+    printf("[posix_leave_then_end]\n");
+    if (PT_StartDiscovery((PT_Context *)g_ctx) != PT_OK) {
+        CHECK(0, "discovery");
+        return;
+    }
+    PT_StopDiscovery((PT_Context *)g_ctx);      /* listen, do not send */
+    leave_then_end(0);
+    leave_then_end(1);
+    g_ctx->discovery_listening = 0;
+    g_ctx->local_ip = local_ip;
+    g_ctx->own_count = own;
+}
+
 /* A non-blocking socket call is not supposed to be interrupted, so the
    signal is faked: this recv() takes precedence over the library's. */
 static int g_eintr;
@@ -3220,6 +3287,7 @@ int main(void)
     test_incoming_reentrant_dial();
     test_posix_accept_fd_reuse();
     test_posix_leave_on_accept();
+    test_posix_leave_then_end();
 
     /* Auto-mesh topology maintenance */
     test_auto_mesh_sweep();

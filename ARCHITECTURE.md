@@ -380,7 +380,7 @@ If an application needs to reject a peer that claims another peer's identity, th
 
 ## Known issues
 
-- **Shutdown ordering.** `PT_Shutdown` broadcasts a UDP leave and closes TCP gracelessly. A partner that handles the leave before it has processed the TCP close releases the connection itself with reason `PT_DISCONNECT_ERROR` and discards TCP data it has not yet read, so it can lose in-flight messages and never sees `PT_QUIT`. `on_peer_lost` fires in either order. This is accepted behaviour; apps that need a clean "peer left" signal should use `on_peer_lost`.
+- **Shutdown ordering.** `PT_Shutdown` broadcasts a UDP leave and closes TCP abruptly. A partner reports the leave as `PT_QUIT`, whether its link then ends by reset, abort or close: every backend reads UDP before the connections. It releases the connection on hearing the leave, so TCP data it has not yet read is lost. An app whose last messages must arrive calls `PT_DisconnectAll` and keeps polling before `PT_Shutdown`.
 - **Closing.** `PT_Disconnect` on MacTCP and Open Transport keeps the stream or endpoint until the queued bytes and goodbye are sent and the peer has closed (TCPClose, `OTSndOrderlyDisconnect`), for at most 8 s, then resets it. A reconnect to the same peer, or a shortage of slots, resets it sooner; endpoints without orderly release are reset at once. A reset can cost the peer data it has not yet read.
 - **Cross builds and hardware.** The 1.14.0 MacTCP and Open Transport changes are tested against fake transports on the build host only.
 
