@@ -79,16 +79,26 @@ cd "$repo"
 for f in ${SDK[*]}; do \$CC -std=c89 ${INC[*]} -c \$f -o "$out/sb_\$(basename \$f).o"; done
 INNER
     rm -rf "$out/scan-build"
+    # An analyzer that lacks one of these checks analyses nothing and still
+    # reports no bugs: ask only for those it knows, and fail on its own errors.
+    cl="$(tool clang)" || { echo "clang missing" >&2; fail scan; continue; }
+    known="$("$cl" -cc1 -analyzer-checker-help -analyzer-checker-help-alpha 2>/dev/null)
+$("$cl" -cc1 -analyzer-checker-help-developer 2>/dev/null)"
     en=(); for c in alpha.unix.cstring.OutOfBounds alpha.unix.cstring.BufferOverlap \
         alpha.core.TestAfterDivZero optin.taint.GenericTaint optin.taint.TaintedAlloc \
-        optin.taint.TaintedDiv security.insecureAPI.strcpy \
+        optin.taint.TaintedDiv \
+        alpha.security.taint.GenericTaint alpha.security.taint.TaintPropagation \
+        security.insecureAPI.strcpy \
         security.insecureAPI.DeprecatedOrUnsafeBufferHandling \
-        security.insecureAPI.UncheckedReturn; do en+=(-enable-checker "$c"); done
+        security.insecureAPI.UncheckedReturn; do
+        case "$known" in *" $c "*|*" $c"$'\n'*) en+=(-enable-checker "$c");; *) echo "   (no $c here)";; esac
+    done
     # NOT enabled on purpose: alpha.core.PointerArithm / CastToStruct fire on the
     # intentional single-arena carve in pt_memory.c (false positive).
     "$sb" ${llvm:+--use-analyzer="$llvm/clang"} "${en[@]}" --status-bugs \
         -o "$out/scan-build" bash "$out/sb_inner.sh" > "$out/scan-build.log" 2>&1 \
-        && echo "ok" || { grep -E 'warning:' "$out/scan-build.log" | head -30; fail scan-build; } ;;
+        && ! grep -qE '^error:|encountered problems' "$out/scan-build.log" \
+        && echo "ok" || { grep -E 'warning:|^error:' "$out/scan-build.log" | sort | uniq -c | head -40; fail scan-build; } ;;
 
 sanitize)
     echo "== test_seam under ASan+UBSan =="
