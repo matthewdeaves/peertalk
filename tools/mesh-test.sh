@@ -11,7 +11,7 @@
 # a pulled cable) and resumed.
 #
 # Usage:  tools/mesh-test.sh <image>
-#   image  any local Docker image with bash, cmake and gcc; README.md,
+#   image  any local Docker image with bash, cmake and gcc; docs/testing.md,
 #          "Several peers on one Linux host", shows how to make one
 # CLOG_DIR names the clog checkout (default $HOME/clog). Exit 0 on pass.
 set -u
@@ -20,7 +20,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 CLOG="${CLOG_DIR:-$HOME/clog}"
 IMG="${1:-}"
 if [ -z "$IMG" ]; then
-    echo "usage: tools/mesh-test.sh <image with bash, cmake and gcc> (see README.md)" >&2
+    echo "usage: tools/mesh-test.sh <image with bash, cmake and gcc> (see docs/testing.md)" >&2
     exit 2
 fi
 ID="ptmesh$$"
