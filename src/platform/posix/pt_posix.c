@@ -290,6 +290,7 @@ static PT_Status posix_init(PT_Context_Internal *ctx)
         struct in_addr addr;
         addr.s_addr = (in_addr_t)ctx->local_ip;
         CLOG_INFO("Initialized (IP: %s)", inet_ntoa(addr));
+        (void)addr;     /* unused when CLOG_MIN_LEVEL strips the line */
     }
 
     return PT_OK;
