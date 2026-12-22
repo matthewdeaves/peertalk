@@ -85,13 +85,13 @@ graph TB
     end
 
     subgraph MacTCP ["MacTCP — 995 LOC"]
-        m1["TCP Streams<br/><i>32 async, 8KB buffers</i>"]
+        m1["TCP Streams<br/><i>8 async, two sends in flight</i>"]
         m2["ASR Callbacks<br/><i>Interrupt-safe flags</i>"]
         m3["UDP Streams<br/><i>Async read + return</i>"]
     end
 
     subgraph OT ["Open Transport — 1,001 LOC"]
-        o1["TCP Endpoints<br/><i>32 eps + tilisten</i>"]
+        o1["TCP Endpoints<br/><i>8 eps + tilisten</i>"]
         o2["Notifiers<br/><i>OTAtomic* flags</i>"]
         o3["UDP Endpoints<br/><i>OTRcvUData drain</i>"]
     end
@@ -280,6 +280,7 @@ graph LR
             ts["tcp_send<br/><i>1,024 - 4,096</i>"]
             ub["udp_buf<br/><i>512</i>"]
             rb["reassembly<br/><i>4,096 - 65,536</i>"]
+            tq["send queue<br/><i>5,632 - 74,752</i>"]
             md["metadata<br/><i>128</i>"]
         end
     end
@@ -292,10 +293,11 @@ graph LR
     style ts fill:#438dd5,stroke:#2e6295,color:#fff
     style ub fill:#438dd5,stroke:#2e6295,color:#fff
     style rb fill:#438dd5,stroke:#2e6295,color:#fff
+    style tq fill:#438dd5,stroke:#2e6295,color:#fff
     style md fill:#438dd5,stroke:#2e6295,color:#fff
 ```
 
-**Sizing**: On Classic Mac, `FreeMem() x 75%` determines the budget. Buffer sizes scale with available memory (3 tiers). Max 32 peers. Zero malloc after init.
+**Sizing**: On Classic Mac, `FreeMem() x 75%` determines the budget. Buffer sizes scale with available memory (3 tiers). Max 7 peers on Classic Mac. Each peer has a send queue (reassembly size plus 1/8 plus 1 KB) holding reliable frames until the transport accepts them. Zero malloc after init.
 
 ## Chunking and Reassembly Sequence
 
@@ -341,7 +343,7 @@ graph TB
     dtact["Fire on_peer_lost"]
     ct{"Connect<br/>timeout? (15s)"}
     ctact["Abort, fire error"]
-    tt{"TCP inactive?<br/>(60s)"}
+    tt{"TCP inactive?<br/>(8s)"}
     ttact["Disconnect (TIMEOUT)"]
     rt{"Reassembly<br/>timeout? (5s)"}
     rtact["Reset reassembly"]
@@ -383,4 +385,8 @@ If an application needs to reject a peer that claims another peer's identity, th
 ## Known issues
 
 - **Shutdown ordering.** `PT_Shutdown` broadcasts a UDP leave and closes TCP gracelessly. A partner that handles the leave before it has processed the TCP close releases the connection itself with reason `PT_DISCONNECT_ERROR` and discards TCP data it has not yet read, so it can lose in-flight messages and never sees `PT_QUIT`. `on_peer_lost` fires in either order. This is accepted behaviour; apps that need a clean "peer left" signal should use `on_peer_lost`.
-- **Open Transport partial send (unverified).** `ot_tcp_send` in `pt_ot.c` loops on `OTSnd`; if a first `OTSnd` accepts part of a frame and a later one returns `kOTFlowErr`, the function reports failure with the frame half-written, which would desynchronise the stream for the rest of that connection (the POSIX backend closes the connection on a partial send; OT does not). Not reproduced on hardware and not yet confirmed from the OT sources; treat it as a risk in the OT backend until tested.
+- **Cross builds and hardware.** The 1.14.0 MacTCP and Open Transport changes are tested against fake transports on the build host only.
+
+## Layering
+
+`peertalk.h` exposes no clog type or macro. The core includes no MacTCP, Open Transport or socket header. Backends move bytes and report events; they build no discovery packets and set no message policy. They do hand received datagrams and accepted connections to the core's `pt_discovery_receive`, `pt_messaging_process_udp_data` and `pt_handle_incoming_connection`. `tools/check-layers.sh` checks this from the includes and call names.

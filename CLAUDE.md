@@ -90,7 +90,7 @@ event-driven seam moved connection lifecycle, TCP framing/reassembly,
 discovery v2 parsing, peer ranking, and timeout sweeps out of the backends
 into core, so all of it is testable with a mock backend + synthetic events
 — no sockets, no hardware. A PASS covers all three backends. Build with the
-POSIX build (`cd build && make test_seam && ./test_seam`, 226 checks).
+POSIX build (`cd build && make test_seam && ./test_seam`).
 
 Conventions when adding tests here: include `pt_internal.h` for white-box
 access; drive core entry points directly (`pt_messaging_process_tcp_data`,
@@ -104,14 +104,15 @@ regressions rather than merely exercising code. Wire new tests into `main()`.
 `CLOG_DIR=~/clog tools/static-analysis.sh` is the release gate for the POSIX
 core + backend. It runs `tools/cppcheck.sh`, clang-tidy (bugprone/cert/
 clang-analyzer/..., minus the known-noise checks listed in the script),
-scan-build, and `test_seam` under ASan+UBSan; any finding fails it. Pass
-stage names (`cppcheck tidy scan sanitize`) to run a subset. Needs LLVM's
+scan-build, `test_seam` under ASan+UBSan, the classic-backend tests and the
+layering check; any finding fails it. Pass stage names (`layers cppcheck tidy
+scan sanitize classic`) to run a subset. Needs LLVM's
 clang-tidy/scan-build (`brew install llvm`; found at
 `/opt/homebrew/opt/llvm/bin` automatically).
 
 ### TCP Keepalive
 
-PeerTalk sends automatic keepalive frames (type `PT_MSG_TYPE_KEEPALIVE` = 254) every `PT_KEEPALIVE_INTERVAL` (20s) to prevent TCP inactivity timeout. This is critical for apps like BomberTalk where position updates go via UDP (`PT_FAST`) and TCP can starve during normal gameplay if no game events fire for 60s.
+PeerTalk sends keepalive frames (type `PT_MSG_TYPE_KEEPALIVE` = 254) every `PT_KEEPALIVE_INTERVAL` (2 s) on an idle link, and drops a link with no incoming TCP data for `PT_TCP_TIMEOUT` (8 s). Apps that send only `PT_FAST` messages therefore keep their links, and a dead peer is noticed in about 8 s. An app must keep calling `PT_Poll` (also in menus and during loads longer than a few seconds).
 
 - Zero-payload 4-byte TCP frame: `[0x00 0x00 0xFE 0x00]`
 - `last_tcp_send` per peer tracks when TCP data was last sent; keepalive fires when idle
@@ -202,6 +203,14 @@ All design docs live in `specs/001-peertalk-sdk/`:
 - PeerTalk SDK, test_common.h framework
 
 ## Recent Changes
+- v1.14.0: Robustness release for BomberTalk 2.0. Public API unchanged; frame formats unchanged, **but all nodes must be upgraded together**: keepalive is now every 2 s and a link silent for 8 s is dropped, so an older peer (20 s keepalive) is timed out, and so is an app that stops calling `PT_Poll` for more than 8 s.
+  - **Delivery**: reliable messages go through a per-peer send queue. `PT_OK` means the message is delivered or the peer is reported disconnected. A full queue, or a frame the receiver cannot hold, drops the link instead of losing data. The largest reliable message is bounded by the queue (about 5.5 KB on a small Mac).
+  - **MacTCP**: no synchronous send or receive on the game loop; UDP drains several datagrams per poll; 7 peers, memory sized to match.
+  - **Open Transport**: partial `OTSnd` kept and continued (no more half-written frames), `T_GODATA` race gone, all pending data drained, data arriving with the connect kept, `T_UDERR` cleared, refused dials reported at once.
+  - **POSIX**: several interfaces and no default route work; own broadcasts from any address ignored.
+  - **Lifecycle**: a restarted peer is accepted; a second `PT_Connect` is a no-op; restarting discovery keeps live connections.
+  - **Tests**: `tests/classic/` compiles the real MacTCP and OT backends on the host against fake transports (the stubs are not Apple's headers); `tools/mesh-test.sh` runs three POSIX peers in containers with a kill and a freeze; `tools/check-layers.sh` enforces the include and call layering.
+  - **Several instances on one Linux host**: one per network namespace. A second instance in the same namespace fails in `PT_Init` (ports 7353-7355 are taken), so give each its own container on a bridge network, as `tools/mesh-test.sh` does.
 - v1.13.2: Hardening patch from the post-v1.13.1 review. No public API change, identical wire protocol.
   - **IP ordering**: `ip_addr`/`local_ip` hold network-order bytes, but six sites compared them as native integers, so on a little-endian host the last octet dominated and on big-endian Macs the first did. New `pt_ip_cmp()` (byte-wise) is used by the connect tiebreaker, `PT_ShouldInitiate` and `PT_GetPeerRank`, so they now agree across endianness. The auto-mesh sweep calls `PT_ShouldInitiate` instead of a second inline copy.
   - **Chunk reassembly**: only the next expected chunk (`seq == received`) of the same message (same total and type) is accepted, non-final chunks must be exactly one stride, and any violation drops the partial message (forged/duplicate/out-of-order chunks can no longer complete a message early).

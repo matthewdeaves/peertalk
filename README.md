@@ -155,7 +155,8 @@ tests/                      # test apps + test_seam core-logic unit tests
 | test_multi | Multi-peer | N-way discovery, connect all, broadcast to all, verify receipt |
 | test_init_only | Init/shutdown | Memory allocation, error path validation (10 checks) |
 | test_clog_minimal | Logging | clog library verification |
-| test_seam | Core logic (white-box) | Event-seam transitions, framing/reassembly, discovery v2 parse, ranking, timeout sweeps, send-error paths — no sockets, 120 checks |
+| test_seam | Core logic (white-box) | Event-seam transitions, framing/reassembly, discovery v2 parse, ranking, timeout sweeps, send-error paths — no sockets |
+| net_node | LAN mesh | One node of `tools/mesh-test.sh`: ordered delivery, kill/restart, silent peer |
 
 ### Core-logic unit tests (no hardware)
 
@@ -167,11 +168,31 @@ backend and synthetic events — no sockets, no discovery, no real hardware.
 A PASS covers all three backends. Build and run it with the POSIX build:
 
 ```bash
-cd build && make test_seam && ./test_seam   # 120 checks
+cd build && make test_seam && ./test_seam
 ```
+
+The MacTCP and Open Transport backends run on the build host too, against
+fake transports (`CLOG_DIR=... tests/classic/run.sh`). The stand-in headers in
+`tests/classic/stubs/` are not Apple's, so a real cross build is still needed.
 
 Each test is written to **fail on pre-seam / broken logic** (verified by
 mutation), so it catches regressions rather than merely exercising code.
+
+## Several peers on one Linux host
+
+PeerTalk needs ports 7353-7355 to itself, so run one instance per network
+namespace: one container per peer on the same docker bridge network. Discovery
+broadcasts reach every container on the bridge. A second instance in the same
+namespace fails in `PT_Init`. `tools/mesh-test.sh` (three peers, one killed
+and restarted, one frozen) is a working example.
+
+## Link health and delivery
+
+- `PT_Send` with `PT_RELIABLE` returning `PT_OK` means the message is delivered
+  or the peer is reported disconnected. The application does not retry or
+  acknowledge.
+- A peer that goes silent is disconnected after 8 s. Call `PT_Poll` at least
+  every few seconds, or the other side drops you.
 
 ## Hardware Testing
 
