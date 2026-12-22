@@ -324,7 +324,7 @@ sequenceDiagram
     N->>R: Frame arrives
     R->>R: received == total → deliver to callback
 
-    Note over R: 5s timeout if chunks stop arriving
+    Note over R: A partial message is dropped only with its connection
 ```
 
 ## Poll Cycle
@@ -343,8 +343,6 @@ graph TB
     ctact["Abort, fire error"]
     tt{"TCP inactive?<br/>(8s)"}
     ttact["Disconnect (TIMEOUT)"]
-    rt{"Reassembly<br/>timeout? (5s)"}
-    rtact["Disconnect (ERROR)"]
     done["Return"]
 
     poll --> time --> disc
@@ -355,10 +353,8 @@ graph TB
     dt -->|no| ct
     ct -->|yes| ctact --> tt
     ct -->|no| tt
-    tt -->|yes| ttact --> rt
-    tt -->|no| rt
-    rt -->|yes| rtact --> done
-    rt -->|no| done
+    tt -->|yes| ttact --> done
+    tt -->|no| done
 
     style poll fill:#1168bd,stroke:#0b4884,color:#fff
     style plat fill:#1168bd,stroke:#0b4884,color:#fff

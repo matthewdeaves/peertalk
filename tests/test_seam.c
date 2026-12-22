@@ -1807,32 +1807,75 @@ static void test_alloc_peer_exhaustion(void)
 /* Timeout sweeps (driven by setting ctx->current_time directly)        */
 /* ------------------------------------------------------------------ */
 
-static void test_reassembly_timeout(void)
+/* A stall the link survives (under 8 s) must not cost the message: over a
+   stream there is nothing to give up on while the link is alive. */
+static void test_stall_keeps_message(void)
 {
-    PT_Peer_Internal *stale, *fresh;
-    printf("[reassembly_timeout]\n");
+    static const unsigned char C0[12] = {
+        0x00, 0x04, MSG_TYPE, PT_CHUNK_FLAG, 0x00, 0x00, 0x00, 0x02,
+        'A', 'A', 'A', 'A' };
+    static const unsigned char C1[12] = {
+        0x00, 0x04, MSG_TYPE, PT_CHUNK_FLAG, 0x00, 0x01, 0x00, 0x02,
+        'B', 'B', 'B', 'B' };
+    PT_PlatformOps *saved;
+    PT_Peer_Internal *p;
 
+    printf("[stall_keeps_message]\n");
+    saved = install_mock_ops();
     reset_all_peers();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    reset_recorders();
+    PT_Poll((PT_Context *)g_ctx);
+    g_ctx->current_time -= PT_TCP_TIMEOUT - 1;
+    stage_bytes(p, C0, sizeof(C0));
+    pt_messaging_process_tcp_data(g_ctx, p);
 
-    stale = &g_ctx->peers[0];
-    stale->in_use = 1;
-    stale->reassembly_total = 2;
-    stale->reassembly_received = 1;
-    stale->reassembly_timer = 100;
+    p->last_tcp_activity = p->last_tcp_send = g_ctx->current_time + 2;
+    g_script_n = g_script_cursor = 0;
+    PT_Poll((PT_Context *)g_ctx);
+    stage_bytes(p, C1, sizeof(C1));
+    pt_messaging_process_tcp_data(g_ctx, p);
+    CHECK(g_messages == 1, "delivered after a 7 s stall");
 
-    fresh = &g_ctx->peers[1];
-    fresh->in_use = 1;
-    fresh->reassembly_total = 2;
-    fresh->reassembly_received = 1;
-    fresh->reassembly_timer = 104;
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
 
-    g_ctx->current_time = 100 + PT_REASSEMBLY_TIMEOUT; /* 105 */
-    pt_messaging_check_reassembly_timeouts(g_ctx);
+/* Discovery is often stopped once a game starts, so nobody has been heard
+   from for minutes: a dropped peer still gets redialled. */
+static void test_redial_after_quiet_discovery(void)
+{
+    PT_PlatformOps *saved;
+    PT_Peer_Internal *p;
 
-    CHECK(stale->reassembly_total == 0, "stale reassembly aborted");
-    CHECK(stale->reassembly_received == 0, "stale received cleared");
-    CHECK(fresh->reassembly_total == 2, "recent reassembly untouched");
+    printf("[redial_after_quiet_discovery]\n");
+    saved = install_mock_ops();
+    reset_all_peers();
+    reset_recorders();
+    g_ctx->local_ip = 0x0A000001UL;
+    p = fresh_peer(PT_PEER_CONNECTED);
+    p->ip_addr = 0x0A000002UL;
+    g_ctx->peer_count = 1;
+    g_ctx->discovery_listening = 1;
+    g_ctx->auto_mesh = 1;
+    g_ctx->mesh_dial_timer = 0;
+    g_ctx->current_time = 1000;
+    p->last_seen = 1000 - 10 * PT_DISCOVERY_TIMEOUT;
 
+    pt_handle_peer_disconnect(g_ctx, p, PT_TIMEOUT);
+    pt_discovery_check_timeouts(g_ctx);
+    CHECK(p->in_use && g_lost == 0, "not dropped from the list at once");
+    pt_mesh_dial_sweep(g_ctx);
+    CHECK(g_connect_calls == 1, "redialled");
+
+    p->connect_start = 0;
+    g_ctx->current_time += PT_DISCOVERY_TIMEOUT;
+    pt_discovery_check_timeouts(g_ctx);
+    CHECK(!p->in_use && g_lost == 1, "lost if it stays unheard of");
+
+    g_ctx->auto_mesh = 0;
+    g_ctx->discovery_listening = 0;
+    g_ctx->platform_ops = saved;
     reset_all_peers();
 }
 
@@ -2118,16 +2161,6 @@ static void test_clock_step_back(void)
     CHECK(g_tcp_sends == 0, "peer sweep: no spurious keepalive");
     CHECK(g_disconnected == 0, "peer sweep: no spurious inactivity timeout");
 
-    /* reassembly timeout */
-    reset_all_peers();
-    p = &g_ctx->peers[0];
-    p->in_use = 1;
-    p->reassembly_total = 2; p->reassembly_received = 1;
-    p->reassembly_timer = 1000;
-    g_ctx->current_time = 990;
-    pt_messaging_check_reassembly_timeouts(g_ctx);
-    CHECK(p->reassembly_total == 2, "reassembly: not aborted on clock step");
-
     /* auto-mesh timer armed in the future must re-arm, not stall */
     reset_all_peers();
     reset_recorders();
@@ -2235,18 +2268,6 @@ static void test_clock_step_back_recovers(void)
     pt_discovery_check_timeouts(g_ctx);
     CHECK(g_lost == 1 && p->in_use == 0, "step back: silent peer still lost");
     g_ctx->discovery_listening = 0;
-
-    /* reassembly: stalled message is still aborted */
-    reset_all_peers();
-    p = &g_ctx->peers[0];
-    p->in_use = 1;
-    p->reassembly_total = 2; p->reassembly_received = 1;
-    p->reassembly_timer = 1000;
-    g_ctx->current_time = 900;
-    pt_messaging_check_reassembly_timeouts(g_ctx);
-    g_ctx->current_time = 900 + PT_REASSEMBLY_TIMEOUT;
-    pt_messaging_check_reassembly_timeouts(g_ctx);
-    CHECK(p->reassembly_total == 0, "step back: stalled reassembly aborted");
 
     g_ctx->platform_ops = saved;
     reset_all_peers();
@@ -3009,7 +3030,8 @@ int main(void)
     test_alloc_peer_exhaustion();
 
     /* Timeout sweeps */
-    test_reassembly_timeout();
+    test_stall_keeps_message();
+    test_redial_after_quiet_discovery();
     test_discovery_timeout();
     test_peer_timeouts();
 

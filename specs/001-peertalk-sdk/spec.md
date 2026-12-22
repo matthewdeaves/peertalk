@@ -356,9 +356,9 @@ exchange.
   MacTCP, Open Transport) with identical behavior at the
   developer-facing level.
 - **FR-016**: SDK MUST remove a peer from the discovered list
-  after 10 seconds without a discovery broadcast.
-- **FR-017**: SDK MUST discard incomplete chunked messages
-  after a 5-second reassembly timeout.
+  after 15 seconds without a discovery broadcast.
+- **FR-017**: SDK MUST discard an incomplete chunked message
+  only when its connection ends or its chunks are out of order.
 - **FR-018**: SDK MUST reject fast messages that exceed the
   single-datagram size limit with an appropriate error.
 - **FR-019**: SDK MUST use clog as its logging dependency.

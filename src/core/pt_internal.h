@@ -49,7 +49,6 @@
 #define PT_TCP_TIMEOUT          8  /* seconds of TCP inactivity */
 #define PT_KEEPALIVE_INTERVAL   2  /* seconds between TCP keepalives */
 #define PT_CONNECT_TIMEOUT      15  /* seconds to establish TCP */
-#define PT_REASSEMBLY_TIMEOUT   5   /* seconds for chunk reassembly */
 #define PT_MESH_RETRY_INTERVAL  2   /* seconds between auto-mesh dial sweeps */
 
 #define PT_UDP_MTU_SAFE         1400 /* max fast message payload */
@@ -246,7 +245,6 @@ typedef struct PT_Peer_Internal {
     unsigned char  reassembly_type;
     unsigned short reassembly_received;
     unsigned short reassembly_total;
-    unsigned long  reassembly_timer;
     size_t         reassembly_stride; /* payload size of first chunk */
 
     /* Platform-specific per-peer state */
@@ -370,7 +368,6 @@ void      pt_messaging_process_tcp_data(PT_Context_Internal *ctx,
 void      pt_messaging_process_udp_data(PT_Context_Internal *ctx,
                                         const void *data, size_t len,
                                         unsigned long source_ip);
-void      pt_messaging_check_reassembly_timeouts(PT_Context_Internal *ctx);
 
 /* pt_core.c */
 void      pt_format_ip(unsigned long ip, char *buf);

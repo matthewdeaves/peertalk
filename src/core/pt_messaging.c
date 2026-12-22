@@ -264,7 +264,6 @@ static void append_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
                peer->tcp_recv_buf + PT_TCP_CHUNK_HEADER,
                chunk_payload);
         peer->reassembly_received++;
-        peer->reassembly_timer = ctx->current_time;
     } else {
         /* Only a sender with another limit does this.  Report it and
            drop the one message (its other chunks no longer match): a
@@ -353,7 +352,6 @@ static int process_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
         peer->reassembly_type = msg_type;
         peer->reassembly_total = total;
         peer->reassembly_received = 0;
-        peer->reassembly_timer = ctx->current_time;
         peer->reassembly_stride = chunk_payload;
     }
 
@@ -480,31 +478,5 @@ void pt_messaging_process_udp_data(PT_Context_Internal *ctx,
             ctx->udp_rx.b,
             (size_t)payload_len,
             ctx->callbacks.on_message_data[msg_type]);
-    }
-}
-
-/* ------------------------------------------------------------------ */
-/* Internal: Reassembly timeout check                                  */
-/* ------------------------------------------------------------------ */
-
-void pt_messaging_check_reassembly_timeouts(PT_Context_Internal *ctx)
-{
-    int i;
-
-    for (i = 0; i < ctx->max_peers; i++) {
-        if (!ctx->peers[i].in_use) continue;
-        if (ctx->peers[i].reassembly_total == 0) continue;
-
-        ctx->peers[i].reassembly_timer =
-            pt_clamp_stamp(ctx->peers[i].reassembly_timer, ctx->current_time);
-        if (PT_ELAPSED(ctx->current_time, ctx->peers[i].reassembly_timer) >=
-            PT_REASSEMBLY_TIMEOUT) {
-            CLOG_WARN("Reassembly timeout for peer %s",
-                      ctx->peers[i].name);
-            ctx->peers[i].reassembly_total = 0;
-            ctx->peers[i].reassembly_received = 0;
-            pt_handle_peer_disconnect(ctx, &ctx->peers[i],
-                                      PT_DISCONNECT_ERROR);
-        }
     }
 }

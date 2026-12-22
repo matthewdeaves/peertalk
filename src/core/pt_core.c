@@ -241,7 +241,6 @@ PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx)
             ctx->peers[i].in_use = 1;
             pt_peer_reset_rx(&ctx->peers[i]);
             ctx->peers[i].reassembly_type = 0;
-            ctx->peers[i].reassembly_timer = 0;
             pt_platform_peer_clear(&ctx->peers[i].platform_peer);
             return &ctx->peers[i];
         }
@@ -358,6 +357,9 @@ void pt_handle_peer_disconnect(PT_Context_Internal *ctx,
     peer->state = PT_PEER_DISCONNECTED;
     pt_peer_reset_rx(peer);
     peer->connect_start = 0;
+    /* discovery may have been stopped for a while: give the peer the full
+       time to be redialled before it counts as lost */
+    peer->last_seen = ctx->current_time;
 
     CLOG_INFO("Peer %s disconnected (reason: %d)",
               peer->name, (int)reason);
@@ -763,8 +765,7 @@ int pt_interval_due(unsigned long *next, unsigned long now,
 
 /* Per-peer connect/keepalive/inactivity sweep.  Split out of PT_Poll so
    the core-logic unit tests can drive it directly by setting
-   ctx->current_time -- matching pt_discovery_check_timeouts() and
-   pt_messaging_check_reassembly_timeouts(), the sibling sweeps. */
+   ctx->current_time, as with pt_discovery_check_timeouts(). */
 void pt_check_peer_timeouts(PT_Context_Internal *ctx)
 {
     int i;
@@ -878,13 +879,13 @@ void PT_Poll(PT_Context *pub_ctx)
         }
     }
 
-    /* Timeout sweeps: discovery, per-peer connect/keepalive/inactivity,
-       reassembly.  All three are extracted so the core-logic unit tests
-       can drive each directly with a hand-set ctx->current_time. */
+    /* Timeout sweeps: discovery and per-peer connect/keepalive/inactivity,
+       extracted so the core-logic unit tests can drive each directly with a
+       hand-set ctx->current_time.  A partial message has no timeout of its
+       own: it lives as long as the link does. */
     pt_discovery_check_timeouts(ctx);
     pt_flush_peers(ctx);
     pt_check_peer_timeouts(ctx);
-    pt_messaging_check_reassembly_timeouts(ctx);
 
     /* Maintain the full mesh (no-op unless PT_EnableAutoMesh was called). */
     pt_mesh_dial_sweep(ctx);

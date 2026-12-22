@@ -71,7 +71,6 @@ within PT_Context.
 | reassembly_type | Message type being reassembled |
 | reassembly_received | Count of chunks received |
 | reassembly_total | Total chunks expected |
-| reassembly_timer | Timestamp when reassembly started (5-second timeout) |
 | reassembly_stride | Payload size of first chunk (for offset calculation) |
 | platform_peer | Platform-specific per-peer state (fd, StreamPtr, EndpointRef) |
 
