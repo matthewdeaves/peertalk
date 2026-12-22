@@ -387,9 +387,7 @@ If an application needs to reject a peer that claims another peer's identity, th
 - **Shutdown ordering.** `PT_Shutdown` broadcasts a UDP leave and closes TCP abruptly. A partner normally reports the leave as `PT_QUIT`, whether its link then ends by reset, abort or close: every backend reads UDP before the connections, and MacTCP and Open Transport act only on an end seen before that read. The leave is one datagram; if it is lost the end is reported as `PT_DISCONNECT_ERROR`. It releases the connection on hearing the leave, so TCP data it has not yet read is lost. An app whose last messages must arrive calls `PT_DisconnectAll` and keeps polling before `PT_Shutdown`.
 - **Closing.** `PT_Disconnect` closes in the background on every backend: the stream, endpoint or socket is kept until the queued bytes and goodbye are sent and, on MacTCP and Open Transport, the peer has closed too (TCPClose, `OTSndOrderlyDisconnect`), for at most 8 s. Then it is reset. A new link with the same peer takes the queue over and ends the old one sooner (`PT_Connect` waits for it first), as does a shortage of slots on the Mac; Open Transport endpoints without orderly release are reset at once. A reset can cost the peer data it has not yet read.
 - **Discovery stopped on both sides.** After `PT_StopDiscovery` on both ends, a link cut for more than 15 s does not come back: neither side announces, so the peer records expire. It returns when one of them calls `PT_StartDiscovery` again.
-- **Cross builds and hardware.** The 1.14.0 MacTCP and Open Transport changes are tested against fake transports on the build host only.
-
-<!-- HARDWARE-STATUS: emulator results for the released commit go here. -->
+- **Cross builds and hardware.** The 1.14.0 MacTCP (68k) and Open Transport changes are tested against fake transports on the build host and on emulated Macs (System 6.0.8, Mac OS 9.2.2), not yet on real hardware. PPC MacTCP is built and tested against the fake transport only. A failed Open Transport accept has only been seen with the fake transport.
 
 ## Layering
 

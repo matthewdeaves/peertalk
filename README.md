@@ -286,18 +286,30 @@ still pull the `PT_<appname>` clog file directly.
 ## Hardware Verification
 
 Releases up to 1.13 were verified with the test apps on real Classic Mac
-hardware. The MacTCP and Open Transport code as it is now has only run against
-the fake transports in `tests/classic/`.
+hardware. 1.14 has run on emulated Macs and against the fake transports in
+`tests/classic/`, not yet on real ones.
 
-<!-- HARDWARE-STATUS: emulator results for the released commit go here. -->
+Emulated Macs with 1.14, each talking to a Linux peer:
 
-Last hardware results:
+- **Mac SE** (System 6.0.8, MacTCP): connects, and quitting with a connection
+  open is reported as `PT_QUIT` by the other side, 3 times out of 3. A killed
+  peer was noticed within 5 s and a cut link within 8 s, with a reconnection
+  after both.
+- **Power Macintosh** (Mac OS 9.2.2, Open Transport): test_lifecycle PASS, 12 of
+  12 quick connections right after launch accepted, and the same `PT_QUIT`. A
+  killed peer was noticed within 6 s and a cut link within 9 s, with a
+  reconnection after both.
+
+Emulators say nothing about speed on the real machines. PPC MacTCP has not been
+run with 1.14.
+
+Last results on real hardware (1.13 and earlier):
 
 - **Mac SE** (68000, System 6.0.8, MacTCP): test_lifecycle, test_reliable, test_multi PASS
 - **Performa 6200** (PPC 603, System 7.5.3, MacTCP): test_lifecycle, test_reliable, test_multi, test_init_only PASS
 - **Performa 6400** (PPC 603e, System 7.6.1, Open Transport): test_lifecycle, test_reliable, test_multi, test_init_only PASS
 
-4-peer multi-peer test verified: all 4 machines (POSIX + Mac SE + 6200 + 6400) discovering, connecting, and exchanging broadcasts simultaneously.
+4-peer multi-peer test verified (1.13 and earlier): all 4 machines (POSIX + Mac SE + 6200 + 6400) discovering, connecting, and exchanging broadcasts simultaneously.
 
 ## Design Principles
 
