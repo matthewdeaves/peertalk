@@ -9,7 +9,7 @@
 
 ### User Story 1 - Get peer IP as formatted string (Priority: P1)
 
-The csend-pt chat application (and any other PeerTalk app with a GUI) needs to display peers in a list showing "username@ip". The developer calls `PT_PeerAddress(peer)` and gets back a dotted-quad string like "10.188.1.213" that can be concatenated with the peer name for display.
+The csend-pt chat application (and any other PeerTalk app with a GUI) needs to display peers in a list showing "username@ip". The developer calls `PT_PeerAddress(peer)` and gets back a dotted-quad string like "192.0.2.213" that can be concatenated with the peer name for display.
 
 **Why this priority**: This is the entire feature. The old csend GUI showed "username@ip" in the peer list. Without this, the developer has no way to get the IP from an opaque `PT_Peer*`.
 
@@ -17,7 +17,7 @@ The csend-pt chat application (and any other PeerTalk app with a GUI) needs to d
 
 **Acceptance Scenarios**:
 
-1. **Given** a discovered peer at 10.188.1.213, **When** calling `PT_PeerAddress(peer)`, **Then** returns "10.188.1.213"
+1. **Given** a discovered peer at 192.0.2.213, **When** calling `PT_PeerAddress(peer)`, **Then** returns "192.0.2.213"
 2. **Given** a NULL peer pointer, **When** calling `PT_PeerAddress(NULL)`, **Then** returns "" (empty string, not NULL)
 3. **Given** a connected peer, **When** calling `PT_PeerAddress(peer)`, **Then** returns the same IP as when the peer was discovered
 
