@@ -2295,6 +2295,78 @@ static void test_send_error_paths(void)
 /* main                                                                */
 /* ------------------------------------------------------------------ */
 
+/* A host with two interfaces must ignore its own broadcasts from either
+   and judge dial direction by the address facing the peer. */
+static void test_multi_homed(void)
+{
+    unsigned char pkt[PT_DISCOVERY_MAX];
+    PT_Peer_Internal *p;
+    unsigned long first = inet_addr("10.0.0.5");
+    unsigned long second = inet_addr("192.168.7.5");
+    unsigned long peer_ip = inet_addr("192.168.7.3");
+    int saved_count = g_ctx->own_count;
+    int len;
+
+    printf("[multi_homed]\n");
+    reset_all_peers();
+    g_ctx->local_ip = first;
+    g_ctx->own_ip[0] = first;
+    g_ctx->own_mask[0] = inet_addr("255.255.255.0");
+    g_ctx->own_ip[1] = second;
+    g_ctx->own_mask[1] = inet_addr("255.255.255.0");
+    g_ctx->own_count = 2;
+
+    memcpy(pkt, "PTLK", 4);
+    pkt[4] = 2;
+    pkt[5] = 0;
+    memcpy(pkt + 6, "me", 3);
+    len = 9;
+    pt_discovery_receive(g_ctx, pkt, (size_t)len, second);
+    CHECK(PT_GetPeerCount((PT_Context *)g_ctx) == 0,
+          "own second address ignored");
+
+    p = fresh_peer(PT_PEER_CONNECTED);
+    p->ip_addr = peer_ip;
+    CHECK(PT_ShouldInitiate((PT_Context *)g_ctx, (PT_Peer *)p) == 0,
+          "dial direction uses the address on the peer's subnet");
+    CHECK(PT_GetPeerRank((PT_Context *)g_ctx, NULL) == 1,
+          "rank uses it too");
+
+    g_ctx->own_count = saved_count;
+    reset_all_peers();
+}
+
+/* The same address connecting again after silence is a restarted peer, not
+   a duplicate. */
+static void test_restarted_peer(void)
+{
+    PT_PlatformOps *saved;
+    PT_PlatformPeer incoming;
+    PT_Peer_Internal *p;
+
+    printf("[restarted_peer]\n");
+    reset_all_peers();
+    reset_recorders();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    p->ip_addr = inet_addr("10.0.0.9");
+    p->inbound = 1;
+    p->platform_peer.tcp_fd = 7;
+    p->last_tcp_activity = 100;
+    g_ctx->peer_count = 1;
+    g_ctx->current_time = 100 + PT_KEEPALIVE_INTERVAL + 2;
+    saved = install_mock_ops();
+    memset(&incoming, 0, sizeof(incoming));
+    incoming.tcp_fd = 42;
+    CHECK(pt_handle_incoming_connection(g_ctx, p->ip_addr, &incoming) == p,
+          "new connection adopted");
+    g_ctx->platform_ops = saved;
+    CHECK(g_disconnected == 1 && g_disconnect_calls == 1,
+          "old one reported and closed");
+    CHECK(p->state == PT_PEER_CONNECTED && p->platform_peer.tcp_fd == 42,
+          "connected on the new transport");
+    reset_all_peers();
+}
+
 int main(void)
 {
     PT_Context *pub;
@@ -2378,6 +2450,8 @@ int main(void)
 
     /* POSIX backend */
     test_posix_partial_send_reports_count();
+    test_multi_homed();
+    test_restarted_peer();
     test_posix_fd_beyond_setsize();
     test_debug_send_huge_len();
 

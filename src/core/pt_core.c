@@ -1096,20 +1096,31 @@ int PT_GetPeerRank(const PT_Context *pub_ctx, const PT_Peer *pub_peer)
     const PT_Context_Internal *ctx = (const PT_Context_Internal *)pub_ctx;
     const PT_Peer_Internal *peer = (const PT_Peer_Internal *)pub_peer;
     unsigned long target_ip;
+    unsigned long self_ip;
     int rank = 0;
     int i;
 
     if (!ctx) return -1;
 
+    /* The address the others know us by: the one on their subnet. */
+    self_ip = ctx->local_ip;
+    for (i = 0; i < ctx->max_peers; i++) {
+        if (ctx->peers[i].in_use &&
+            ctx->peers[i].state == PT_PEER_CONNECTED) {
+            self_ip = pt_local_ip_for(ctx, ctx->peers[i].ip_addr);
+            break;
+        }
+    }
+
     if (peer) {
         if (peer->state != PT_PEER_CONNECTED) return -1;
         target_ip = peer->ip_addr;
     } else {
-        target_ip = ctx->local_ip;
+        target_ip = self_ip;
     }
 
     /* Count connected peers + self with IP below target */
-    if (pt_ip_cmp(ctx->local_ip, target_ip) < 0) rank++;
+    if (pt_ip_cmp(self_ip, target_ip) < 0) rank++;
 
     for (i = 0; i < ctx->max_peers; i++) {
         if (!ctx->peers[i].in_use) continue;

@@ -2,6 +2,12 @@
  * pt_posix.c -- POSIX platform backend (BSD sockets + select)
  */
 
+/* IFF_* in <net/if.h> are not POSIX: ask glibc for them.  (Darwin shows
+   them unless a feature macro hides them.) */
+#ifdef __linux__
+#define _DEFAULT_SOURCE 1 /* NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) */
+#endif
+
 #include "pt_internal.h"
 
 #ifdef PT_PLATFORM_POSIX
@@ -12,6 +18,8 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <arpa/inet.h>
+#include <net/if.h>
+#include <ifaddrs.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
@@ -36,6 +44,10 @@ typedef struct {
     int tcp_listen_fd;  /* TCP listener, port 7354 */
     int udp_msg_fd;     /* UDP socket, port 7355 */
     int listening;       /* tcp_listen called? */
+
+    /* Directed broadcast address of each attached subnet (network order) */
+    in_addr_t bcast[PT_MAX_IFACES];
+    int       bcast_count;
 
     /* next_event() iterator state (one select() per poll round, then
        one lifecycle event handed back per call). */
@@ -135,7 +147,9 @@ static int create_tcp_listener(unsigned short port)
     return fd;
 }
 
-static unsigned long get_local_ip(void)
+/* Source address of the default route, or 0 if there is none.  Connecting
+   a UDP socket sends nothing. */
+static unsigned long get_route_ip(void)
 {
     int fd;
     struct sockaddr_in addr;
@@ -143,7 +157,7 @@ static unsigned long get_local_ip(void)
 
     /* Connect a UDP socket to a public IP to determine local IP */
     fd = socket(AF_INET, SOCK_DGRAM, 0);
-    if (fd < 0) return htonl(INADDR_LOOPBACK);
+    if (fd < 0) return 0;
 
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
@@ -152,16 +166,76 @@ static unsigned long get_local_ip(void)
 
     if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
         close(fd);
-        return htonl(INADDR_LOOPBACK);
+        return 0;
     }
 
     if (getsockname(fd, (struct sockaddr *)&addr, &len) < 0) {
         close(fd);
-        return htonl(INADDR_LOOPBACK);
+        return 0;
     }
 
     close(fd);
     return addr.sin_addr.s_addr;
+}
+
+/* Record every address this host has and one broadcast address per subnet,
+   the default route's first.  Without a default route the first interface
+   supplies the local IP. */
+static void scan_interfaces(PT_Context_Internal *ctx)
+{
+    struct ifaddrs *list = NULL;
+    struct ifaddrs *ifa;
+    unsigned long primary = get_route_ip();
+    in_addr_t net[PT_MAX_IFACES];
+    int pass, i;
+
+    ctx->own_count = 0;
+    g_posix.bcast_count = 0;
+
+    if (getifaddrs(&list) != 0) list = NULL;
+
+    /* pass 0: the default route's interface; pass 1: the others.  Two
+       interfaces on one subnet get one broadcast, so that a host wired and
+       wireless to the same LAN is not discovered twice. */
+    for (pass = 0; pass < 2; pass++) {
+        for (ifa = list; ifa; ifa = ifa->ifa_next) {
+            struct sockaddr_in sin;
+            in_addr_t ip, mask;
+
+            if (!ifa->ifa_addr || !ifa->ifa_netmask ||
+                ifa->ifa_addr->sa_family != AF_INET) continue;
+            if (!(ifa->ifa_flags & IFF_UP) ||
+                (ifa->ifa_flags & IFF_LOOPBACK)) continue;
+
+            memcpy(&sin, ifa->ifa_addr, sizeof(sin));
+            ip = sin.sin_addr.s_addr;
+            memcpy(&sin, ifa->ifa_netmask, sizeof(sin));
+            mask = sin.sin_addr.s_addr;
+            if ((pass == 0) != ((unsigned long)ip == primary)) continue;
+            if (ctx->own_count >= PT_MAX_IFACES) break;
+
+            ctx->own_ip[ctx->own_count] = (unsigned long)ip;
+            ctx->own_mask[ctx->own_count] = (unsigned long)mask;
+            ctx->own_count++;
+
+            if (!(ifa->ifa_flags & IFF_BROADCAST)) continue;
+            for (i = 0; i < g_posix.bcast_count; i++) {
+                if (net[i] == (ip & mask)) break;
+            }
+            if (i < g_posix.bcast_count) continue;
+            net[g_posix.bcast_count] = ip & mask;
+            g_posix.bcast[g_posix.bcast_count++] = ip | ~mask;
+        }
+    }
+    if (list) freeifaddrs(list);
+
+    if (primary != 0) {
+        ctx->local_ip = primary;
+    } else if (ctx->own_count > 0) {
+        ctx->local_ip = ctx->own_ip[0];
+    } else {
+        ctx->local_ip = htonl(INADDR_LOOPBACK);
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -202,8 +276,7 @@ static PT_Status posix_init(PT_Context_Internal *ctx)
         return PT_ERR_INIT;
     }
 
-    /* Get local IP */
-    ctx->local_ip = get_local_ip();
+    scan_interfaces(ctx);
     ctx->platform_state = &g_posix;
 
     {
@@ -249,30 +322,42 @@ static void posix_shutdown(PT_Context_Internal *ctx)
     (void)ctx;
 }
 
-static PT_Status posix_udp_broadcast(PT_Context_Internal *ctx,
-                                     unsigned short port,
-                                     const void *data, size_t len)
+static int send_datagram(int fd, in_addr_t ip, unsigned short port,
+                         const void *data, size_t len)
 {
     struct sockaddr_in addr;
-    ssize_t sent;
-    int fd;
-
-    (void)ctx;
-
-    if (port == PT_DISCOVERY_PORT) {
-        fd = g_posix.discovery_fd;
-    } else {
-        fd = g_posix.udp_msg_fd;
-    }
 
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
     addr.sin_port = htons(port);
-    addr.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+    addr.sin_addr.s_addr = ip;
+    return sendto(fd, data, len, 0,
+                  (struct sockaddr *)&addr, sizeof(addr)) >= 0;
+}
 
-    sent = sendto(fd, data, len, 0,
-                  (struct sockaddr *)&addr, sizeof(addr));
-    return (sent >= 0) ? PT_OK : PT_ERR_SEND_FAILED;
+/* Discovery goes to 255.255.255.255 (one interface, accepted whatever mask
+   the receiver has) and to each subnet's own broadcast address; receiving
+   it twice is harmless.  Other ports are sent once if possible, so that a
+   log sink does not see every line repeated. */
+static PT_Status posix_udp_broadcast(PT_Context_Internal *ctx,
+                                     unsigned short port,
+                                     const void *data, size_t len)
+{
+    int fd, i;
+    int sent;
+
+    (void)ctx;
+
+    fd = (port == PT_DISCOVERY_PORT) ? g_posix.discovery_fd
+                                     : g_posix.udp_msg_fd;
+
+    sent = send_datagram(fd, htonl(INADDR_BROADCAST), port, data, len);
+    if (port == PT_DISCOVERY_PORT || !sent) {
+        for (i = 0; i < g_posix.bcast_count; i++) {
+            sent |= send_datagram(fd, g_posix.bcast[i], port, data, len);
+        }
+    }
+    return sent ? PT_OK : PT_ERR_SEND_FAILED;
 }
 
 static PT_Status posix_udp_send(PT_Context_Internal *ctx,
@@ -298,9 +383,8 @@ static PT_Status posix_udp_send(PT_Context_Internal *ctx,
 static PT_Status posix_udp_listen(PT_Context_Internal *ctx,
                                   unsigned short port)
 {
-    /* Already bound in init, just mark as listening */
-    (void)ctx;
-    (void)port;
+    /* Already bound in init.  Interfaces may have changed since then. */
+    if (port == PT_DISCOVERY_PORT) scan_interfaces(ctx);
     return PT_OK;
 }
 
