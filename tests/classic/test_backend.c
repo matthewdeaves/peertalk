@@ -444,6 +444,79 @@ static void t_oversize(void)
     CHECK(g_disc == 1 && g_reason == PT_DISCONNECT_ERROR, "disconnected");
 }
 
+/* The other end closes, in order or abortively, with and without goodbye. */
+static void t_remote_close(void)
+{
+    static const char *const what[] = {
+        "orderly: ERROR, data delivered", "abortive: ERROR, data delivered",
+        "orderly after goodbye: QUIT", "abortive after goodbye: QUIT"
+    };
+    static const unsigned char bye[] = {0, 0, 255, 0};
+    unsigned char one[16];
+    int k, c;
+    start();
+    for (k = 0; k < 4; k++) {
+        int orderly = !(k & 1), goodbye = k >= 2;
+        int msgs = g_msgs, disc = g_disc;
+        c = accept_one(PEER_IP);
+        fake_feed(c, one, frame(one, MSG_R, "end", 3));
+        if (goodbye) fake_feed(c, bye, sizeof(bye));
+        /* an abortive close may discard data not yet read */
+        if (!orderly) poll_n(2);
+        fake_close(c, orderly);
+        poll_n(4);
+        CHECK(g_msgs == msgs + 1 && g_disc == disc + 1 &&
+              g_reason == (goodbye ? PT_QUIT : PT_DISCONNECT_ERROR), what[k]);
+    }
+    CHECK(g_conn == 4, "the same peer got back in each time");
+}
+
+/* PT_Shutdown with sends still in flight releases everything. */
+static void t_shutdown(void)
+{
+    static unsigned char msg[600];
+    int a, b;
+    PT_Peer *first;
+    start();
+    a = accept_one(PEER_IP);
+    first = g_peer;
+    b = accept_one(OTHER_IP);
+    fake_set_window(a, 0);
+    fake_set_window(b, 0);
+    PT_Send(ctx, first, MSG_R, msg, sizeof(msg));
+    PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg));
+    PT_Disconnect(ctx, first); /* leaves a close lingering on MacTCP */
+    PT_Shutdown(ctx);
+    CHECK(fake_blocked == 0, "did not wait on the network");
+    CHECK(fake_open_handles() == 0, "every stream released");
+    CHECK(fake_allocated == 0, "every block freed");
+    start();
+    CHECK(accept_one(PEER_IP) >= 0 && g_conn == 3, "usable again");
+}
+
+/* PT_Init failing at any point leaves nothing behind. */
+static void t_failed_init(void)
+{
+    int kind, n, failed = 0, leaks = 0;
+    for (kind = 0; kind < 3; kind++) {
+        for (n = 1; n <= (kind == 2 ? 2 : 16); n++) {
+            PT_Context *c = NULL;
+            fake_fail_alloc = kind == 0 ? n : 0;
+            fake_fail_create = kind == 1 ? n : 0;
+            fake_fail_init = kind == 2 ? n : 0;
+            if (PT_Init(&c, "me") == PT_OK) PT_Shutdown(c);
+            else failed++;
+            leaks += fake_open_handles() != 0 || fake_allocated != 0;
+            fake_fail_alloc = fake_fail_create = fake_fail_init = 0;
+        }
+    }
+    printf("  %d of 34 attempts failed\n", failed);
+    CHECK(failed >= 6, "the failures were reported");
+    CHECK(leaks == 0, "no stream or memory left behind");
+    start();
+    CHECK(accept_one(PEER_IP) >= 0 && g_conn == 1, "a later PT_Init works");
+}
+
 /* 4 MB machine: seven peers at most, and little memory. */
 static void t_memory(void)
 {
@@ -486,6 +559,9 @@ int main(int argc, char **argv)
         {"double_connect", t_double_connect},
         {"timeout", t_timeout},
         {"oversize", t_oversize},
+        {"remote_close", t_remote_close},
+        {"shutdown", t_shutdown},
+        {"failed_init", t_failed_init},
         {"memory", t_memory}
     };
     size_t i;

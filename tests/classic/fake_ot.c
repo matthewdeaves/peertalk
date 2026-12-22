@@ -46,8 +46,15 @@ static void notify(EndpointRef ep, OTEventCode code)
     if (ep->notify) ep->notify(ep->ctx, code, 0, NULL);
 }
 
-OSStatus InitOpenTransport(void) { return kOTNoError; }
-void     CloseOpenTransport(void) {}
+static int s_ot_open;
+
+OSStatus InitOpenTransport(void)
+{
+    if (fake_fail_init == 1) return -1;
+    s_ot_open++;
+    return kOTNoError;
+}
+void     CloseOpenTransport(void) { s_ot_open--; }
 
 OTConfigurationRef OTCreateConfiguration(const char *path)
 {
@@ -61,6 +68,10 @@ EndpointRef OTOpenEndpoint(OTConfigurationRef cfg, UInt32 flags, void *info,
 {
     int i;
     (void)flags; (void)info;
+    if (fake_fail_create && !--fake_fail_create) {
+        *err = -1;
+        return kOTInvalidEndpointRef;
+    }
     for (i = 0; i < NEP; i++) {
         if (s_ep[i].used) continue;
         memset(&s_ep[i], 0, sizeof(s_ep[i]));
@@ -105,6 +116,7 @@ void OTInitInetAddress(InetAddress *addr, InetPort port, InetHost host)
 OSStatus OTInetGetInterfaceInfo(InetInterfaceInfo *info, long index)
 {
     (void)index;
+    if (fake_fail_init == 2) return -1;
     info->fAddress = 0x0A000002UL;
     info->fNetmask = 0xFFFFFF00UL;
     info->fBroadcastAddr = 0x0A0000FFUL;
@@ -392,6 +404,13 @@ void fake_close(int c, int orderly)
     EndpointRef ep = conn(c);
     ep->pend |= orderly ? T_ORDREL : T_DISCONNECT;
     notify(ep, orderly ? T_ORDREL : T_DISCONNECT);
+}
+
+int fake_open_handles(void)
+{
+    int i, n = s_ot_open;
+    for (i = 0; i < NEP; i++) n += s_ep[i].used;
+    return n;
 }
 
 size_t fake_sent(int c, unsigned char *out, size_t cap)

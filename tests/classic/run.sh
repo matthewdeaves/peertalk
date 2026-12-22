@@ -10,9 +10,9 @@ rc=0
 for b in mactcp ot; do
     if [ $b = mactcp ]; then def=PT_PLATFORM_MACTCP; src=mactcp/pt_mactcp.c
     else def=PT_PLATFORM_OT; src=opentransport/pt_ot.c; fi
-    # -w for the backend only: "\p" Pascal strings are a Mac compiler escape.
-    ${CC:-cc} -std=gnu89 -g -D$def -I"$here/stubs" -I"$root/include" \
-        -I"$root/src/core" -I"$CLOG_DIR/include" -w "$@" \
+    ${CC:-cc} -std=gnu89 -g -Wall -Wextra -Wno-unused-parameter -Werror \
+        -D$def -I"$here/stubs" -I"$root/include" \
+        -I"$root/src/core" -I"$CLOG_DIR/include" "$@" \
         -c "$root/src/platform/$src" -o "$out/backend_$b.o" || exit 1
     ${CC:-cc} -std=gnu89 -g -Wall -Wextra -Wno-unused-parameter \
         -Wno-overlength-strings -D$def -DCLOG_STRIP \

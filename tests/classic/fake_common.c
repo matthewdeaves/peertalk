@@ -7,6 +7,9 @@ unsigned long fake_ticks = 6000;
 long          fake_free_mem = 2500000L;
 int           fake_blocked = 0;
 long          fake_allocated = 0;
+int           fake_fail_alloc = 0;
+int           fake_fail_create = 0;
+int           fake_fail_init = 0;
 
 unsigned long TickCount(void) { return fake_ticks; }
 long FreeMem(void) { return fake_free_mem; }
@@ -15,7 +18,9 @@ void MoreMasters(void) {}
 
 Ptr NewPtrClear(Size n)
 {
-    long *p = (long *)calloc(1, (size_t)n + sizeof(long) * 2);
+    long *p;
+    if (fake_fail_alloc && !--fake_fail_alloc) return NULL;
+    p = (long *)calloc(1, (size_t)n + sizeof(long) * 2);
     if (!p) return NULL;
     p[0] = n;
     fake_allocated += n;

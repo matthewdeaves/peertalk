@@ -115,6 +115,7 @@ static OSErr control(void *p, int async)
     /* The three PB layouts share their leading fields. */
     if (code == ipctlGetAddr) {
         GetAddrParamBlock *g = (GetAddrParamBlock *)p;
+        if (fake_fail_init == 2) return g->ioResult = -1;
         g->ourAddress = 0x0A000002UL;
         g->ioResult = noErr;
         return noErr;
@@ -123,6 +124,8 @@ static OSErr control(void *p, int async)
         UStream *u = ub->udpStream ? &s_udp[ub->udpStream - 1] : NULL;
         ub->ioResult = noErr;
         if (code == UDPCreate) {
+            if (fake_fail_create && !--fake_fail_create)
+                return ub->ioResult = -1;
             for (i = 0; i < 4; i++) {
                 if (s_udp[i].used) continue;
                 memset(&s_udp[i], 0, sizeof(s_udp[i]));
@@ -155,6 +158,7 @@ static OSErr control(void *p, int async)
     pb->ioResult = noErr;
     switch (code) {
     case TCPCreate:
+        if (fake_fail_create && !--fake_fail_create) return pb->ioResult = -1;
         for (i = 0; i < NSTREAM; i++) {
             if (s_tcp[i].used) continue;
             memset(&s_tcp[i], 0, sizeof(s_tcp[i]));
@@ -221,7 +225,12 @@ static OSErr control(void *p, int async)
     return pb->ioResult == inProgress ? noErr : pb->ioResult;
 }
 
-OSErr PBOpenSync(ParamBlockRec *pb) { pb->ioParam.ioRefNum = -49; return noErr; }
+OSErr PBOpenSync(ParamBlockRec *pb)
+{
+    if (fake_fail_init == 1) return -1;
+    pb->ioParam.ioRefNum = -49;
+    return noErr;
+}
 
 static OSErr udp_write(UDPiopb *pb) { pb->ioResult = noErr; return noErr; }
 
@@ -301,6 +310,14 @@ void fake_fail_listen(void)
             return;
         }
     }
+}
+
+int fake_open_handles(void)
+{
+    int i, n = 0;
+    for (i = 0; i < NSTREAM; i++) n += s_tcp[i].used;
+    for (i = 0; i < 4; i++) n += s_udp[i].used;
+    return n;
 }
 
 size_t fake_sent(int c, unsigned char *out, size_t cap)

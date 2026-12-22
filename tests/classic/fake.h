@@ -21,6 +21,12 @@ void   fake_set_peer_dead(int c);            /* sends never complete */
 void   fake_advance(void);                   /* complete what can complete */
 size_t fake_unread(int c);
 
+/* Failures for PT_Init: the Nth call from now fails (0 = none). */
+extern int fake_fail_alloc;   /* NewPtrClear */
+extern int fake_fail_create;  /* TCPCreate/UDPCreate or OTOpenEndpoint */
+extern int fake_fail_init;    /* 1 = driver / Open Transport, 2 = address */
+int    fake_open_handles(void); /* streams or endpoints not yet released */
+
 void   fake_udp(int port, const void *data, size_t len, unsigned long ip);
 int    fake_udp_pending(int port);
 
