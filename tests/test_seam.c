@@ -16,7 +16,7 @@
  * core entry points and the context/peer structs.
  */
 
-#define _DEFAULT_SOURCE 1   /* usleep */
+#define _DEFAULT_SOURCE 1
 
 #include "peertalk.h"
 #include "clog.h"
@@ -26,6 +26,7 @@
 #include <stdlib.h>   /* malloc, free */
 #include <string.h>
 #include <unistd.h>   /* dup, close -- real fd for the no-room test */
+#include <poll.h>
 #include <arpa/inet.h>   /* htonl */
 #include <sys/socket.h>  /* socketpair -- real stream for the POSIX send test */
 #include <errno.h>
@@ -2577,6 +2578,25 @@ static int send_loopback(unsigned short port, const void *d, size_t len)
     return ok;
 }
 
+/* Waits are on the condition, bounded: nothing here depends on how fast the
+   host is. */
+#define WAIT_MS 5000
+
+static unsigned long now_ms(void)
+{
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return (unsigned long)tv.tv_sec * 1000UL + (unsigned long)tv.tv_usec / 1000;
+}
+
+static int wait_fd(int fd, short events, int ms)
+{
+    struct pollfd p;
+    p.fd = fd;
+    p.events = events;
+    return poll(&p, 1, ms) > 0;
+}
+
 static void poll_posix_round(void)
 {
     PT_Event ev;
@@ -2704,11 +2724,11 @@ static void far_read(int fd, FarEnd *f)
 
 static void pump(int fd, FarEnd *f)
 {
-    int i;
-    for (i = 0; i < 2000 && !f->end; i++) {
+    unsigned long end = now_ms() + WAIT_MS;
+    while (!f->end && now_ms() < end) {
         poll_posix_round();
         far_read(fd, f);
-        usleep(500);
+        wait_fd(fd, POLLIN, 1);
     }
 }
 
@@ -2772,9 +2792,8 @@ static void test_posix_parting_unread_input(void)
     if (tcp_pair(sv) != 0) { CHECK(0, "tcp pair"); return; }
     p = connected_on(sv[0]);
     CHECK(write(sv[1], "unread", 6) == 6, "data on its way to us");
-    usleep(20000);
+    CHECK(wait_fd(sv[0], POLLIN, WAIT_MS), "and here");
     bye(p);
-    usleep(20000);
     memset(&f, 0, sizeof(f));
     pump(sv[1], &f);
     CHECK(f.total == sizeof(GOODBYE) && f.end == 1,
@@ -2796,7 +2815,7 @@ static void fill_socket(int fd)
         for (n = sizeof(junk); n > 0; n /= 2) {
             while (write(fd, junk, n) > 0) took = 1;
         }
-        usleep(2000);
+        wait_fd(fd, POLLOUT, 2);    /* until it moved some along */
     }
 }
 
@@ -2807,7 +2826,8 @@ static void test_posix_parting_queue_reused(void)
 {
     static char old[64], fresh[64];
     static unsigned char wire[65536];
-    int sv[2], sw[2], i;
+    int sv[2], sw[2];
+    unsigned long deadline;
     size_t got = 0;
     ssize_t n;
     PT_Peer_Internal *p;
@@ -2832,14 +2852,15 @@ static void test_posix_parting_queue_reused(void)
     p->tx_failed = 1;
     bye(p);
 
-    for (i = 0; i < 400; i++) {
+    deadline = now_ms() + WAIT_MS;
+    do {                                /* to the old link's end */
         poll_posix_round();
         while ((n = read(sv[1], wire, sizeof(wire))) > 0) {
             ssize_t k;
             for (k = 0; k < n; k++) got += wire[k] == 'N';
         }
-        usleep(500);
-    }
+        wait_fd(sv[1], POLLIN, 1);
+    } while (n < 0 && errno == EAGAIN && now_ms() < deadline);
     CHECK(got == 0, "no byte of the new link's queue on the old one");
     close(sv[1]);
     close(sw[1]);
@@ -2850,7 +2871,7 @@ static void test_posix_parting_queue_reused(void)
    queue memory is needed by a new link. */
 static void parting_gives_up(int by_time)
 {
-    int sv[2], i;
+    int sv[2];
     FarEnd f;
     PT_Peer_Internal *p;
 
@@ -2865,10 +2886,7 @@ static void parting_gives_up(int by_time)
     CHECK(fcntl(sv[0], F_GETFD) == -1, by_time ? "closed after 8 s"
                                   : "closed when the slot is reused");
     memset(&f, 0, sizeof(f));
-    for (i = 0; i < 2000 && !f.end; i++) {
-        far_read(sv[1], &f);
-        usleep(500);
-    }
+    pump(sv[1], &f);
     CHECK(f.end != 0, "far end learns of it");
     close(sv[1]);
     reset_all_peers();
@@ -2895,7 +2913,8 @@ static void test_posix_leave_on_accept(void)
 {
     struct sockaddr_in sa;
     FarEnd f;
-    int client, i;
+    int client;
+    unsigned long deadline;
 
     printf("[posix_leave_on_accept]\n");
     reset_all_peers();
@@ -2914,9 +2933,10 @@ static void test_posix_leave_on_accept(void)
 
     PT_OnConnected((PT_Context *)g_ctx, on_conn_leave, NULL);
     g_left_fd = -1;
-    for (i = 0; i < 200 && g_left_fd < 0; i++) {
+    deadline = now_ms() + WAIT_MS;
+    while (g_left_fd < 0 && now_ms() < deadline) {
         poll_posix_round();
-        usleep(500);
+        wait_fd(client, POLLIN, 1);
     }
     CHECK(g_left_fd >= 0 && fcntl(g_left_fd, F_GETFD) != -1,
           "the socket stays with the background close");
@@ -2935,7 +2955,8 @@ static void leave_then_end(int reset)
     unsigned char pkt[PT_DISCOVERY_MAX];
     struct sockaddr_in from, to;
     struct linger now = {1, 0};
-    int tcp, udp, i;
+    int tcp, udp;
+    unsigned long deadline;
     size_t len;
 
     reset_all_peers();
@@ -2953,9 +2974,10 @@ static void leave_then_end(int reset)
     } else {
         to.sin_port = htons(PT_TCP_PORT);
         CHECK(connect(tcp, (struct sockaddr *)&to, sizeof(to)) == 0, "a caller");
-        for (i = 0; i < 200 && g_ctx->peer_count == 0; i++) {
+        deadline = now_ms() + WAIT_MS;
+        while (g_ctx->peer_count == 0 && now_ms() < deadline) {
             PT_Poll((PT_Context *)g_ctx);
-            usleep(500);
+            wait_fd(tcp, POLLIN, 1);
         }
         len = build_discovery(pkt, PT_WIRE_VERSION, PT_DISCOVERY_FLAG_LEAVE,
                               "Bob");
@@ -2964,9 +2986,10 @@ static void leave_then_end(int reset)
         if (reset) setsockopt(tcp, SOL_SOCKET, SO_LINGER, &now, sizeof(now));
         close(tcp);
         tcp = -1;
-        for (i = 0; i < 200 && g_disconnected == 0; i++) {
+        deadline = now_ms() + WAIT_MS;
+        while (g_disconnected == 0 && now_ms() < deadline) {
             PT_Poll((PT_Context *)g_ctx);
-            usleep(500);
+            wait_fd(udp, POLLIN, 1);
         }
         CHECK(g_disconnected == 1 && g_last_reason == PT_QUIT,
               reset ? "leave then reset is a quit"
@@ -3020,7 +3043,7 @@ static void test_posix_interrupted_recv(void)
     if (tcp_pair(sv) != 0) { CHECK(0, "tcp pair"); return; }
     p = connected_on(sv[0]);
     CHECK(write(sv[1], wire, sizeof(wire)) == (ssize_t)sizeof(wire), "data");
-    usleep(20000);
+    CHECK(wait_fd(sv[0], POLLIN, WAIT_MS), "arrived");
     g_eintr = 1;
     for (i = 0; i < 20; i++) {
         if (!g_ctx->platform_ops->next_event(g_ctx, &ev)) continue;
@@ -3249,6 +3272,26 @@ static void test_shutdown_inside_callback(int from_poll)
     CHECK(g_shutdowns == 1, "torn down once the call returned");
 }
 
+unsigned short seam_port[3];
+
+/* A port nothing is using just now. */
+static unsigned short free_port(int type)
+{
+    struct sockaddr_in sa;
+    socklen_t len = sizeof(sa);
+    int fd = socket(AF_INET, type, 0);
+    unsigned short port = 0;
+
+    memset(&sa, 0, sizeof(sa));
+    sa.sin_family = AF_INET;
+    if (bind(fd, (struct sockaddr *)&sa, sizeof(sa)) == 0 &&
+        getsockname(fd, (struct sockaddr *)&sa, &len) == 0) {
+        port = ntohs(sa.sin_port);
+    }
+    close(fd);
+    return port;
+}
+
 int main(void)
 {
     PT_Context *pub;
@@ -3257,6 +3300,9 @@ int main(void)
 
     printf("=== test_seam (event-seam unit tests) ===\n");
 
+    seam_port[0] = free_port(SOCK_DGRAM);
+    seam_port[1] = free_port(SOCK_STREAM);
+    seam_port[2] = free_port(SOCK_DGRAM);
     if (PT_Init(&pub, "seam-test") != PT_OK) {
         printf("*** FAIL: PT_Init failed ***\n");
         return 1;

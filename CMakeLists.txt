@@ -139,10 +139,10 @@ if(PT_PLATFORM STREQUAL "POSIX")
     # White-box tests: their own build of the library, on ports of their own.
     add_executable(test_seam tests/test_seam.c ${CORE_SOURCES} ${PLATFORM_SOURCES})
     target_include_directories(test_seam PRIVATE include src/core tests)
-    target_compile_definitions(test_seam PRIVATE ${PLATFORM_DEFINE}
-        PT_DISCOVERY_PORT=17353 PT_TCP_PORT=17354 PT_UDP_MSG_PORT=17355)
+    target_compile_definitions(test_seam PRIVATE ${PLATFORM_DEFINE})
     set_target_properties(test_seam PROPERTIES C_STANDARD 11)
-    target_compile_options(test_seam PRIVATE -Wall -Wextra)
+    target_compile_options(test_seam PRIVATE -Wall -Wextra
+        -include ${CMAKE_CURRENT_SOURCE_DIR}/tests/seam_ports.h)
     target_link_libraries(test_seam PRIVATE clog)
 
     # Minimal clog test (no peertalk dependency)

@@ -114,7 +114,7 @@ sanitize)
     [ -n "$clog_src" ] || { echo "no clog source under $clog/src" >&2; fail sanitize; continue; }
     "$cc" -std=c11 -g -O1 -fno-omit-frame-pointer \
         -fsanitize=address,undefined -fno-sanitize-recover=undefined \
-        -DPT_DISCOVERY_PORT=17353 -DPT_TCP_PORT=17354 -DPT_UDP_MSG_PORT=17355 \
+        -include tests/seam_ports.h \
         "${INC[@]}" -I tests "${SDK[@]}" "$clog_src" tests/test_seam.c \
         -o "$out/test_seam_san" > "$out/sanitize-build.txt" 2>&1 \
         || { cat "$out/sanitize-build.txt"; fail "sanitize build"; continue; }
