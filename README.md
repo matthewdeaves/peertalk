@@ -174,7 +174,7 @@ platform-independent core. Because the event-driven seam moved connection
 lifecycle, framing/reassembly, discovery parsing, ranking, and timeout
 logic out of the backends and into core, all of it is testable with a mock
 backend and synthetic events, with no real hardware. The POSIX-only tests use
-loopback sockets on ports 17353-17355, so it runs beside a real PeerTalk. Build and run it with the POSIX build:
+loopback sockets on ports the system picks, so it runs beside a real PeerTalk. Build and run it with the POSIX build:
 
 ```bash
 cd build && make test_seam && ./test_seam
@@ -288,6 +288,8 @@ still pull the `PT_<appname>` clog file directly.
 Releases up to 1.13 were verified with the test apps on real Classic Mac
 hardware. The MacTCP and Open Transport code as it is now has only run against
 the fake transports in `tests/classic/`.
+
+<!-- HARDWARE-STATUS: emulator results for the released commit go here. -->
 
 Last hardware results:
 

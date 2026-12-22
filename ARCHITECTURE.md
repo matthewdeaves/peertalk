@@ -224,13 +224,13 @@ connected to every other) does not want to manage that by hand. Calling
 `PT_EnableAutoMesh(ctx, 1)` once makes PeerTalk maintain the mesh itself: each
 `PT_Poll`, a throttled sweep (`pt_mesh_dial_sweep`, 2 s retry interval) dials
 every discovered peer this node is the designated initiator for — the one with
-the lower IP (`PT_ShouldInitiate`, `local_ip < peer_ip`). Because each pair is
-therefore dialed from **exactly one side**, two peers never dial each other at
-once: the simultaneous-connect race cannot arise by construction (the
-tiebreaker above remains only as a safety net), and a dropped link is
-re-dialed automatically, so the mesh self-heals. If no link has come after
-10 s, the higher IP dials too (the lower one may be unable to reach it), and a
-dial that has been pending for 4 s then gives way to the incoming one.
+the lower IP (`PT_ShouldInitiate`, `local_ip < peer_ip`). Each pair is
+therefore dialed from **one side** at first, so two peers do not normally dial
+each other at once (the tiebreaker above settles it when they do), and a
+dropped link is re-dialed automatically, so the mesh self-heals. If no link
+has come after 10 s, the higher IP dials too (the lower one may be unable to
+reach it), and a dial that has been pending for 4 s then gives way to the
+incoming one.
 In that case an app may see `on_error` for a dial it did not ask for, and, if
 both dials get through, a link reported `on_disconnected`
 (`PT_DISCONNECT_ERROR`) and at once `on_connected` again for the same peer;
@@ -384,10 +384,12 @@ If an application needs to reject a peer that claims another peer's identity, th
 
 ## Known issues
 
-- **Shutdown ordering.** `PT_Shutdown` broadcasts a UDP leave and closes TCP abruptly. A partner reports the leave as `PT_QUIT`, whether its link then ends by reset, abort or close: every backend reads UDP before the connections. It releases the connection on hearing the leave, so TCP data it has not yet read is lost. An app whose last messages must arrive calls `PT_DisconnectAll` and keeps polling before `PT_Shutdown`.
+- **Shutdown ordering.** `PT_Shutdown` broadcasts a UDP leave and closes TCP abruptly. A partner normally reports the leave as `PT_QUIT`, whether its link then ends by reset, abort or close: every backend reads UDP before the connections, and MacTCP and Open Transport act only on an end seen before that read. The leave is one datagram; if it is lost the end is reported as `PT_DISCONNECT_ERROR`. It releases the connection on hearing the leave, so TCP data it has not yet read is lost. An app whose last messages must arrive calls `PT_DisconnectAll` and keeps polling before `PT_Shutdown`.
 - **Closing.** `PT_Disconnect` closes in the background on every backend: the stream, endpoint or socket is kept until the queued bytes and goodbye are sent and, on MacTCP and Open Transport, the peer has closed too (TCPClose, `OTSndOrderlyDisconnect`), for at most 8 s. Then it is reset. A new link with the same peer takes the queue over and ends the old one sooner (`PT_Connect` waits for it first), as does a shortage of slots on the Mac; Open Transport endpoints without orderly release are reset at once. A reset can cost the peer data it has not yet read.
 - **Discovery stopped on both sides.** After `PT_StopDiscovery` on both ends, a link cut for more than 15 s does not come back: neither side announces, so the peer records expire. It returns when one of them calls `PT_StartDiscovery` again.
 - **Cross builds and hardware.** The 1.14.0 MacTCP and Open Transport changes are tested against fake transports on the build host only.
+
+<!-- HARDWARE-STATUS: emulator results for the released commit go here. -->
 
 ## Layering
 
