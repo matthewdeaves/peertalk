@@ -11,7 +11,8 @@
 #              (default: test_lifecycle)
 #   seconds    per-peer run cap (default: 25)
 #
-# Requires: docker, the pt-spike image (build-essential + cmake on ubuntu:24.04),
+# Requires: docker, the pt-spike image (build-essential + cmake on
+#           ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b),
 #           and a one-time in-container build into build-docker/.
 # Exit code: 0 if BOTH peers print "*** PASS ***", else 1.
 set -u

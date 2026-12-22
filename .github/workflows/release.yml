@@ -16,6 +16,13 @@ jobs:
       - name: Build
         run: cmake -B build && cmake --build build
 
+      - name: Test
+        run: |
+          ./build/test_clog_minimal
+          ./build/test_seam
+          sh tools/check-layers.sh
+          CLOG_DIR="$PWD/build/_deps/clog-src" tests/classic/run.sh
+
       - name: Package POSIX binary
         run: |
           mkdir -p pkg/include pkg/lib
@@ -34,6 +41,11 @@ jobs:
             CMakeLists.txt \
             README.md \
             LICENSE
+
+      - name: Check the source package builds on its own
+        run: |
+          mkdir /tmp/sdk && tar xzf peertalk-sdk-source.tar.gz -C /tmp/sdk
+          cmake -S /tmp/sdk -B /tmp/sdk-build && cmake --build /tmp/sdk-build
 
       - name: Generate release notes
         id: notes

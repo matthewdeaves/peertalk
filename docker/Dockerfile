@@ -6,7 +6,7 @@
 #
 # Expected size: ~3-4GB (toolchain ~2GB, base + tools ~1-2GB)
 
-FROM ubuntu:22.04 AS builder
+FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -32,8 +32,12 @@ COPY resources/retro68/MPW_Interfaces.zip /tmp/
 
 # Clone Retro68
 WORKDIR /opt
-RUN git clone --depth 1 https://github.com/autc04/Retro68.git && \
+ARG RETRO68_COMMIT=195f854709fe44307f64953c79a9d30bebcdc0ac
+RUN git init -q Retro68 && \
     cd Retro68 && \
+    git remote add origin https://github.com/autc04/Retro68.git && \
+    git fetch --depth 1 origin "$RETRO68_COMMIT" && \
+    git checkout -q FETCH_HEAD && \
     git submodule update --init --recursive
 
 # Extract MPW Interfaces
@@ -50,7 +54,7 @@ RUN rm -rf gcc-build gcc-build-ppc binutils-build binutils-build-ppc \
     build-host build-target build-target-ppc build-target-carbon
 
 # --- Runtime Stage (smaller final image) ---
-FROM ubuntu:22.04
+FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -88,13 +92,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Install Python tools
 RUN python3 -m venv /opt/venv && \
-    /opt/venv/bin/pip install --no-cache-dir --upgrade pip && \
-    /opt/venv/bin/pip install --no-cache-dir mcp>=1.0.0 lizard flawfinder click rich
+    /opt/venv/bin/pip install --no-cache-dir mcp==1.30.0 lizard==1.24.3 \
+        flawfinder==2.0.20 click==8.5.1 rich==15.0.0
 
 ENV PATH="/opt/venv/bin:${PATH}"
 
 # Install jscpd
-RUN npm install -g jscpd@3 && npm cache clean --force
+RUN npm install -g jscpd@3.5.10 && npm cache clean --force
 
 # Copy only the built toolchain from builder stage
 COPY --from=builder /opt/Retro68-build/toolchain /opt/Retro68-build/toolchain

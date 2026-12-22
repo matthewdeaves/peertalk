@@ -128,7 +128,7 @@ FetchContent_MakeAvailable(clog)
 
 FetchContent_Declare(peertalk
     GIT_REPOSITORY https://github.com/matthewdeaves/peertalk.git
-    GIT_TAG        main
+    GIT_TAG        v1.14.0
     GIT_SHALLOW    TRUE
 )
 set(PEERTALK_BUILD_TESTS OFF CACHE BOOL "" FORCE)

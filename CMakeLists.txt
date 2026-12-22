@@ -117,7 +117,8 @@ if(PT_PLATFORM STREQUAL "OT")
 endif()
 
 # Test and demo applications (skip when used as a subdirectory)
-if(NOT PEERTALK_BUILD_TESTS)
+# The release source package has no tests/ directory.
+if(NOT PEERTALK_BUILD_TESTS OR NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests")
     return()
 endif()
 
