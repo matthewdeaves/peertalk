@@ -48,6 +48,7 @@ typedef struct {
     /* Directed broadcast address of each attached subnet (network order) */
     in_addr_t bcast[PT_MAX_IFACES];
     int       bcast_count;
+    int       bcast_primary; /* bcast[0] is the default route's subnet */
 
     /* next_event() iterator state (one select() per poll round, then
        one lifecycle event handed back per call). */
@@ -191,6 +192,7 @@ static void scan_interfaces(PT_Context_Internal *ctx)
 
     ctx->own_count = 0;
     g_posix.bcast_count = 0;
+    g_posix.bcast_primary = 0;
 
     if (getifaddrs(&list) != 0) list = NULL;
 
@@ -224,6 +226,7 @@ static void scan_interfaces(PT_Context_Internal *ctx)
             }
             if (i < g_posix.bcast_count) continue;
             net[g_posix.bcast_count] = ip & mask;
+            if (pass == 0) g_posix.bcast_primary = 1;
             g_posix.bcast[g_posix.bcast_count++] = ip | ~mask;
         }
     }
@@ -335,16 +338,16 @@ static int send_datagram(int fd, in_addr_t ip, unsigned short port,
                   (struct sockaddr *)&addr, sizeof(addr)) >= 0;
 }
 
-/* Discovery goes to 255.255.255.255 (one interface, accepted whatever mask
-   the receiver has) and to each subnet's own broadcast address; receiving
-   it twice is harmless.  Other ports are sent once if possible, so that a
-   log sink does not see every line repeated. */
+/* 255.255.255.255 leaves by one interface (the default route's) and is
+   accepted whatever mask the receiver has; every other subnet gets its own
+   broadcast address.  Without a default route they all do. */
 static PT_Status posix_udp_broadcast(PT_Context_Internal *ctx,
                                      unsigned short port,
                                      const void *data, size_t len)
 {
     int fd, i;
     int sent;
+    int first;
 
     (void)ctx;
 
@@ -352,10 +355,9 @@ static PT_Status posix_udp_broadcast(PT_Context_Internal *ctx,
                                      : g_posix.udp_msg_fd;
 
     sent = send_datagram(fd, htonl(INADDR_BROADCAST), port, data, len);
-    if (port == PT_DISCOVERY_PORT || !sent) {
-        for (i = 0; i < g_posix.bcast_count; i++) {
-            sent |= send_datagram(fd, g_posix.bcast[i], port, data, len);
-        }
+    first = (sent && g_posix.bcast_primary) ? 1 : 0;
+    for (i = first; i < g_posix.bcast_count; i++) {
+        sent |= send_datagram(fd, g_posix.bcast[i], port, data, len);
     }
     return sent ? PT_OK : PT_ERR_SEND_FAILED;
 }
@@ -384,7 +386,8 @@ static PT_Status posix_udp_listen(PT_Context_Internal *ctx,
                                   unsigned short port)
 {
     /* Already bound in init.  Interfaces may have changed since then. */
-    if (port == PT_DISCOVERY_PORT) scan_interfaces(ctx);
+    (void)port;
+    scan_interfaces(ctx);
     return PT_OK;
 }
 

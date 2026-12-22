@@ -86,23 +86,6 @@ int pt_interval_due(unsigned long *next, unsigned long now,
                     unsigned long interval);
 
 /* ------------------------------------------------------------------ */
-/* Byte-order helpers                                                  */
-/* ------------------------------------------------------------------ */
-
-/* Network byte order is big-endian. 68k is natively big-endian. */
-
-#if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
-/* 68k/PPC: already big-endian, no conversion needed */
-#define pt_htons(x) (x)
-#define pt_ntohs(x) (x)
-#else
-/* POSIX: use system htons/ntohs */
-#include <arpa/inet.h>
-#define pt_htons(x) htons(x)
-#define pt_ntohs(x) ntohs(x)
-#endif
-
-/* ------------------------------------------------------------------ */
 /* ISR-safe memcpy (byte copy, no Toolbox)                             */
 /* Standard memcpy may call Toolbox routines on Classic Mac, which are  */
 /* unsafe at interrupt time (MacTCP ASR, OT notifiers).  Currently     */

@@ -6,7 +6,7 @@
 # exits non-zero on a finding so it can gate a release.
 #
 # Usage:  CLOG_DIR=~/clog tools/static-analysis.sh [stage...]
-#         stages: cppcheck tidy scan sanitize   (default: all)
+#         stages: layers cppcheck tidy scan sanitize classic (default: all)
 # Env:    CLOG_DIR  clog checkout (default ~/clog)
 #         LLVM_BIN  dir with clang-tidy/scan-build (default: PATH, then
 #                   /opt/homebrew/opt/llvm/bin)
@@ -24,7 +24,7 @@ tool() { if [ -n "$llvm" ] && [ -x "$llvm/$1" ]; then echo "$llvm/$1"; else comm
 
 [ -d "$clog/include" ] || { echo "clog headers not found at $clog (set CLOG_DIR)" >&2; exit 1; }
 mkdir -p "$out"
-stages=("$@"); [ ${#stages[@]} -eq 0 ] && stages=(cppcheck tidy scan sanitize)
+stages=("$@"); [ ${#stages[@]} -eq 0 ] && stages=(layers cppcheck tidy scan sanitize classic)
 rc=0
 fail() { echo "FAIL: $1" >&2; rc=1; }
 
@@ -35,6 +35,16 @@ cd "$repo"
 
 for stage in "${stages[@]}"; do
 case "$stage" in
+layers)
+    echo "== include and call layering =="
+    sh "$repo/tools/check-layers.sh" && echo "ok" || fail layers ;;
+
+classic)
+    echo "== MacTCP and OT backends against fake transports, ASan+UBSan =="
+    CLOG_DIR="$clog" "$repo/tests/classic/run.sh" -fsanitize=address,undefined \
+        -fno-sanitize-recover=undefined > "$out/classic.txt" 2>&1 \
+        && echo "ok" || { grep -E 'FAIL|error|runtime' "$out/classic.txt" | head -30; fail classic; } ;;
+
 cppcheck)
     echo "== cppcheck (existing project script) =="
     CLOG_DIR="$clog" "$repo/tools/cppcheck.sh" > "$out/cppcheck.txt" 2>&1 \
