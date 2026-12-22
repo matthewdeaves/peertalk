@@ -26,7 +26,7 @@ These 11 principles govern ALL implementation decisions. Full text: `.specify/me
 ## Project Structure
 
 ```
-include/peertalk.h          # Single public header (C89, 29 functions)
+include/peertalk.h          # Single public header (C89, 31 functions)
 src/core/                   # Platform-independent core
 src/platform/posix/         # BSD sockets + select()
 src/platform/mactcp/        # MacTCP async parameter blocks (68k)
@@ -124,7 +124,7 @@ PeerTalk sends keepalive frames (type `PT_MSG_TYPE_KEEPALIVE` = 254) every `PT_K
 `on_disconnected`'s reason reflects the *transport* event, and `PT_QUIT` requires a buffered **goodbye frame** (`PT_MSG_TYPE_GOODBYE` = 255) arriving before the close:
 
 - **`PT_Disconnect` / `PT_DisconnectAll`** (mid-run) send a goodbye first → the partner buffers it → **`PT_QUIT`**.
-- **`PT_Shutdown`** deliberately sends **no** goodbye (MacTCP's send is synchronous with a 60s ULP timeout — a goodbye to a dead peer would freeze the machine) and closes gracelessly on every backend (OT `OTSndDisconnect`/MacTCP `TCPAbort` → RST; POSIX `close()` → FIN). A peer still connected at our shutdown therefore sees **`PT_DISCONNECT_ERROR`**, *uniformly across all three platforms* — this is by design, not an OT wart.
+- **`PT_Shutdown`** deliberately sends **no** goodbye (sends are queued and asynchronous, and shutdown does not wait: a goodbye to a dead peer would hold up quitting) and closes gracelessly on every backend (OT `OTSndDisconnect`/MacTCP `TCPAbort` → RST; POSIX `close()` → FIN). A peer still connected at our shutdown therefore sees **`PT_DISCONNECT_ERROR`**, *uniformly across all three platforms* — this is by design, not an OT wart.
 - The **clean-quit signal at shutdown is the UDP leave broadcast** (`PT_DISCOVERY_FLAG_LEAVE`, v1.11.0), which fires the partner's **`on_peer_lost`**. On the partner, handling our RST marks its slot for us DISCONNECTED but leaves `in_use` set, so its leave handler still finds us whichever arrives first and `on_peer_lost` fires either way. The TCP side is not order-independent: if the leave beats the TCP close, the partner releases the connection itself (reason `ERROR`) and discards any TCP data it has not yet read, so it can lose in-flight messages and never sees `QUIT`. Documented behaviour, not a bug to redesign around. Apps that need "did the peer leave cleanly?" should watch `on_peer_lost`, not the `on_disconnected` reason. Hardware-confirmed on the OT Mac (test_chat, Mac quits mid-exchange): partner logs `ERROR`, both sides exit cleanly, `Integrity: ok`. Full analysis: memory `ot-shutdown-goodbye-abortive-close`.
 
 ### Debug Broadcast Channel
@@ -150,7 +150,7 @@ timeout 55 socat -u UDP-RECV:7356,reuseaddr - > run.log &
 # 2. a POSIX peer for the Mac to talk to (also broadcasts; interleaved, tagged by IP)
 timeout 55 ./build/test_lifecycle --name POSIXHOST &
 # 3. run on the Mac (MCP execute_binary), then:
-grep '10.188.1.55' run.log   # SE's own lines; verdict line is "*** PASS ***"
+grep '192.0.2.55' run.log    # SE's own lines; verdict line is "*** PASS ***"
 ```
 
 Both sides' logs land in one file; filter by IP. Verified on the Mac SE (68k/MacTCP) and a PPC/OT Mac.
