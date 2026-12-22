@@ -25,6 +25,11 @@
 #define TCP_BUF_SIZE        8192
 /* "at least 2N + 256 bytes", N the largest datagram (1404) */
 #define UDP_BUF_SIZE        3072
+/* Messages get more: MacTCP drops what does not fit until the next poll. */
+#define UDP_MSG_BUF_SIZE    8192
+/* Reads kept outstanding per socket.  MacTCP finishes a read at interrupt
+   time, so one read would bring one datagram a poll however many wait. */
+#define UDP_READS           16
 #define MAX_TCP_STREAMS     (PT_MAC_MAX_PEERS + 1)
 #define SEND_PBS            2       /* sends in flight per stream */
 #define SEND_ULP_SECONDS    PT_TCP_TIMEOUT
@@ -88,13 +93,16 @@ typedef struct {
 
 typedef struct {
     StreamPtr   stream;
-    UDPiopb    *read_pb;
+    UDPiopb    *read_pb;        /* UDP_READS of them, used in turn */
+    int         next_read;      /* the oldest */
+    volatile unsigned int epoch; /* counts restarts; a callback can cause one */
     Ptr         buffer;
+    unsigned short buffer_len;
     unsigned short port;
     unsigned char restart;      /* to be released (if open) and created */
     unsigned char listening;    /* keep a read outstanding */
     unsigned long retry_at;     /* after a failed create */
-    volatile int read_pending;  /* a callback can re-issue the read */
+    int         reading;        /* its reads are outstanding */
 } UDPStreamSlot;
 
 /* A UDPWrite in flight.  MacTCP may sit on one while ARP looks for a host,
@@ -111,8 +119,9 @@ typedef struct {
    goes in the system heap, where it can be left if need be when we quit. */
 typedef struct {
     UDPTxBlock  tx[UDP_TX_BLOCKS];
-    UDPiopb     read_pb[2];
-    char        rcv[2][UDP_BUF_SIZE];
+    UDPiopb     read_pb[2][UDP_READS];
+    char        discovery_rcv[UDP_BUF_SIZE];
+    char        message_rcv[UDP_MSG_BUF_SIZE];
 } UDPMemory;
 
 /* the platform layer keeps this much back for it */
@@ -235,6 +244,7 @@ static StreamPtr create_tcp_stream(short driverRef, Ptr buffer,
 
 /* No notify routine: our code is gone after quit, and a stream may not be. */
 static StreamPtr create_udp_stream(short driverRef, Ptr buffer,
+                                   unsigned short bufLen,
                                    unsigned short localPort)
 {
     UDPiopb pb;
@@ -244,7 +254,7 @@ static StreamPtr create_udp_stream(short driverRef, Ptr buffer,
     pb.ioCRefNum = driverRef;
     pb.csCode = UDPCreate;
     pb.csParam.create.rcvBuff = buffer;
-    pb.csParam.create.rcvBuffLen = UDP_BUF_SIZE;
+    pb.csParam.create.rcvBuffLen = bufLen;
     pb.csParam.create.localPort = localPort;
 
     err = PBControlSync((ParmBlkPtr)&pb);
@@ -369,9 +379,9 @@ static void re_listen(void)
     }
 }
 
-static void issue_udp_read(UDPStreamSlot *us)
+static void issue_udp_read(UDPStreamSlot *us, int which)
 {
-    UDPiopb *pb = us->read_pb;
+    UDPiopb *pb = &us->read_pb[which];
 
     memset(pb, 0, sizeof(*pb));
     pb->ioCRefNum = g_mactcp.driver_ref;
@@ -381,7 +391,17 @@ static void issue_udp_read(UDPStreamSlot *us)
     pb->ioCompletion = NULL;
 
     PBControlAsync((ParmBlkPtr)pb);
-    us->read_pending = 1;
+}
+
+/* Only with none outstanding: a second read on a block still queued would
+   corrupt MacTCP's queue. */
+static void start_udp_reads(UDPStreamSlot *us)
+{
+    int i;
+
+    us->next_read = 0;
+    us->reading = 1;
+    for (i = 0; i < UDP_READS; i++) issue_udp_read(us, i);
 }
 
 /* A UDPWrite still waiting on this stream? */
@@ -397,7 +417,7 @@ static int udp_writing(const UDPStreamSlot *us)
     return 0;
 }
 
-/* Only with no write pending.  Cancels the outstanding read. */
+/* Only with no write pending.  Cancels the outstanding reads. */
 static void udp_release(UDPStreamSlot *us)
 {
     UDPiopb upb;
@@ -408,7 +428,8 @@ static void udp_release(UDPStreamSlot *us)
     upb.csCode = UDPRelease;
     PBControlSync((ParmBlkPtr)&upb);
     us->stream = 0;
-    us->read_pending = 0;
+    us->reading = 0;
+    us->epoch++;
 }
 
 /* Carry a restart as far as it can go without waiting. */
@@ -421,14 +442,15 @@ static void udp_step(UDPStreamSlot *us)
     } else if ((long)(TickCount() - us->retry_at) < 0) {
         return;
     }
-    us->stream = create_udp_stream(g_mactcp.driver_ref, us->buffer, us->port);
+    us->stream = create_udp_stream(g_mactcp.driver_ref, us->buffer,
+                                   us->buffer_len, us->port);
     if (!us->stream) {
         us->retry_at = TickCount() + RETRY_TICKS;
         CLOG_WARN("UDPCreate failed, port %u", us->port);
         return;
     }
     us->restart = 0;
-    if (us->listening) issue_udp_read(us);
+    if (us->listening) start_udp_reads(us);
 }
 
 /* ------------------------------------------------------------------ */
@@ -477,10 +499,13 @@ static int alloc_udp_memory(void)
 /* One UDP stream: 1 if it opened. */
 static int open_udp(UDPStreamSlot *us, int which, unsigned short port)
 {
-    us->buffer = g_mactcp.udp_mem->rcv[which];
-    us->read_pb = &g_mactcp.udp_mem->read_pb[which];
+    us->buffer = which ? g_mactcp.udp_mem->message_rcv
+                       : g_mactcp.udp_mem->discovery_rcv;
+    us->buffer_len = which ? UDP_MSG_BUF_SIZE : UDP_BUF_SIZE;
+    us->read_pb = g_mactcp.udp_mem->read_pb[which];
     us->port = port;
-    us->stream = create_udp_stream(g_mactcp.driver_ref, us->buffer, port);
+    us->stream = create_udp_stream(g_mactcp.driver_ref, us->buffer,
+                                   us->buffer_len, port);
     return us->stream != 0;
 }
 
@@ -788,8 +813,7 @@ static PT_Status mactcp_udp_listen(PT_Context_Internal *ctx,
     us->listening = 1;
     udp_step(us);
     if (!us->stream) return PT_ERR_INIT;
-    /* A second read on the same PB would corrupt MacTCP's queue. */
-    if (!us->read_pending) issue_udp_read(us);
+    if (!us->reading) start_udp_reads(us);
     return PT_OK;
 }
 
@@ -1100,13 +1124,16 @@ static void mactcp_drain_udp(PT_Context_Internal *ctx, UDPStreamSlot *us,
     int n;
 
     for (n = 0; n < UDP_DRAIN_MAX; n++) {
-        if (!us->read_pending || us->read_pb->ioResult == inProgress) return;
-        us->read_pending = 0;
+        int which = us->next_read;
+        UDPiopb *pb = &us->read_pb[which];
 
-        if (us->read_pb->ioResult == noErr) {
-            Ptr data_ptr = us->read_pb->csParam.receive.rcvBuff;
-            unsigned short data_len = us->read_pb->csParam.receive.rcvBuffLen;
-            ip_addr src_addr = us->read_pb->csParam.receive.remoteHost;
+        if (!us->reading || pb->ioResult == inProgress) return;
+
+        if (pb->ioResult == noErr) {
+            Ptr data_ptr = pb->csParam.receive.rcvBuff;
+            unsigned short data_len = pb->csParam.receive.rcvBuffLen;
+            ip_addr src_addr = pb->csParam.receive.remoteHost;
+            unsigned int epoch = us->epoch;
 
             if (discovery) {
                 pt_discovery_receive(ctx, data_ptr, data_len, src_addr);
@@ -1116,15 +1143,16 @@ static void mactcp_drain_udp(PT_Context_Internal *ctx, UDPStreamSlot *us,
             }
 
             /* The callback restarted discovery: the old buffer went with
-               the old stream and read_pb is already reading again. */
-            if (us->read_pending) return;
+               the old stream, and any new reads are already out. */
+            if (us->epoch != epoch) return;
 
             g_mactcp.bfr_ret_pb.udpStream = us->stream;
             g_mactcp.bfr_ret_pb.csParam.receive.rcvBuff = data_ptr;
             PBControlSync((ParmBlkPtr)&g_mactcp.bfr_ret_pb);
         }
 
-        issue_udp_read(us);
+        us->next_read = (which + 1) % UDP_READS;
+        issue_udp_read(us, which);
     }
 }
 

@@ -384,6 +384,25 @@ static void t_udp_burst(void)
     CHECK(g_msgs == 30, "a slow machine's backlog goes in one poll");
 }
 
+#ifndef PT_PLATFORM_OT
+/* As on a real Mac, where a read issued now is not finished until later. */
+static void t_udp_burst_late(void)
+{
+    static const unsigned char f[] = {0, 2, MSG_F, 'h', 'i'};
+    int i, round;
+    start();
+    accept_one(PEER_IP);
+    fake_udp_late = 1;
+    for (round = 1; round <= 5; round++) {
+        for (i = 0; i < 12; i++) fake_udp(7355, f, sizeof(f), PEER_IP);
+        poll_n(1);
+        CHECK(g_msgs == 12 * round, "a burst goes in one poll, not one each");
+    }
+    fake_udp_late = 0;
+    CHECK(fake_udp_misuse == 0, "buffers returned once, blocks not reissued");
+}
+#endif
+
 /* Goodbye right behind a message still reaches the peer. */
 static void t_send_then_disconnect(void)
 {
@@ -1250,6 +1269,9 @@ int main(int argc, char **argv)
         {"read_all", t_read_all},
         {"data_with_connect", t_data_with_connect},
         {"udp_burst", t_udp_burst},
+#ifndef PT_PLATFORM_OT
+        {"udp_burst_late", t_udp_burst_late},
+#endif
         {"leave_then_end", t_leave_then_end},
         {"leave_mid_round", t_leave_mid_round},
         {"cancel_redial", t_cancel_redial},

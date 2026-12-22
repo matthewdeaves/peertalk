@@ -36,11 +36,16 @@ typedef struct {
 typedef struct { int port; size_t len; ip_addr ip; unsigned char d[1600]; } Dgram;
 
 int fake_udp_misuse;
+int fake_udp_late;
+
+#define NREAD 32
 
 typedef struct {
     int      used, port;
-    UDPiopb *read_pb;
-    Dgram    held;
+    UDPiopb *read_pb[NREAD];    /* in the order they were issued */
+    int      nread;
+    Dgram    held[NREAD];
+    int      holding[NREAD];
 } UStream;
 
 static void udpw_complete(void);
@@ -109,19 +114,23 @@ static void pump_sends(Stream *s)
 
 static void udp_complete(UStream *u)
 {
-    int i;
-    if (!u->read_pb) return;
-    for (i = 0; i < s_nq; i++) {
-        if (s_q[i].port != u->port) continue;
-        u->held = s_q[i];
+    int i = 0, h;
+    while (u->nread && i < s_nq) {
+        UDPiopb *pb = u->read_pb[0];
+        if (s_q[i].port != u->port) { i++; continue; }
+        for (h = 0; h < NREAD && u->holding[h]; h++) {}
+        if (h == NREAD) return;
+        u->holding[h] = 1;
+        u->held[h] = s_q[i];
         memmove(s_q + i, s_q + i + 1, sizeof(Dgram) * (size_t)(s_nq - i - 1));
         s_nq--;
-        u->read_pb->csParam.receive.rcvBuff = (Ptr)u->held.d;
-        u->read_pb->csParam.receive.rcvBuffLen = (unsigned short)u->held.len;
-        u->read_pb->csParam.receive.remoteHost = u->held.ip;
-        u->read_pb->ioResult = noErr;
-        u->read_pb = NULL;
-        return;
+        pb->csParam.receive.rcvBuff = (Ptr)u->held[h].d;
+        pb->csParam.receive.rcvBuffLen = (unsigned short)u->held[h].len;
+        pb->csParam.receive.remoteHost = u->held[h].ip;
+        pb->ioResult = noErr;
+        u->nread--;
+        memmove(u->read_pb, u->read_pb + 1,
+                sizeof(u->read_pb[0]) * (size_t)u->nread);
     }
 }
 
@@ -171,20 +180,26 @@ static OSErr control(void *p, int async)
             return ub->ioResult = -1;
         }
         if (code == UDPBfrReturn) {
-            /* only the buffer this stream is holding may come back */
-            if (ub->csParam.receive.rcvBuff != (Ptr)u->held.d) fake_udp_misuse++;
-            u->held.len = 0;
+            /* only a buffer this stream is holding may come back */
+            for (i = 0; i < NREAD; i++)
+                if (u->holding[i] &&
+                    ub->csParam.receive.rcvBuff == (Ptr)u->held[i].d) break;
+            if (i == NREAD) fake_udp_misuse++;
+            else u->holding[i] = 0;
         }
         if (code == UDPRead) {
-            if (u->read_pb) fake_udp_misuse++; /* block already queued */
+            for (i = 0; i < u->nread; i++)
+                if (u->read_pb[i] == ub) fake_udp_misuse++; /* queued */
+            if (u->nread == NREAD) return ub->ioResult = -1;
             if (!fake_no_sys_heap && !fake_in_sys_heap(ub, sizeof(*ub)))
                 fake_udp_misuse++;
-            u->read_pb = ub;
+            u->read_pb[u->nread++] = ub;
             ub->ioResult = inProgress;
-            udp_complete(u);
+            if (!fake_udp_late) udp_complete(u);
         } else if (code == UDPRelease) {
-            if (u->read_pb) u->read_pb->ioResult = connectionTerminated;
-            u->read_pb = NULL;
+            for (i = 0; i < u->nread; i++)
+                u->read_pb[i]->ioResult = connectionTerminated;
+            u->nread = 0;
             u->used = 0;
         }
         return ub->ioResult == inProgress ? noErr : ub->ioResult;
