@@ -416,7 +416,8 @@ static void finish_accept(PT_Context_Internal *ctx, OTEndpointSlot *slot)
     }
 }
 
-/* A peer has at most one close under way. */
+/* A peer has at most one close under way.  An older one is left to finish
+   until a new close needs its place: dropping a dial does not. */
 static void drop_closing(const PT_Peer_Internal *peer)
 {
     int i;
@@ -821,9 +822,9 @@ static void ot_tcp_disconnect(PT_Context_Internal *ctx,
     slot = (OTEndpointSlot *)peer->platform_peer.endpoint;
     if (!slot) return;
     peer->platform_peer.endpoint = NULL;
-    drop_closing(peer);
 
     if (slot->state == EP_CONNECTED && OTLook(slot->ep) != T_DISCONNECT) {
+        drop_closing(peer);
         pt_parting_begin(&slot->parting, ctx, peer);
         slot->state = EP_CLOSING;
         slot->owner = NULL;

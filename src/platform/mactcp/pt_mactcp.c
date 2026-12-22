@@ -1020,27 +1020,33 @@ static void closing_step(int idx)
     }
 }
 
-static void mactcp_tcp_disconnect(PT_Context_Internal *ctx,
-                                  PT_Peer_Internal *peer)
+/* A peer has at most one close under way.  An older one is left to finish
+   until a new close needs its place: dropping a dial does not. */
+static void drop_closing(const PT_Peer_Internal *peer)
 {
-    TCPStreamSlot *ts;
-    int i, idx;
-
-    ts = (TCPStreamSlot *)peer->platform_peer.tcp_stream;
-    if (!ts) return;
-    peer->platform_peer.tcp_stream = NULL;
-    idx = (int)(ts - g_mactcp.tcp_streams);
-
-    /* A peer has at most one close under way. */
+    int i;
     for (i = 0; i < MAX_TCP_STREAMS; i++) {
         if (g_mactcp.tcp_streams[i].state == STREAM_CLOSING &&
             g_mactcp.tcp_streams[i].parting.peer == peer) {
             abort_stream(i);
         }
     }
+}
+
+static void mactcp_tcp_disconnect(PT_Context_Internal *ctx,
+                                  PT_Peer_Internal *peer)
+{
+    TCPStreamSlot *ts;
+    int idx;
+
+    ts = (TCPStreamSlot *)peer->platform_peer.tcp_stream;
+    if (!ts) return;
+    peer->platform_peer.tcp_stream = NULL;
+    idx = (int)(ts - g_mactcp.tcp_streams);
 
     if (ts->state == STREAM_CONNECTED && !ts->send_failed &&
         !ts->ev_terminated) {
+        drop_closing(peer);
         pt_parting_begin(&ts->parting, ctx, peer);
         ts->state = STREAM_CLOSING;
         ts->owner = NULL;

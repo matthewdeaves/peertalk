@@ -2867,6 +2867,25 @@ static void test_posix_parting_queue_reused(void)
     reset_all_peers();
 }
 
+/* Dropping a dial leaves the slot's background close alone. */
+static void test_posix_parting_dial_cancelled(void)
+{
+    int sv[2], sw[2];
+    PT_Peer_Internal *p;
+
+    printf("[posix_parting_dial_cancelled]\n");
+    if (tcp_pair(sv) != 0 || tcp_pair(sw) != 0) { CHECK(0, "tcp pair"); return; }
+    fill_socket(sv[0]);
+    p = connected_on(sv[0]);
+    bye(p);
+    p->platform_peer.tcp_fd = sw[0];          /* a dial under way */
+    g_ctx->platform_ops->tcp_disconnect(g_ctx, p);
+    CHECK(fcntl(sv[0], F_GETFD) != -1, "the old close is still open");
+    close(sv[1]);
+    close(sw[1]);
+    reset_all_peers();
+}
+
 /* The background close gives up after PT_TCP_TIMEOUT, or when the slot's
    queue memory is needed by a new link. */
 static void parting_gives_up(int by_time)
@@ -3391,6 +3410,7 @@ int main(void)
     test_reused_fd();
     test_posix_parting_full_socket();
     test_posix_parting_queue_reused();
+    test_posix_parting_dial_cancelled();
     test_posix_parting_unread_input();
     test_posix_parting_gives_up();
     test_posix_interrupted_recv();

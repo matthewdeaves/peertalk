@@ -630,9 +630,6 @@ static void posix_tcp_disconnect(PT_Context_Internal *ctx,
     FD_CLR(fd, &g_posix.ev_readfds);
     FD_CLR(fd, &g_posix.ev_writefds);
     peer->platform_peer.tcp_fd = -1;
-    /* a slot has at most one close under way */
-    if (slot < PT_DEFAULT_MAX_PEERS) closing_abort(&g_posix.closing[slot]);
-
     /* A healthy link is closed in the background; a dial or a broken link
        is dropped. */
     if (peer->state != PT_PEER_CONNECTED || peer->tx_failed ||
@@ -640,6 +637,9 @@ static void posix_tcp_disconnect(PT_Context_Internal *ctx,
         close(fd);
         return;
     }
+    /* A slot has at most one close under way.  An older one is left to
+       finish until a new close needs its place: dropping a dial does not. */
+    closing_abort(&g_posix.closing[slot]);
     g_posix.closing[slot].fd = fd;
     g_posix.closing[slot].shut = 0;
     pt_parting_begin(&g_posix.closing[slot].out, ctx, peer);

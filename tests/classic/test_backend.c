@@ -493,6 +493,46 @@ static void t_connect_while_closing(void)
           memcmp(got, "new", 3) == 0, "new connection carries only new data");
 }
 
+static void leave_pkt(void)
+{
+    static const unsigned char d[] = {'P','T','L','K',2,1,'h','i',0};
+    fake_udp(7353, d, sizeof(d), PEER_IP);
+}
+
+/* Giving up on the redial, or losing it, leaves the old close to finish. */
+static void t_cancel_redial(void)
+{
+    static unsigned char got[4096];
+    int c, c2, fails, frames;
+
+    start();
+    for (fails = 0; fails < 2; fails++) {
+        disc_pkt(PEER_IP);
+        poll_n(1);
+        c = accept_one(PEER_IP);
+        PT_Send(ctx, g_peer, MSG_R, "last", 4);
+        PT_Disconnect(ctx, g_peer);
+        CHECK(PT_Connect(ctx, g_peer) == PT_OK, "redial accepted");
+        poll_n(3);
+        c2 = fake_dialed(PEER_IP);
+        CHECK(c2 >= 0, "it dials");
+        if (c2 < 0) return;
+        if (fails) {
+            fake_dial_result(c2, 0);
+        } else {
+            leave_pkt();
+        }
+        poll_n(3);
+        CHECK(!fake_aborted(c), fails ? "a failed dial leaves the old close"
+                                      : "a dropped dial leaves the old close");
+        fake_close(c, 1);
+        poll_n(3);
+        CHECK(fake_closed_orderly(c) && !fake_aborted(c) &&
+              wire_payload(c, got, &frames) == 4, "and it ends in order");
+    }
+    PT_Shutdown(ctx);
+}
+
 /* Restarting discovery right after leaving does not cut the close short. */
 static void t_disconnect_then_rediscover(void)
 {
@@ -1074,6 +1114,7 @@ int main(int argc, char **argv)
         {"udp_burst", t_udp_burst},
         {"leave_then_end", t_leave_then_end},
         {"leave_mid_round", t_leave_mid_round},
+        {"cancel_redial", t_cancel_redial},
 #ifdef PT_PLATFORM_OT
         {"udp_error", t_udp_error},
         {"godata_race", t_godata_race},
