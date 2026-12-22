@@ -45,7 +45,9 @@ static int           s_no_orderly, s_fail_accept, s_fail_bind, s_opens;
 static EndpointRef   s_listener;
 static int           s_hang_accept;
 static InetHost      s_early_call;
-static int           s_sync_fail, s_cookie_listener;
+static int           s_sync_fail;
+static enum { COOKIE_EP, COOKIE_LISTENER, COOKIE_OPAQUE } s_cookie;
+static EndpointRef   s_hung_ep, s_last_ep;  /* named by a late failure */
 static long          s_stuck;   /* sequence of a call neither taken nor refused */
 static int           s_cfg_tcp, s_cfg_udp, s_cfg_listen;
 
@@ -233,6 +235,7 @@ OSStatus OTAccept(EndpointRef listener, EndpointRef data, TCall *call)
     data->window = -1;
     data->connected = 0;
     data->accepting = 1;
+    s_last_ep = data;
     s_listener = listener;
     data->remote = (InetHost)call->sequence;
     {
@@ -522,7 +525,8 @@ OTResult OTGetEndpointState(EndpointRef ep)
 }
 void fake_fail_accept(void) { s_fail_accept = 1; }
 void fake_fail_accept_sync(void) { s_sync_fail = 1; }
-void fake_accept_cookie_listener(void) { s_cookie_listener = 1; }
+void fake_accept_cookie_listener(void) { s_cookie = COOKIE_LISTENER; }
+void fake_accept_cookie_opaque(void) { s_cookie = COOKIE_OPAQUE; }
 void fake_fail_bind(void) { s_fail_bind = 1; }
 int fake_opens(void) { return s_opens; }
 int fake_unbound(void)
@@ -552,9 +556,26 @@ void fake_godata_during_flow_err(int c) { conn(c)->godata_inline = 1; }
 
 void fake_hang_accept(void) { s_hang_accept = 1; }
 
-void fake_late_accept_error(void)
+/* What a failed T_ACCEPTCOMPLETE carries: the accepting endpoint or the
+   listener (Apple describes both), or what OS 9.2.2 gave for successful
+   accepts: one constant pointer to neither, its 4th long the listener. */
+static void accept_error(EndpointRef ep)
 {
-    s_listener->notify(s_listener->ctx, T_ACCEPTCOMPLETE, -3155, s_listener);
+    static const void *opaque[4];
+    void *cookie = ep;
+
+    if (s_cookie == COOKIE_LISTENER) {
+        cookie = s_listener;
+    } else if (s_cookie == COOKIE_OPAQUE) {
+        opaque[3] = s_listener;
+        cookie = (void *)opaque;
+    }
+    s_listener->notify(s_listener->ctx, T_ACCEPTCOMPLETE, -3155, cookie);
+}
+
+void fake_late_accept_error(int hung)
+{
+    accept_error(hung ? s_hung_ep : s_last_ep);
 }
 
 void fake_advance(void)
@@ -569,14 +590,12 @@ void fake_advance(void)
             if (s_hang_accept) {
                 s_hang_accept = 0;
                 s_stuck = (long)ep->remote;
+                s_hung_ep = ep;
             } else if (s_fail_accept) {
                 s_fail_accept = 0;
                 failed = 1;
-                /* the cookie is the accepting endpoint in one of Apple's
-                   descriptions and the listener in the other */
                 s_stuck = (long)ep->remote;
-                s_listener->notify(s_listener->ctx, T_ACCEPTCOMPLETE, -3155,
-                                   s_cookie_listener ? s_listener : ep);
+                accept_error(ep);
             } else {
                 ep->connected = 1;
                 notify(ep, T_PASSCON);

@@ -30,6 +30,7 @@ void   fake_fail_accept(void);               /* OT: T_ACCEPTCOMPLETE error */
    back the later ones until it is rejected (OT). */
 void   fake_fail_accept_sync(void);          /* OTAccept itself fails */
 void   fake_accept_cookie_listener(void);    /* cookie = listener ("ref") */
+void   fake_accept_cookie_opaque(void);      /* cookie = neither */
 void   fake_udp_stall(int on);               /* MacTCP: UDPWrite hangs (ARP) */
 void   fake_udp_stall_for(unsigned long ticks); /* ... then completes */
 int    fake_udp_writes(int broadcast);       /* MacTCP: completed UDPWrites */
@@ -60,7 +61,7 @@ void   fake_at_round_window(void (*fn)(void));
 /* OT only */
 int    fake_incoming_at_bind(unsigned long ip); /* calls as we bind */
 void   fake_hang_accept(void);       /* the next accept never completes */
-void   fake_late_accept_error(void); /* ... and may still fail, later */
+void   fake_late_accept_error(int hung); /* ... and may still fail, later */
 void   fake_fail_bind(void);                 /* the next OTBind fails */
 int    fake_opens(void);                     /* endpoints ever opened */
 int    fake_unbound(void);                   /* open ones left unbound */

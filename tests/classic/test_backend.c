@@ -920,28 +920,17 @@ static void t_accept_fails(void)
     CHECK(g_conn == 1, "next one works");
 }
 
-/* The same with the listener as the cookie, and with OTAccept itself
-   failing: the call is refused so the next one is not held back. */
-static void t_accept_fails_listener_cookie(void)
-{
-    fake_accept_cookie_listener();
-    t_accept_fails();
-}
-
-static void t_two_accepts_listener_cookie(void)
-{
-    fake_accept_cookie_listener();
-    t_one_accept_of_two_fails();
-    accept_one(PEER_IP + 9);
-    CHECK(g_conn == 2, "and later callers too");
-}
-
 /* An accept that timed out may report its failure afterwards: that is not
-   the failure of the accept now pending. */
+   the failure of the accept now pending.  A cookie that is the endpoint
+   cannot say which of two accepts on it failed, so there the late one comes
+   before the next caller takes that endpoint. */
+static int g_form_listener_only;    /* the cookie names no endpoint */
+
 static void late_failure(int arrives)
 {
+    int early = arrives && !g_form_listener_only;
+
     start();
-    fake_accept_cookie_listener();
     fake_hang_accept();
     accept_one(PEER_IP);
     fake_ticks += 9 * 60;
@@ -950,9 +939,13 @@ static void late_failure(int arrives)
         fake_ticks += 9 * 60;
         poll_n(2);
     }
+    if (early) {
+        fake_late_accept_error(arrives);
+        PT_Poll(ctx);
+    }
     fake_incoming(OTHER_IP);
     PT_Poll(ctx);                   /* accepted, not yet connected */
-    fake_late_accept_error();
+    if (!early) fake_late_accept_error(arrives);
     PT_Poll(ctx);
     poll_n(3);
 }
@@ -974,6 +967,26 @@ static void t_accept_never_fails(void)
     PT_Shutdown(ctx);
 }
 
+static void t_two_accepts(void)
+{
+    t_one_accept_of_two_fails();
+    accept_one(PEER_IP + 9);
+    CHECK(g_conn == 2, "and later callers too");
+}
+
+/* Every accept failure, under each form the cookie may take. */
+#define UNDER_EACH_COOKIE(name) \
+    static void name##_listener(void) \
+    { g_form_listener_only = 1; fake_accept_cookie_listener(); name(); } \
+    static void name##_opaque(void) \
+    { g_form_listener_only = 1; fake_accept_cookie_opaque(); name(); }
+UNDER_EACH_COOKIE(t_accept_fails)
+UNDER_EACH_COOKIE(t_two_accepts)
+UNDER_EACH_COOKIE(t_accept_fails_late)
+UNDER_EACH_COOKIE(t_accept_never_fails)
+
+/* OTAccept itself failing: the call is refused so the next one is not held
+   back. */
 static void t_accept_refused_sync(void)
 {
     start();
@@ -1273,14 +1286,21 @@ int main(int argc, char **argv)
         {"no_streams", t_no_streams},
         {"short_pool", t_short_pool},
 #ifdef PT_PLATFORM_OT
-        {"accept_fails", t_accept_fails},
         {"one_accept_of_two_fails", t_one_accept_of_two_fails},
-        {"accept_fails_listener_cookie", t_accept_fails_listener_cookie},
-        {"two_accepts_listener_cookie", t_two_accepts_listener_cookie},
+        {"accept_fails", t_accept_fails},
+        {"accept_fails_listener", t_accept_fails_listener},
+        {"accept_fails_opaque", t_accept_fails_opaque},
+        {"two_accepts", t_two_accepts},
+        {"two_accepts_listener", t_two_accepts_listener},
+        {"two_accepts_opaque", t_two_accepts_opaque},
+        {"accept_fails_late", t_accept_fails_late},
+        {"accept_fails_late_listener", t_accept_fails_late_listener},
+        {"accept_fails_late_opaque", t_accept_fails_late_opaque},
+        {"accept_never_fails", t_accept_never_fails},
+        {"accept_never_fails_listener", t_accept_never_fails_listener},
+        {"accept_never_fails_opaque", t_accept_never_fails_opaque},
         {"accept_refused_sync", t_accept_refused_sync},
         {"events_at_bind", t_events_at_bind},
-        {"accept_fails_late", t_accept_fails_late},
-        {"accept_never_fails", t_accept_never_fails},
         {"rebind_fails", t_rebind_fails},
         {"abort_keeps_pool", t_abort_keeps_pool},
 #else

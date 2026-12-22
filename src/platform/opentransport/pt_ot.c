@@ -133,23 +133,25 @@ static OTState g_ot;
 /* Notifier callbacks (deferred task time -- set flags only)            */
 /* ------------------------------------------------------------------ */
 
-/* Apple gives T_ACCEPTCOMPLETE's cookie both as the accepting endpoint and,
-   under OTAccept, as the listener.  The second form does not say which accept
-   failed: service_accepting works that out.  A cookie that matches neither is
-   left to the accept time limit. */
+/* T_ACCEPTCOMPLETE goes to the listener's notifier.  Its cookie is described
+   as the accepting endpoint and, under OTAccept, as the listener.  On OS 9.2.2
+   (emulated) successful accepts gave neither: one constant pointer for every
+   one, its 4th long the listener.  No failure has been seen.  So a failure
+   whose cookie is no accepting endpoint is taken to name only the listener:
+   service_accepting works out which accept it was.  The cookie is only ever
+   compared, never read through. */
 static void accept_failed(OTState *st, const void *cookie)
 {
     int i;
-    if (st->listener_ep == (EndpointRef)cookie) {
-        OTAtomicAdd8(1, &st->lost_accepts);
-        return;
-    }
     for (i = 0; i < OT_MAX_ENDPOINTS; i++) {
-        if (st->tcp_eps[i].ep == (EndpointRef)cookie) {
+        if (st->tcp_eps[i].state == EP_ACCEPTING &&
+            st->tcp_eps[i].ep == (EndpointRef)cookie) {
             OTAtomicSetBit((UInt8 *)&st->tcp_eps[i].flags,
                            EVT_BIT_ACCEPTFAIL);
+            return;
         }
     }
+    OTAtomicAdd8(1, &st->lost_accepts);
 }
 
 static pascal void listener_notifier(void *context, OTEventCode code,
