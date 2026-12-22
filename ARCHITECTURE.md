@@ -279,29 +279,25 @@ sequenceDiagram
 ```mermaid
 graph LR
     subgraph block ["Single Allocation Block"]
-        go["Global Overhead<br/><i>1,024 bytes</i>"]
         pa["Peers Array<br/><i>N x sizeof(Peer)</i>"]
         subgraph peer0 ["Per-Peer Buffers (x N)"]
             tr["tcp_recv<br/><i>4,100 - 8,192</i>"]
-            ts["tcp_send<br/><i>1,024 - 4,096</i>"]
+            ts["tcp_send (MacTCP only)<br/><i>1,024 - 4,096</i>"]
             rb["reassembly<br/><i>4,096</i>"]
             tq["send queue<br/><i>5,632 - 74,752</i>"]
-            md["metadata<br/><i>128</i>"]
         end
     end
 
-    go --> pa --> peer0
+    pa --> peer0
 
-    style go fill:#1168bd,stroke:#0b4884,color:#fff
     style pa fill:#1168bd,stroke:#0b4884,color:#fff
     style tr fill:#438dd5,stroke:#2e6295,color:#fff
     style ts fill:#438dd5,stroke:#2e6295,color:#fff
     style rb fill:#438dd5,stroke:#2e6295,color:#fff
     style tq fill:#438dd5,stroke:#2e6295,color:#fff
-    style md fill:#438dd5,stroke:#2e6295,color:#fff
 ```
 
-**Sizing**: On Classic Mac, `FreeMem() x 75%` determines the budget. Buffer sizes scale with available memory (3 tiers). Max 7 peers on Classic Mac. Each peer has a send queue (reassembly size plus 1/8 plus 1 KB) holding reliable frames until the transport accepts them. Zero malloc after init.
+**Sizing**: On Classic Mac, `FreeMem() x 75%` determines the budget. Buffer sizes scale with available memory (3 tiers). Max 7 peers on Classic Mac. Each peer has a send queue (4 to 64 KB by tier, plus 1/8 plus 1 KB) holding reliable frames until the transport accepts them. Zero malloc after init.
 
 ## Chunking and Reassembly Sequence
 

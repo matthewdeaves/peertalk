@@ -193,7 +193,8 @@ PeerTalk needs ports 7353-7355 to itself, so run one instance per network
 namespace: one container per peer on the same docker bridge network. Discovery
 broadcasts reach every container on the bridge. A second instance in the same
 namespace fails in `PT_Init`. `tools/mesh-test.sh` (three peers, one killed
-and restarted, one frozen) is a working example.
+and restarted, one frozen) is a working example. It needs Docker and runs for
+over a minute, so it is a gate to run locally before a release, not part of CI.
 
 ## Link health and delivery
 
@@ -203,6 +204,11 @@ and restarted, one frozen) is a working example.
 - A new connection from an already connected peer (crossed dials, or a restart)
   replaces the old one and is reported as `on_disconnected` (error) followed by
   `on_connected`, because messages queued on the old one are lost.
+- `PT_Disconnect` returns at once. What was queued, then the goodbye, is sent
+  in the background by later `PT_Poll` calls, for up to 8 s.
+- On MacTCP the UDP buffers are in the system heap. If the app quits while
+  the driver still holds a UDP write (a few seconds are allowed for it), that
+  stream and about 13 KB are left behind until restart, not freed under it.
 - A peer that goes silent is disconnected after 8 s. Call `PT_Poll` at least
   every few seconds, or the other side drops you.
 
