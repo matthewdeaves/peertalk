@@ -7,7 +7,7 @@
 ```mermaid
 graph TB
     Dev["App Developer<br/><i>Games and chat apps</i>"]
-    SDK["<b>PeerTalk SDK</b><br/>C89 LAN peer-to-peer networking<br/>31 functions, 4,720 LOC"]
+    SDK["<b>PeerTalk SDK</b><br/>C89 LAN peer-to-peer networking<br/>C89, one public header"]
     LAN["LAN<br/><i>Ethernet</i>"]
     Clog["clog<br/><i>Logging library</i>"]
 
@@ -168,7 +168,7 @@ graph LR
 
 ```mermaid
 graph LR
-    subgraph tests ["7 Test Apps"]
+    subgraph tests ["Test Apps"]
         t1["<b>test_lifecycle</b><br/><i>Connect/disconnect cycles</i>"]
         t2["<b>test_fast</b><br/><i>60Hz UDP — Bomberman</i>"]
         t3["<b>test_reliable</b><br/><i>TCP moves — Chess</i>"]
@@ -230,7 +230,11 @@ once: the simultaneous-connect race cannot arise by construction (the
 tiebreaker above remains only as a safety net), and a dropped link is
 re-dialed automatically, so the mesh self-heals. If no link has come after
 10 s, the higher IP dials too (the lower one may be unable to reach it), and a
-dial that has been pending for 4 s then gives way to the incoming one. It is opt-in and composes with
+dial that has been pending for 4 s then gives way to the incoming one.
+In that case an app may see `on_error` for a dial it did not ask for, and, if
+both dials get through, a link reported `on_disconnected`
+(`PT_DISCONNECT_ERROR`) and at once `on_connected` again for the same peer;
+what was queued on the first link is lost. It is opt-in and composes with
 the primitive — an app wanting a star/host topology leaves it off and calls
 `PT_Connect` itself. This is the topology layer any full-mesh LAN app needs:
 the SDK owns *who is connected to whom*; the app owns *when to act and who is
@@ -381,7 +385,8 @@ If an application needs to reject a peer that claims another peer's identity, th
 ## Known issues
 
 - **Shutdown ordering.** `PT_Shutdown` broadcasts a UDP leave and closes TCP abruptly. A partner reports the leave as `PT_QUIT`, whether its link then ends by reset, abort or close: every backend reads UDP before the connections. It releases the connection on hearing the leave, so TCP data it has not yet read is lost. An app whose last messages must arrive calls `PT_DisconnectAll` and keeps polling before `PT_Shutdown`.
-- **Closing.** `PT_Disconnect` on MacTCP and Open Transport keeps the stream or endpoint until the queued bytes and goodbye are sent and the peer has closed (TCPClose, `OTSndOrderlyDisconnect`), for at most 8 s, then resets it. A reconnect to the same peer, or a shortage of slots, resets it sooner; endpoints without orderly release are reset at once. A reset can cost the peer data it has not yet read.
+- **Closing.** `PT_Disconnect` closes in the background on every backend: the stream, endpoint or socket is kept until the queued bytes and goodbye are sent and, on MacTCP and Open Transport, the peer has closed too (TCPClose, `OTSndOrderlyDisconnect`), for at most 8 s. Then it is reset. A new link with the same peer takes the queue over and ends the old one sooner (`PT_Connect` waits for it first), as does a shortage of slots on the Mac; Open Transport endpoints without orderly release are reset at once. A reset can cost the peer data it has not yet read.
+- **Discovery stopped on both sides.** After `PT_StopDiscovery` on both ends, a link cut for more than 15 s does not come back: neither side announces, so the peer records expire. It returns when one of them calls `PT_StartDiscovery` again.
 - **Cross builds and hardware.** The 1.14.0 MacTCP and Open Transport changes are tested against fake transports on the build host only.
 
 ## Layering

@@ -227,6 +227,20 @@ CLOG_DIR=/path/to/clog tools/mesh-test.sh pt-dev
 - A peer that goes silent is disconnected after 8 s. Call `PT_Poll` at least
   every few seconds, or the other side drops you.
 
+## Upgrading to 1.14
+
+- Upgrade every node together. A link is now kept alive every 2 s and dropped
+  after 8 s of silence, so an older peer is timed out, and so is an app that
+  stops calling `PT_Poll` for more than 8 s.
+- The largest reliable message is `PT_MAX_MESSAGE_SIZE`, 4096 bytes, between
+  any two peers. Up to 1.13 it was 64 KB where memory allowed; `PT_Send` and
+  `PT_Broadcast` now refuse a longer one with `PT_ERR_NO_ROOM`. Split large
+  data yourself.
+- `PT_Disconnect` returns at once and sends what is queued in the background;
+  keep calling `PT_Poll` for a moment before `PT_Shutdown`.
+- If both ends call `PT_StopDiscovery` and the link is then cut for more than
+  15 s, they do not find each other again until one calls `PT_StartDiscovery`.
+
 ## Memory on Classic Mac
 
 PeerTalk allocates everything in `PT_Init` and nothing afterwards. It sizes

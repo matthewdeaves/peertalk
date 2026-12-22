@@ -58,6 +58,7 @@ jobs:
           fi
           {
             echo "notes<<ENDOFNOTES"
+            sed -n '/^## Upgrading to /,/^## Memory/p' README.md | sed '$d'
             echo "## What's in this release"
             echo ""
             echo "**Pre-built POSIX library** (\`libpeertalk-posix-linux-x86_64.tar.gz\`):"

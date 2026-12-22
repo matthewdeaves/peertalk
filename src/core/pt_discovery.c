@@ -80,6 +80,8 @@ void pt_discovery_broadcast_leave(PT_Context_Internal *ctx)
 
 /* ------------------------------------------------------------------ */
 /* Discovery receive                                                   */
+/* ------------------------------------------------------------------ */
+
 /* Is this a discovery packet we understand?  Sets the sender's name. */
 static int parse_discovery(const unsigned char *pkt, size_t len,
                            const char **name, size_t *namelen)
