@@ -45,7 +45,8 @@
 
 #define OT_TCP_QLEN         4
 #define OT_RECV_BUF_SIZE    4096
-#define OT_MAX_ENDPOINTS    32
+#define OT_MAX_ENDPOINTS    (PT_MAC_MAX_PEERS + 1)
+#define UDP_DRAIN_MAX       32      /* datagrams/errors per socket per poll */
 
 /* Endpoint states */
 #define EP_FREE             0
@@ -61,7 +62,6 @@
 #define EVT_BIT_CONNECT     3
 #define EVT_BIT_LISTEN      4
 #define EVT_BIT_PASSCON     5
-#define EVT_BIT_GODATA      6
 
 /* UDP uses same bit index */
 #define EVT_BIT_UDP_DATA    0
@@ -74,7 +74,6 @@ typedef struct {
     EndpointRef     ep;
     volatile UInt8  flags;
     int             state;
-    volatile int    flow_off;   /* flow control active (set by notifier) */
     struct PT_Peer_Internal *owner; /* back-pointer to owning peer, NULL if free */
 } OTEndpointSlot;
 
@@ -155,10 +154,6 @@ static pascal void tcp_notifier(void *context, OTEventCode code,
     case T_CONNECT:
         OTAtomicSetBit((UInt8 *)&slot->flags, EVT_BIT_CONNECT);
         break;
-    case T_GODATA:
-        OTAtomicSetBit((UInt8 *)&slot->flags, EVT_BIT_GODATA);
-        slot->flow_off = 0;
-        break;
     case T_PASSCON:
         OTAtomicSetBit((UInt8 *)&slot->flags, EVT_BIT_PASSCON);
         break;
@@ -171,7 +166,9 @@ static pascal void udp_notifier(void *context, OTEventCode code,
     OTUDPSlot *slot = (OTUDPSlot *)context;
     (void)result; (void)cookie;
 
-    if (code == T_DATA) {
+    /* A unit data error (ICMP reply to an earlier send) blocks the
+       endpoint until consumed, so it wakes the poll too. */
+    if (code == T_DATA || code == T_UDERR) {
         OTAtomicSetBit((UInt8 *)&slot->flags, EVT_BIT_UDP_DATA);
     }
 }
@@ -252,7 +249,6 @@ static void reset_endpoint(OTEndpointSlot *slot)
 
     slot->state = EP_FREE;
     slot->flags = 0;
-    slot->flow_off = 0;
     slot->owner = NULL;
 }
 
@@ -450,9 +446,10 @@ static PT_Status ot_init(PT_Context_Internal *ctx)
     OTSetAsynchronous(g_ot.listener_ep);
     OTSetNonBlocking(g_ot.listener_ep);
 
-    /* Create TCP endpoint pool for data transfer.
+    /* Create TCP endpoint pool for data transfer: one per peer and a
+       spare so a restarted peer can get back in.
        Each endpoint is bound synchronously inside create_tcp_endpoint. */
-    count = ctx->max_peers;
+    count = ctx->max_peers + 1;
     if (count > OT_MAX_ENDPOINTS) count = OT_MAX_ENDPOINTS;
     for (i = 0; i < count; i++) {
         g_ot.tcp_eps[i].ep = create_tcp_endpoint(
@@ -567,6 +564,14 @@ static void ot_shutdown(PT_Context_Internal *ctx)
     ctx->platform_state = NULL;
 }
 
+/* Returns 1 if a pending unit data error was consumed. */
+static int clear_uderr(EndpointRef ep, OTResult res)
+{
+    if (res != kOTLookErr || OTLook(ep) != T_UDERR) return 0;
+    CLOG_DEBUG("Clearing UDP error indication");
+    return OTRcvUDErr(ep, NULL) == kOTNoError;
+}
+
 static PT_Status ot_udp_broadcast(PT_Context_Internal *ctx,
                                   unsigned short port,
                                   const void *data, size_t len)
@@ -594,6 +599,7 @@ static PT_Status ot_udp_broadcast(PT_Context_Internal *ctx,
     udata.udata.buf = (unsigned char *)data;
 
     res = OTSndUData(us->ep, &udata);
+    if (clear_uderr(us->ep, res)) res = OTSndUData(us->ep, &udata);
     return (res == kOTNoError) ? PT_OK : PT_ERR_SEND_FAILED;
 }
 
@@ -621,6 +627,9 @@ static PT_Status ot_udp_send(PT_Context_Internal *ctx,
     udata.udata.buf = (unsigned char *)data;
 
     res = OTSndUData(g_ot.message_udp.ep, &udata);
+    if (clear_uderr(g_ot.message_udp.ep, res)) {
+        res = OTSndUData(g_ot.message_udp.ep, &udata);
+    }
     return (res == kOTNoError) ? PT_OK : PT_ERR_SEND_FAILED;
 }
 
@@ -679,8 +688,6 @@ static PT_Status ot_tcp_connect(PT_Context_Internal *ctx,
     }
 
     slot->state = EP_CONNECTING;
-    slot->flags = 0;
-    slot->flow_off = 0;
 
     peer->platform_peer.endpoint = slot;
     peer->platform_peer.events = 0;
@@ -689,42 +696,33 @@ static PT_Status ot_tcp_connect(PT_Context_Internal *ctx,
     return PT_OK;
 }
 
-static PT_Status ot_tcp_send(PT_Context_Internal *ctx,
-                             PT_Peer_Internal *peer,
-                             const void *data, size_t len)
+/* Returns how many bytes OT took (it copies them), 0 under flow control,
+   -1 if the link is broken.  The caller keeps the rest and retries, so no
+   state about T_GODATA is needed and none can go stale. */
+static long ot_tcp_send(PT_Context_Internal *ctx,
+                        PT_Peer_Internal *peer,
+                        const void *data, size_t len)
 {
     OTEndpointSlot *slot;
+    unsigned char *buf = (unsigned char *)data;
+    size_t done = 0;
     OTResult res;
 
     (void)ctx;
 
     slot = (OTEndpointSlot *)peer->platform_peer.endpoint;
-    if (!slot || slot->state != EP_CONNECTED) return PT_ERR_NOT_CONNECTED;
+    if (!slot || slot->state != EP_CONNECTED) return -1;
 
-    if (slot->flow_off) return PT_ERR_SEND_FAILED;
-
-    /* Copy data to send buffer (skip if already there) */
-    if (len > peer->tcp_send_size) len = peer->tcp_send_size;
-    if ((const unsigned char *)data != peer->tcp_send_buf) {
-        memcpy(peer->tcp_send_buf, data, len);
+    while (done < len) {
+        res = OTSnd(slot->ep, buf + done, (OTByteCount)(len - done), 0);
+        if (res == 0 || res == kOTFlowErr) break;
+        /* a pending disconnect or release: the notifier reports it */
+        if (res == kOTLookErr) break;
+        if (res < 0) return done > 0 ? (long)done : -1L;
+        done += (size_t)res;
     }
 
-    {
-        unsigned char *buf = peer->tcp_send_buf;
-        size_t remaining = len;
-        while (remaining > 0) {
-            res = OTSnd(slot->ep, buf, (OTByteCount)remaining, 0);
-            if (res == kOTFlowErr) {
-                slot->flow_off = 1;
-                return PT_ERR_SEND_FAILED;
-            }
-            if (res < 0) return PT_ERR_SEND_FAILED;
-            buf += res;
-            remaining -= (size_t)res;
-        }
-    }
-
-    return PT_OK;
+    return (long)done;
 }
 
 static void ot_tcp_disconnect(PT_Context_Internal *ctx,
@@ -751,10 +749,13 @@ static void ot_tcp_disconnect(PT_Context_Internal *ctx,
 static void poll_udp(PT_Context_Internal *ctx, OTUDPSlot *us,
                      int is_discovery)
 {
+    int n;
+
     if (!OTAtomicClearBit((UInt8 *)&us->flags, EVT_BIT_UDP_DATA)) return;
 
-    /* Read all available datagrams */
-    for (;;) {
+    /* Read until OT says there is nothing left: only then does it raise
+       T_DATA again. */
+    for (n = 0; n < UDP_DRAIN_MAX; n++) {
         unsigned char buf[1500];
         TUnitData udata;
         InetAddress src;
@@ -771,6 +772,7 @@ static void poll_udp(PT_Context_Internal *ctx, OTUDPSlot *us,
 
         flags = 0;
         res = OTRcvUData(us->ep, &udata, &flags);
+        if (clear_uderr(us->ep, res)) continue;
         if (res != kOTNoError) break;
 
         if (is_discovery) {
@@ -781,31 +783,45 @@ static void poll_udp(PT_Context_Internal *ctx, OTUDPSlot *us,
                                           (unsigned long)src.fHost);
         }
     }
+    if (n == UDP_DRAIN_MAX) {
+        OTAtomicSetBit((UInt8 *)&us->flags, EVT_BIT_UDP_DATA);
+    }
 }
 
-/* Read available bytes into the peer's TCP receive buffer.  Shared by
-   the DATA path and the final-byte drain before a CLOSED event (a
-   buffered goodbye frame may still be readable after T_DISCONNECT /
-   T_ORDREL — R23).  Core parses the buffer; the adapter only fills it. */
-static void ot_recv_into_peer(OTEndpointSlot *slot, PT_Peer_Internal *peer)
+/* Read into the peer's TCP receive buffer until OT has nothing left (only
+   then does it raise T_DATA again) or the buffer is full, in which case
+   *left is set and the caller must come back.  Returns the bytes read.
+   Core parses the buffer; the adapter only fills it. */
+static size_t ot_recv_into_peer(OTEndpointSlot *slot, PT_Peer_Internal *peer,
+                                int *left)
 {
+    size_t got = 0;
     size_t space;
     OTResult nread;
     OTFlags rflags;
 
-    space = peer->tcp_recv_size - peer->tcp_recv_len;
-    if (space == 0) return;
-
-    rflags = 0;
-    nread = OTRcv(slot->ep, peer->tcp_recv_buf + peer->tcp_recv_len,
-                  (OTByteCount)space, &rflags);
-    if (nread < 0) {
-        if (nread != kOTNoDataErr) {
-            CLOG_DEBUG("OTRcv error %ld", (long)nread);
+    *left = 0;
+    if (!peer) return 0;
+    for (;;) {
+        space = peer->tcp_recv_size - peer->tcp_recv_len;
+        if (space == 0) {
+            *left = 1;
+            break;
         }
-    } else if (nread > 0) {
+        rflags = 0;
+        nread = OTRcv(slot->ep, peer->tcp_recv_buf + peer->tcp_recv_len,
+                      (OTByteCount)space, &rflags);
+        if (nread <= 0) {
+            /* kOTLookErr: a disconnect or release is next in line */
+            if (nread < 0 && nread != kOTNoDataErr && nread != kOTLookErr) {
+                CLOG_DEBUG("OTRcv error %ld", (long)nread);
+            }
+            break;
+        }
         peer->tcp_recv_len += (size_t)nread;
+        got += (size_t)nread;
     }
+    return got;
 }
 
 /* One-time work at the start of each drain round: service the listener
@@ -866,8 +882,7 @@ static void ot_round_start(PT_Context_Internal *ctx)
             slot = &g_ot.tcp_eps[idx];
             slot->state = EP_CONNECTING; /* will become CONNECTED on T_PASSCON */
             slot->flags = 0;
-            slot->flow_off = 0;
-
+        
             res = OTAccept(g_ot.listener_ep, slot->ep, &call);
             if (res != kOTNoError) {
                 slot->state = EP_FREE;
@@ -939,9 +954,9 @@ static int ot_next_event(PT_Context_Internal *ctx, PT_Event *out)
 
     for (i = g_ot.ev_cursor; i < OT_MAX_ENDPOINTS; i++) {
         OTEndpointSlot *slot = &g_ot.tcp_eps[i];
-        unsigned long flags;
         int had_data, had_discon, had_ordrel, had_connect;
-        int had_passcon, had_godata;
+        int left;
+        size_t got;
 
         if (slot->ep == kOTInvalidEndpointRef) continue;
 
@@ -952,24 +967,16 @@ static int ot_next_event(PT_Context_Internal *ctx, PT_Event *out)
         had_discon  = OTAtomicClearBit((UInt8 *)&slot->flags, EVT_BIT_DISCONNECT);
         had_ordrel  = OTAtomicClearBit((UInt8 *)&slot->flags, EVT_BIT_ORDREL);
         had_connect = OTAtomicClearBit((UInt8 *)&slot->flags, EVT_BIT_CONNECT);
-        had_passcon = OTAtomicClearBit((UInt8 *)&slot->flags, EVT_BIT_PASSCON);
-        had_godata  = OTAtomicClearBit((UInt8 *)&slot->flags, EVT_BIT_GODATA);
-        /* PASSCON/GODATA need no event: incoming accept is wired up in
-           ot_round_start, and flow-control resume is handled by the
-           notifier clearing slot->flow_off on T_GODATA. */
-        (void)had_passcon;
-        (void)had_godata;
+        /* PASSCON needs no event: incoming accept is wired up in
+           ot_round_start. */
+        OTAtomicClearBit((UInt8 *)&slot->flags, EVT_BIT_PASSCON);
 
-        flags = 0;
-        if (had_data)    flags |= (1UL << EVT_BIT_DATA);
-        if (had_discon)  flags |= (1UL << EVT_BIT_DISCONNECT);
-        if (had_ordrel)  flags |= (1UL << EVT_BIT_ORDREL);
-        if (had_connect) flags |= (1UL << EVT_BIT_CONNECT);
-
-        if (!flags) continue;
+        if (!had_data && !had_discon && !had_ordrel && !had_connect) {
+            continue;
+        }
 
         /* ---- Active connect completion -> CONNECTED event ---- */
-        if (slot->state == EP_CONNECTING && (flags & (1UL << EVT_BIT_CONNECT))) {
+        if (slot->state == EP_CONNECTING && had_connect) {
             OTResult res = OTRcvConnect(slot->ep, NULL);
 
             g_ot.ev_cursor = i + 1;
@@ -978,6 +985,16 @@ static int ot_next_event(PT_Context_Internal *ctx, PT_Event *out)
             if (res == kOTNoError && slot->owner) {
                 slot->state = EP_CONNECTED;
                 out->ok = 1;
+                /* Look for data next round: it may have come with (or
+                   ahead of) the confirmation, and so may a close. */
+                OTAtomicSetBit((UInt8 *)&slot->flags, EVT_BIT_DATA);
+                if (had_discon) {
+                    OTAtomicSetBit((UInt8 *)&slot->flags,
+                                   EVT_BIT_DISCONNECT);
+                }
+                if (had_ordrel) {
+                    OTAtomicSetBit((UInt8 *)&slot->flags, EVT_BIT_ORDREL);
+                }
             } else {
                 /* core's pt_complete_connect(ok=0) calls ot_tcp_disconnect,
                    which drains + OTSndDisconnect + resets the endpoint. */
@@ -986,39 +1003,61 @@ static int ot_next_event(PT_Context_Internal *ctx, PT_Event *out)
             return 1;
         }
 
+        if (slot->state == EP_CONNECTING) {
+            if (had_discon) {
+                /* dial refused */
+                OTRcvDisconnect(slot->ep, NULL);
+                g_ot.ev_cursor = i + 1;
+                out->type = PT_EVT_CONNECTED;
+                out->peer = slot->owner;
+                out->ok = 0;
+                return 1;
+            }
+            if (had_data) {
+                OTAtomicSetBit((UInt8 *)&slot->flags, EVT_BIT_DATA);
+            }
+            continue;
+        }
+
+        if (slot->state != EP_CONNECTED) continue;
+
         /* ---- Disconnect / orderly release -> single CLOSED event ----
            Drain final bytes (incl. a buffered goodbye) into the peer
            buffer, consume the OT indication, then report CLOSED.  Core's
-           pt_drain_disconnect parses the buffer (QUIT) or fires ERROR. */
-        if (flags & ((1UL << EVT_BIT_DISCONNECT) | (1UL << EVT_BIT_ORDREL))) {
+           pt_drain_disconnect parses the buffer (QUIT) or fires ERROR.
+           If they do not all fit, deliver DATA and close next round. */
+        if (had_discon || had_ordrel) {
             PT_Peer_Internal *peer = slot->owner;
 
-            if (peer) {
-                ot_recv_into_peer(slot, peer);
+            got = ot_recv_into_peer(slot, peer, &left);
+            g_ot.ev_cursor = i + 1;
+            out->peer = peer;
+            if (left && got > 0) {
+                OTAtomicSetBit((UInt8 *)&slot->flags, had_discon ?
+                               EVT_BIT_DISCONNECT : EVT_BIT_ORDREL);
+                out->type = PT_EVT_DATA;
+                return 1;
             }
-            if (flags & (1UL << EVT_BIT_DISCONNECT)) {
+            if (had_discon) {
                 OTRcvDisconnect(slot->ep, NULL);
             } else {
                 OTRcvOrderlyDisconnect(slot->ep);
                 OTSndOrderlyDisconnect(slot->ep);
             }
-            g_ot.ev_cursor = i + 1;
             out->type = PT_EVT_CLOSED;
-            out->peer = peer;
             return 1;
         }
 
-        if (slot->state != EP_CONNECTED) continue;
-
         /* ---- Data available -> DATA event ---- */
-        if (flags & (1UL << EVT_BIT_DATA)) {
-            if (slot->owner) {
-                ot_recv_into_peer(slot, slot->owner);
+        if (had_data) {
+            got = ot_recv_into_peer(slot, slot->owner, &left);
+            if (left) OTAtomicSetBit((UInt8 *)&slot->flags, EVT_BIT_DATA);
+            if (got > 0) {
+                g_ot.ev_cursor = i + 1;
+                out->type = PT_EVT_DATA;
+                out->peer = slot->owner;
+                return 1;
             }
-            g_ot.ev_cursor = i + 1;
-            out->type = PT_EVT_DATA;
-            out->peer = slot->owner;
-            return 1;
         }
     }
 
