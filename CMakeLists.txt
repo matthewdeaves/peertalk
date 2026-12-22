@@ -73,7 +73,7 @@ target_compile_definitions(peertalk PRIVATE ${PLATFORM_DEFINE})
 # C standard and warnings
 if(PT_PLATFORM STREQUAL "POSIX")
     set_target_properties(peertalk PROPERTIES C_STANDARD 90)
-    target_compile_options(peertalk PRIVATE -Wall -Wextra)
+    target_compile_options(peertalk PRIVATE -Wall -Wextra -Wdeclaration-after-statement)
 endif()
 
 # Retro68: suppress warnings that Classic Mac headers trigger
@@ -129,7 +129,7 @@ if(PT_PLATFORM STREQUAL "POSIX")
         target_include_directories(${TEST_APP} PRIVATE include tests)
         target_compile_definitions(${TEST_APP} PRIVATE ${PLATFORM_DEFINE})
         set_target_properties(${TEST_APP} PROPERTIES C_STANDARD 11)
-        target_compile_options(${TEST_APP} PRIVATE -Wall -Wextra)
+        target_compile_options(${TEST_APP} PRIVATE -Wall -Wextra -Wdeclaration-after-statement)
         target_link_libraries(${TEST_APP} PRIVATE peertalk clog)
     endforeach()
 

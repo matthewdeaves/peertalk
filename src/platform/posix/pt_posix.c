@@ -376,7 +376,7 @@ static int closing_read(PosixClosing *c)
     return 1;
 }
 
-static void service_closing(PT_Context_Internal *ctx)
+static void service_closing(const PT_Context_Internal *ctx)
 {
     int i;
 
@@ -529,7 +529,8 @@ static PT_Status posix_tcp_connect(PT_Context_Internal *ctx,
     addr.sin_addr.s_addr = peer->ip_addr;
 
     if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-        if (errno != EINPROGRESS) {
+        /* interrupted, a non-blocking connect carries on by itself */
+        if (errno != EINPROGRESS && errno != EINTR) {
             close(fd);
             return PT_ERR_SEND_FAILED;
         }
@@ -589,6 +590,10 @@ static void posix_tcp_disconnect(PT_Context_Internal *ctx,
 static int fd_held_by_peer(const PT_Context_Internal *ctx, int fd)
 {
     int i;
+    /* or by the background close, if on_connected already disconnected */
+    for (i = 0; i < PT_DEFAULT_MAX_PEERS; i++) {
+        if (g_posix.closing[i].fd == fd) return 1;
+    }
     for (i = 0; i < ctx->max_peers; i++) {
         if (ctx->peers[i].in_use && ctx->peers[i].platform_peer.tcp_fd == fd)
             return 1;
@@ -654,13 +659,13 @@ static void drain_discovery(PT_Context_Internal *ctx)
 /* One inbound TCP connection. */
 static void accept_inbound(PT_Context_Internal *ctx)
 {
-    if (!g_posix.listening || g_posix.tcp_listen_fd < 0 ||
-        !FD_ISSET(g_posix.tcp_listen_fd, &g_posix.ev_readfds)) return;
-
     struct sockaddr_in from;
     socklen_t fromlen = sizeof(from);
     int newfd;
     int opt = 1;
+
+    if (!g_posix.listening || g_posix.tcp_listen_fd < 0 ||
+        !FD_ISSET(g_posix.tcp_listen_fd, &g_posix.ev_readfds)) return;
 
     newfd = accept(g_posix.tcp_listen_fd,
                    (struct sockaddr *)&from, &fromlen);
@@ -796,13 +801,14 @@ static int posix_next_event(PT_Context_Internal *ctx, PT_Event *out)
                     out->type = PT_EVT_CLOSED;
                     out->peer = &ctx->peers[i];
                     return 1;
-                } else if (errno != EAGAIN && errno != EWOULDBLOCK) {
+                } else if (errno != EAGAIN && errno != EWOULDBLOCK &&
+                           errno != EINTR) {
                     g_posix.ev_cursor = i + 1;
                     out->type = PT_EVT_CLOSED;
                     out->peer = &ctx->peers[i];
                     return 1;
                 }
-                /* EAGAIN: spurious readiness, no event */
+                /* spurious readiness or a signal: try next round */
             }
         }
     }

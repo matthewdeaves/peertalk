@@ -6,7 +6,7 @@
 # exits non-zero on a finding so it can gate a release.
 #
 # Usage:  CLOG_DIR=~/clog tools/static-analysis.sh [stage...]
-#         stages: layers health cppcheck tidy scan sanitize classic (default: all)
+#         stages: layers c89 health cppcheck tidy scan sanitize classic (default: all)
 # Env:    CLOG_DIR  clog checkout (default ~/clog)
 #         LLVM_BIN  dir with clang-tidy/scan-build (default: PATH, then
 #                   /opt/homebrew/opt/llvm/bin)
@@ -24,7 +24,7 @@ tool() { if [ -n "$llvm" ] && [ -x "$llvm/$1" ]; then echo "$llvm/$1"; else comm
 
 [ -d "$clog/include" ] || { echo "clog headers not found at $clog (set CLOG_DIR)" >&2; exit 1; }
 mkdir -p "$out"
-stages=("$@"); [ ${#stages[@]} -eq 0 ] && stages=(layers health cppcheck tidy scan sanitize classic)
+stages=("$@"); [ ${#stages[@]} -eq 0 ] && stages=(layers c89 health cppcheck tidy scan sanitize classic)
 rc=0
 fail() { echo "FAIL: $1" >&2; rc=1; }
 
@@ -38,6 +38,13 @@ case "$stage" in
 layers)
     echo "== include and call layering =="
     sh "$repo/tools/check-layers.sh" && echo "ok" || fail layers ;;
+
+c89)
+    echo "== C89 declarations, SDK sources =="
+    for f in "${SDK[@]}"; do
+        "${CC:-cc}" -std=gnu89 -Wall -Wdeclaration-after-statement -Werror \
+            -fsyntax-only "${INC[@]}" "$f" || fail "c89 $f"
+    done ;;
 
 health)
     echo "== complexity, length, duplication and dead code =="

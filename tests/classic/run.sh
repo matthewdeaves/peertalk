@@ -11,6 +11,7 @@ for b in mactcp ot; do
     if [ $b = mactcp ]; then def=PT_PLATFORM_MACTCP; src=mactcp/pt_mactcp.c
     else def=PT_PLATFORM_OT; src=opentransport/pt_ot.c; fi
     ${CC:-cc} -std=gnu89 -g -Wall -Wextra -Wno-unused-parameter -Werror \
+        -Wdeclaration-after-statement \
         -D$def -I"$here/stubs" -I"$root/include" \
         -I"$root/src/core" -I"$CLOG_DIR/include" "$@" \
         -c "$root/src/platform/$src" -o "$out/backend_$b.o" || exit 1

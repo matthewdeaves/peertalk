@@ -2703,6 +2703,93 @@ static void test_posix_parting_gives_up(void)
     parting_gives_up(0);
 }
 
+static int g_left_fd;
+
+static void on_conn_leave(PT_Peer *peer, void *ud)
+{
+    (void)ud;
+    g_left_fd = ((PT_Peer_Internal *)peer)->platform_peer.tcp_fd;
+    PT_Disconnect((PT_Context *)g_ctx, peer);
+}
+
+/* PT_Disconnect from on_connected on an accepted link is a goodbye too. */
+static void test_posix_leave_on_accept(void)
+{
+    struct sockaddr_in sa;
+    FarEnd f;
+    int client, i;
+
+    printf("[posix_leave_on_accept]\n");
+    reset_all_peers();
+    reset_recorders();
+    if (g_ctx->platform_ops->tcp_listen(g_ctx) != PT_OK) {
+        CHECK(0, "tcp_listen");
+        return;
+    }
+    client = socket(AF_INET, SOCK_STREAM, 0);
+    memset(&sa, 0, sizeof(sa));
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons(PT_TCP_PORT);
+    sa.sin_addr.s_addr = htonl(0x7F000001UL);
+    CHECK(connect(client, (struct sockaddr *)&sa, sizeof(sa)) == 0, "a caller");
+    fcntl(client, F_SETFL, fcntl(client, F_GETFL, 0) | O_NONBLOCK);
+
+    PT_OnConnected((PT_Context *)g_ctx, on_conn_leave, NULL);
+    g_left_fd = -1;
+    for (i = 0; i < 200 && g_left_fd < 0; i++) {
+        poll_posix_round();
+        usleep(500);
+    }
+    CHECK(g_left_fd >= 0 && fcntl(g_left_fd, F_GETFD) != -1,
+          "the socket stays with the background close");
+    memset(&f, 0, sizeof(f));
+    pump(client, &f);
+    PT_OnConnected((PT_Context *)g_ctx, on_conn, NULL);
+    CHECK(f.total == sizeof(GOODBYE) && f.end == 1,
+          "it gets the goodbye and an orderly end");
+    close(client);
+    reset_all_peers();
+}
+
+/* A non-blocking socket call is not supposed to be interrupted, so the
+   signal is faked: this recv() takes precedence over the library's. */
+static int g_eintr;
+
+ssize_t recv(int fd, void *buf, size_t len, int flags)
+{
+    if (g_eintr > 0) {
+        g_eintr--;
+        errno = EINTR;
+        return -1;
+    }
+    return recvfrom(fd, buf, len, flags, NULL, NULL);
+}
+
+static void test_posix_interrupted_recv(void)
+{
+    int sv[2], i, closed = 0;
+    PT_Event ev;
+    PT_Peer_Internal *p;
+    static const unsigned char wire[] = {0, 2, MSG_TYPE, 0, 'h', 'i'};
+
+    printf("[posix_interrupted_recv]\n");
+    if (tcp_pair(sv) != 0) { CHECK(0, "tcp pair"); return; }
+    p = connected_on(sv[0]);
+    CHECK(write(sv[1], wire, sizeof(wire)) == (ssize_t)sizeof(wire), "data");
+    usleep(20000);
+    g_eintr = 1;
+    for (i = 0; i < 20; i++) {
+        if (!g_ctx->platform_ops->next_event(g_ctx, &ev)) continue;
+        closed += ev.type == PT_EVT_CLOSED;
+    }
+    CHECK(g_eintr == 0, "the interruption happened");
+    CHECK(closed == 0, "not reported as a closed link");
+    CHECK(p->tcp_recv_len == sizeof(wire),
+          "the data is read on a later round, not a close");
+    close(sv[1]);
+    reset_all_peers();
+}
+
 /* A log sink that forwards to PT_DebugSend must not reach the network once
    the backend is shut down. */
 static PT_Context *g_sink_ctx;
@@ -2844,6 +2931,7 @@ int main(void)
     test_incoming_adoption();
     test_incoming_reentrant_dial();
     test_posix_accept_fd_reuse();
+    test_posix_leave_on_accept();
 
     /* Auto-mesh topology maintenance */
     test_auto_mesh_sweep();
@@ -2899,6 +2987,7 @@ int main(void)
     test_posix_parting_full_socket();
     test_posix_parting_unread_input();
     test_posix_parting_gives_up();
+    test_posix_interrupted_recv();
     test_unannounced_times_out();
     test_empty_name();
     test_memory_accounted();
