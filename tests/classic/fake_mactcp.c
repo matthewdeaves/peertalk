@@ -1,0 +1,308 @@
+/*
+ * Fake MacTCP driver.  Synchronous calls that would wait forever on a real
+ * Mac (TCPRcv with nothing to read, TCPSend to a dead peer) are counted in
+ * fake_blocked and fail instead.
+ */
+#include <MacTCP.h>
+#include "fake.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#define NSTREAM 64
+#define RXCAP   65536
+#define TXCAP   262144
+#define NSEND   8
+#define NUDP    64
+
+typedef struct {
+    int           used;
+    TCPNotifyUPP  notify;
+    Ptr           user;
+    TCPiopb      *open_pb;
+    TCPiopb      *send_pb[NSEND];
+    int           nsend;
+    int           connected, dead;
+    ip_addr       remote;
+    unsigned char rx[RXCAP];
+    size_t        rxlen;
+    unsigned char tx[TXCAP];
+    size_t        txlen;
+    long          window;
+} Stream;
+
+typedef struct { int port; size_t len; ip_addr ip; unsigned char d[1600]; } Dgram;
+
+typedef struct {
+    int      used, port;
+    UDPiopb *read_pb;
+    Dgram    held;
+} UStream;
+
+static Stream  s_tcp[NSTREAM];
+static UStream s_udp[4];
+static Dgram   s_q[NUDP];
+static int     s_nq;
+
+static void notify(Stream *s, unsigned short ev)
+{
+    if (s->notify) s->notify((StreamPtr)(s - s_tcp) + 1, ev, s->user, 0, NULL);
+}
+
+static void fail_pending(Stream *s)
+{
+    int i;
+    if (s->open_pb) s->open_pb->ioResult = connectionTerminated;
+    s->open_pb = NULL;
+    for (i = 0; i < s->nsend; i++) s->send_pb[i]->ioResult = connectionTerminated;
+    s->nsend = 0;
+}
+
+/* Sends complete in order as far as the window allows. */
+static void pump_sends(Stream *s)
+{
+    while (s->nsend > 0 && !s->dead) {
+        TCPiopb *pb = s->send_pb[0];
+        const wdsEntry *w = (const wdsEntry *)(const void *)pb->csParam.send.wdsPtr;
+        if (s->window >= 0 && (long)w->length > s->window) return;
+        if (s->window >= 0) s->window -= w->length;
+        memcpy(s->tx + s->txlen, w->ptr, w->length);
+        s->txlen += w->length;
+        pb->ioResult = noErr;
+        s->nsend--;
+        memmove(s->send_pb, s->send_pb + 1, sizeof(s->send_pb[0]) * (size_t)s->nsend);
+    }
+}
+
+static void udp_complete(UStream *u)
+{
+    int i;
+    if (!u->read_pb) return;
+    for (i = 0; i < s_nq; i++) {
+        if (s_q[i].port != u->port) continue;
+        u->held = s_q[i];
+        memmove(s_q + i, s_q + i + 1, sizeof(Dgram) * (size_t)(s_nq - i - 1));
+        s_nq--;
+        u->read_pb->csParam.receive.rcvBuff = (Ptr)u->held.d;
+        u->read_pb->csParam.receive.rcvBuffLen = (unsigned short)u->held.len;
+        u->read_pb->csParam.receive.remoteHost = u->held.ip;
+        u->read_pb->ioResult = noErr;
+        u->read_pb = NULL;
+        return;
+    }
+}
+
+static OSErr control(void *p, int async)
+{
+    TCPiopb *pb = (TCPiopb *)p;
+    UDPiopb *ub = (UDPiopb *)p;
+    int code = pb->csCode;
+    Stream *s = NULL;
+    int i;
+
+    /* The three PB layouts share their leading fields. */
+    if (code == ipctlGetAddr) {
+        GetAddrParamBlock *g = (GetAddrParamBlock *)p;
+        g->ourAddress = 0x0A000002UL;
+        g->ioResult = noErr;
+        return noErr;
+    }
+    if (code >= UDPCreate && code <= UDPRelease) {
+        UStream *u = ub->udpStream ? &s_udp[ub->udpStream - 1] : NULL;
+        ub->ioResult = noErr;
+        if (code == UDPCreate) {
+            for (i = 0; i < 4; i++) {
+                if (s_udp[i].used) continue;
+                memset(&s_udp[i], 0, sizeof(s_udp[i]));
+                s_udp[i].used = 1;
+                s_udp[i].port = ub->csParam.create.localPort;
+                ub->udpStream = (StreamPtr)i + 1;
+                return noErr;
+            }
+            return ub->ioResult = -1;
+        }
+        if (code == UDPRead) {
+            u->read_pb = ub;
+            ub->ioResult = inProgress;
+            udp_complete(u);
+        } else if (code == UDPRelease) {
+            if (u->read_pb) u->read_pb->ioResult = connectionTerminated;
+            u->read_pb = NULL;
+            u->used = 0;
+        }
+        return ub->ioResult == inProgress ? noErr : ub->ioResult;
+    }
+
+    if (code != TCPCreate) s = &s_tcp[pb->tcpStream - 1];
+    pb->ioResult = noErr;
+    switch (code) {
+    case TCPCreate:
+        for (i = 0; i < NSTREAM; i++) {
+            if (s_tcp[i].used) continue;
+            memset(&s_tcp[i], 0, sizeof(s_tcp[i]));
+            s_tcp[i].used = 1;
+            s_tcp[i].window = -1;
+            s_tcp[i].notify = pb->csParam.create.notifyProc;
+            s_tcp[i].user = pb->csParam.create.userDataPtr;
+            pb->tcpStream = (StreamPtr)i + 1;
+            return noErr;
+        }
+        return pb->ioResult = -1;
+    case TCPPassiveOpen:
+    case TCPActiveOpen:
+        s->open_pb = pb;
+        s->connected = s->dead = 0;
+        s->rxlen = s->txlen = 0;
+        s->window = -1;
+        s->remote = pb->csParam.open.remoteHost;
+        pb->ioResult = inProgress;
+        break;
+    case TCPSend:
+        if (!s->connected) return pb->ioResult = connectionClosing;
+        if (s->nsend >= NSEND) return pb->ioResult = -1;
+        pb->ioResult = inProgress;
+        s->send_pb[s->nsend++] = pb;
+        pump_sends(s);
+        if (!async && pb->ioResult == inProgress) {
+            fake_blocked++;
+            s->nsend--;
+            return pb->ioResult = commandTimeout;
+        }
+        break;
+    case TCPRcv: {
+        size_t n = pb->csParam.receive.rcvBuffLen;
+        if (s->rxlen == 0) {
+            if (!pb->csParam.receive.commandTimeoutValue) fake_blocked++;
+            pb->csParam.receive.rcvBuffLen = 0;
+            return pb->ioResult = commandTimeout;
+        }
+        if (n > s->rxlen) n = s->rxlen;
+        memcpy(pb->csParam.receive.rcvBuff, s->rx, n);
+        memmove(s->rx, s->rx + n, s->rxlen - n);
+        s->rxlen -= n;
+        pb->csParam.receive.rcvBuffLen = (unsigned short)n;
+        break;
+    }
+    case TCPStatus:
+        pb->csParam.status.amtUnreadData =
+            (unsigned short)(s->rxlen > 65535 ? 65535 : s->rxlen);
+        pb->csParam.status.connectionState = (unsigned char)(s->connected ? 8 : 0);
+        break;
+    case TCPAbort:
+        fail_pending(s);
+        s->connected = 0;
+        s->rxlen = 0;
+        break;
+    case TCPRelease:
+        fail_pending(s);
+        s->used = 0;
+        break;
+    }
+    return pb->ioResult == inProgress ? noErr : pb->ioResult;
+}
+
+OSErr PBOpenSync(ParamBlockRec *pb) { pb->ioParam.ioRefNum = -49; return noErr; }
+
+static OSErr udp_write(UDPiopb *pb) { pb->ioResult = noErr; return noErr; }
+
+static OSErr dispatch(ParmBlkPtr p, int async)
+{
+    TCPiopb *head = (TCPiopb *)p;
+    if (head->csCode == UDPWrite) return udp_write((UDPiopb *)p);
+    return control(p, async);
+}
+
+OSErr PBControlSync(ParmBlkPtr p)  { return dispatch(p, 0); }
+OSErr PBControlAsync(ParmBlkPtr p) { return dispatch(p, 1); }
+
+/* ---- script ---- */
+
+int fake_incoming(unsigned long ip)
+{
+    int i;
+    for (i = 0; i < NSTREAM; i++) {
+        Stream *s = &s_tcp[i];
+        if (s->used && s->open_pb && s->open_pb->csCode == TCPPassiveOpen) {
+            s->open_pb->csParam.open.remoteHost = ip;
+            s->open_pb->ioResult = noErr;
+            s->open_pb = NULL;
+            s->connected = 1;
+            s->remote = ip;
+            return i;
+        }
+    }
+    return -1;
+}
+
+int fake_dialed(unsigned long ip)
+{
+    int i;
+    for (i = 0; i < NSTREAM; i++) {
+        Stream *s = &s_tcp[i];
+        if (s->used && s->open_pb && s->open_pb->csCode == TCPActiveOpen &&
+            s->remote == ip) return i;
+    }
+    return -1;
+}
+
+void fake_dial_result(int c, int ok)
+{
+    Stream *s = &s_tcp[c];
+    s->connected = ok;
+    s->open_pb->ioResult = ok ? noErr : connectionTerminated;
+    s->open_pb = NULL;
+}
+
+void fake_feed(int c, const void *data, size_t len)
+{
+    Stream *s = &s_tcp[c];
+    memcpy(s->rx + s->rxlen, data, len);
+    s->rxlen += len;
+    notify(s, TCPDataArrival);
+}
+
+void fake_stale_data_flag(int c) { notify(&s_tcp[c], TCPDataArrival); }
+
+void fake_close(int c, int orderly)
+{
+    notify(&s_tcp[c], orderly ? TCPClosing : TCPTerminate);
+}
+
+size_t fake_sent(int c, unsigned char *out, size_t cap)
+{
+    size_t n = s_tcp[c].txlen < cap ? s_tcp[c].txlen : cap;
+    memcpy(out, s_tcp[c].tx, n);
+    return n;
+}
+
+void fake_set_window(int c, long bytes) { s_tcp[c].window = bytes; }
+void fake_set_peer_dead(int c) { s_tcp[c].dead = 1; }
+size_t fake_unread(int c) { return s_tcp[c].rxlen; }
+
+void fake_advance(void)
+{
+    int i;
+    for (i = 0; i < NSTREAM; i++)
+        if (s_tcp[i].used) pump_sends(&s_tcp[i]);
+}
+
+void fake_udp(int port, const void *data, size_t len, unsigned long ip)
+{
+    int i;
+    Dgram *d;
+    if (s_nq >= NUDP) return;
+    d = &s_q[s_nq++];
+    d->port = port;
+    d->len = len;
+    d->ip = ip;
+    memcpy(d->d, data, len);
+    for (i = 0; i < 4; i++)
+        if (s_udp[i].used && s_udp[i].port == port) udp_complete(&s_udp[i]);
+}
+
+int fake_udp_pending(int port)
+{
+    int i, n = 0;
+    for (i = 0; i < s_nq; i++) n += (s_q[i].port == port);
+    return n;
+}

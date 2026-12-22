@@ -1,0 +1,33 @@
+/* Script controls for the fake MacTCP driver and fake Open Transport. */
+#ifndef PT_FAKE_H
+#define PT_FAKE_H
+
+#include <stddef.h>
+
+extern unsigned long fake_ticks;   /* TickCount() */
+extern long          fake_free_mem;
+extern int           fake_blocked; /* calls that would have hung the Mac */
+extern long          fake_allocated; /* bytes outstanding from NewPtrClear */
+
+/* A connection is named by the index fake_incoming()/fake_dialed() return. */
+int    fake_incoming(unsigned long ip);      /* -1 if nobody is listening */
+int    fake_dialed(unsigned long ip);        /* outgoing dial to ip, or -1 */
+void   fake_dial_result(int c, int ok);
+void   fake_feed(int c, const void *data, size_t len); /* bytes arrive */
+void   fake_close(int c, int orderly);       /* remote closes */
+size_t fake_sent(int c, unsigned char *out, size_t cap); /* wire bytes */
+void   fake_set_window(int c, long bytes);   /* how much more it takes; -1 = any */
+void   fake_set_peer_dead(int c);            /* sends never complete */
+void   fake_advance(void);                   /* complete what can complete */
+size_t fake_unread(int c);
+
+void   fake_udp(int port, const void *data, size_t len, unsigned long ip);
+int    fake_udp_pending(int port);
+
+/* MacTCP only */
+void   fake_stale_data_flag(int c);          /* ASR says data, none there */
+/* OT only */
+void   fake_udp_error(int port);             /* ICMP error: T_UDERR */
+void   fake_godata_during_flow_err(int c);   /* T_GODATA before OTSnd returns */
+
+#endif
