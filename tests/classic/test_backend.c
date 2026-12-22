@@ -379,6 +379,9 @@ static void t_udp_burst(void)
     for (i = 0; i < 6; i++) fake_udp(7355, f, sizeof(f), PEER_IP);
     poll_n(1);
     CHECK(g_msgs == 6, "six datagrams delivered in one poll");
+    for (i = 0; i < 24; i++) fake_udp(7355, f, sizeof(f), PEER_IP);
+    poll_n(1);
+    CHECK(g_msgs == 30, "a slow machine's backlog goes in one poll");
 }
 
 /* Goodbye right behind a message still reaches the peer. */

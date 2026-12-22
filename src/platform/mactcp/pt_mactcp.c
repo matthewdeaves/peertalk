@@ -28,7 +28,10 @@
 #define MAX_TCP_STREAMS     (PT_MAC_MAX_PEERS + 1)
 #define SEND_PBS            2       /* sends in flight per stream */
 #define SEND_ULP_SECONDS    PT_TCP_TIMEOUT
-#define UDP_DRAIN_MAX       8       /* datagrams per socket per poll */
+/* Datagrams per socket per poll. A slow Mac may poll only three times a second
+   while its peers send fifteen each: whatever is left waits a whole frame, and
+   the application falls behind. */
+#define UDP_DRAIN_MAX       32
 #define CLOSING_DRAIN_MAX   8       /* receives per closing step */
 
 /* Stream states */
