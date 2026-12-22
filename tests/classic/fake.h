@@ -27,6 +27,8 @@ extern int fake_fail_create;  /* TCPCreate/UDPCreate or OTOpenEndpoint */
 extern int fake_fail_init;    /* 1 = driver / Open Transport, 2 = address */
 int    fake_open_handles(void); /* streams or endpoints not yet released */
 
+extern unsigned long fake_local_ip; /* OT interface address, 0 = none yet */
+
 void   fake_udp(int port, const void *data, size_t len, unsigned long ip);
 int    fake_udp_pending(int port);
 

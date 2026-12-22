@@ -232,6 +232,19 @@ static void t_listen_across_restart(void)
     CHECK(g_conn == 1, "and is accepted");
 }
 
+/* OT came up before TCP/IP had an address. */
+static void t_late_address(void)
+{
+    fake_local_ip = 0;
+    start();
+    fake_local_ip = 0x0A000002UL;
+    fake_ticks += 180; /* past the next discovery broadcast */
+    poll_n(2);
+    announce(0x0A000002UL);
+    poll_n(3);
+    CHECK(PT_GetPeerCount(ctx) == 0, "our own broadcast is not a peer");
+}
+
 /* Item 1 (OT, suspected): T_GODATA before the failed OTSnd returns. */
 static void t_godata_race(void)
 {
@@ -545,6 +558,7 @@ int main(int argc, char **argv)
 #ifdef PT_PLATFORM_OT
         {"udp_error", t_udp_error},
         {"godata_race", t_godata_race},
+        {"late_address", t_late_address},
         {"listen_across_restart", t_listen_across_restart},
 #else
         {"stale_flag", t_stale_flag},

@@ -581,10 +581,18 @@ static PT_Status ot_udp_broadcast(PT_Context_Internal *ctx,
     OTResult res;
     OTUDPSlot *us;
 
-    (void)ctx;
-
     us = (port == PT_DISCOVERY_PORT) ?
          &g_ot.discovery_udp : &g_ot.message_udp;
+
+    /* TCP/IP may have had no address at init, or have been given a new one */
+    if (port == PT_DISCOVERY_PORT) {
+        InetInterfaceInfo info;
+        if (OTInetGetInterfaceInfo(&info, kDefaultInetInterface) ==
+                kOTNoError && info.fAddress != 0) {
+            g_ot.local_ip = info.fAddress;
+            ctx->local_ip = (unsigned long)info.fAddress;
+        }
+    }
 
     OTInitInetAddress(&dest, port, 0xFFFFFFFF);
 

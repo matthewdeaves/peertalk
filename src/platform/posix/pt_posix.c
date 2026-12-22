@@ -351,7 +351,7 @@ static PT_Status posix_udp_broadcast(PT_Context_Internal *ctx,
     int sent;
     int first;
 
-    (void)ctx;
+    if (port == PT_DISCOVERY_PORT) scan_interfaces(ctx);
 
     fd = (port == PT_DISCOVERY_PORT) ? g_posix.discovery_fd
                                      : g_posix.udp_msg_fd;

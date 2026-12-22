@@ -10,6 +10,7 @@ long          fake_allocated = 0;
 int           fake_fail_alloc = 0;
 int           fake_fail_create = 0;
 int           fake_fail_init = 0;
+unsigned long fake_local_ip = 0x0A000002UL;
 
 unsigned long TickCount(void) { return fake_ticks; }
 long FreeMem(void) { return fake_free_mem; }

@@ -2367,6 +2367,41 @@ static void test_restarted_peer(void)
     reset_all_peers();
 }
 
+/* Started before the network was up (or the address changed): the next
+   discovery broadcast learns the current addresses. */
+static void test_own_address_refresh(void)
+{
+    unsigned long stale = inet_addr("203.0.113.9");
+    unsigned long saved = g_ctx->local_ip;
+
+    printf("[own_address_refresh]\n");
+    reset_all_peers();
+    g_ctx->local_ip = stale;
+    pt_discovery_broadcast(g_ctx);
+    CHECK(g_ctx->local_ip != stale, "local address follows the host");
+    g_ctx->local_ip = saved;
+}
+
+/* A slot that turns out to be ourselves is removed. */
+static void test_self_slot_removed(void)
+{
+    PT_PlatformOps *saved;
+    PT_Peer_Internal *p;
+
+    printf("[self_slot_removed]\n");
+    reset_all_peers();
+    reset_recorders();
+    p = fresh_peer(PT_PEER_DISCOVERED);
+    p->connect_start = 0;
+    p->ip_addr = g_ctx->local_ip;
+    g_ctx->peer_count = 1;
+    saved = install_mock_ops();
+    pt_discovery_broadcast(g_ctx);
+    g_ctx->platform_ops = saved;
+    CHECK(!p->in_use && g_lost == 1, "our own slot is dropped and reported");
+    reset_all_peers();
+}
+
 int main(void)
 {
     PT_Context *pub;
@@ -2451,6 +2486,8 @@ int main(void)
     /* POSIX backend */
     test_posix_partial_send_reports_count();
     test_multi_homed();
+    test_own_address_refresh();
+    test_self_slot_removed();
     test_restarted_peer();
     test_posix_fd_beyond_setsize();
     test_debug_send_huge_len();

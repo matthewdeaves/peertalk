@@ -117,7 +117,7 @@ OSStatus OTInetGetInterfaceInfo(InetInterfaceInfo *info, long index)
 {
     (void)index;
     if (fake_fail_init == 2) return -1;
-    info->fAddress = 0x0A000002UL;
+    info->fAddress = fake_local_ip;
     info->fNetmask = 0xFFFFFF00UL;
     info->fBroadcastAddr = 0x0A0000FFUL;
     return kOTNoError;

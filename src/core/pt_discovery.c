@@ -33,11 +33,38 @@ void pt_discovery_build_packet(PT_Context_Internal *ctx)
     ctx->discovery_pkt_len = PT_DISCOVERY_HEADER + namelen + 1;
 }
 
+static int pt_is_own_ip(const PT_Context_Internal *ctx, unsigned long ip)
+{
+    int i;
+    if (ip == ctx->local_ip) return 1;
+    for (i = 0; i < ctx->own_count; i++) {
+        if (ip == ctx->own_ip[i]) return 1;
+    }
+    return 0;
+}
+
+/* The backend refreshes this host's addresses as it broadcasts (the network
+   may have come up, or changed, since PT_Init). */
 void pt_discovery_broadcast(PT_Context_Internal *ctx)
 {
+    unsigned long before = ctx->local_ip;
+    int i;
+
     ctx->platform_ops->udp_broadcast(ctx, PT_DISCOVERY_PORT,
                                      ctx->discovery_pkt,
                                      ctx->discovery_pkt_len);
+
+    if (ctx->local_ip != before && ctx->debug_port != 0) {
+        PT_EnableDebugBroadcast((PT_Context *)ctx, ctx->debug_port);
+    }
+
+    /* A slot created before we knew an address was ours is ourselves. */
+    for (i = 0; i < ctx->max_peers; i++) {
+        if (ctx->peers[i].in_use &&
+            pt_is_own_ip(ctx, ctx->peers[i].ip_addr)) {
+            pt_remove_peer(ctx, &ctx->peers[i]);
+        }
+    }
 }
 
 void pt_discovery_broadcast_leave(PT_Context_Internal *ctx)
@@ -85,13 +112,7 @@ void pt_discovery_receive(PT_Context_Internal *ctx,
     if (namelen == 0 || namelen > PT_NAME_MAX) return;
 
     /* Filter own IP */
-    if (source_ip == ctx->local_ip) return;
-    {
-        int i;
-        for (i = 0; i < ctx->own_count; i++) {
-            if (source_ip == ctx->own_ip[i]) return;
-        }
-    }
+    if (pt_is_own_ip(ctx, source_ip)) return;
 
     /* Handle leave packet — immediately remove peer */
     if (pkt[5] == PT_DISCOVERY_FLAG_LEAVE) {
