@@ -124,7 +124,7 @@ endif()
 
 # POSIX test executables
 if(PT_PLATFORM STREQUAL "POSIX")
-    set(TEST_APPS test_fast test_reliable test_chat test_lifecycle test_multi test_mesh test_seam net_node)
+    set(TEST_APPS test_fast test_reliable test_chat test_lifecycle test_multi test_mesh net_node)
     foreach(TEST_APP ${TEST_APPS})
         add_executable(${TEST_APP} tests/${TEST_APP}.c)
         target_include_directories(${TEST_APP} PRIVATE include tests)
@@ -133,6 +133,15 @@ if(PT_PLATFORM STREQUAL "POSIX")
         target_compile_options(${TEST_APP} PRIVATE -Wall -Wextra -Wdeclaration-after-statement)
         target_link_libraries(${TEST_APP} PRIVATE peertalk clog)
     endforeach()
+
+    # White-box tests: their own build of the library, on ports of their own.
+    add_executable(test_seam tests/test_seam.c ${CORE_SOURCES} ${PLATFORM_SOURCES})
+    target_include_directories(test_seam PRIVATE include src/core tests)
+    target_compile_definitions(test_seam PRIVATE ${PLATFORM_DEFINE}
+        PT_DISCOVERY_PORT=17353 PT_TCP_PORT=17354 PT_UDP_MSG_PORT=17355)
+    set_target_properties(test_seam PROPERTIES C_STANDARD 11)
+    target_compile_options(test_seam PRIVATE -Wall -Wextra)
+    target_link_libraries(test_seam PRIVATE clog)
 
     # Minimal clog test (no peertalk dependency)
     add_executable(test_clog_minimal tests/test_clog_minimal.c)

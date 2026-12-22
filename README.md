@@ -163,7 +163,7 @@ tests/                      # test apps + test_seam core-logic unit tests
 | test_multi | Multi-peer | N-way discovery, connect all, broadcast to all, verify receipt |
 | test_init_only | Init/shutdown | Memory allocation, error path validation (10 checks) |
 | test_clog_minimal | Logging | clog library verification |
-| test_seam | Core logic (white-box) | Event-seam transitions, framing/reassembly, discovery v2 parse, ranking, timeout sweeps, send-error paths — no sockets |
+| test_seam | Core logic (white-box) | Event-seam transitions, framing/reassembly, discovery v2 parse, ranking, timeout sweeps, send-error paths, POSIX close and accept over loopback |
 | net_node | LAN mesh | One node of `tools/mesh-test.sh`: ordered delivery, kill/restart, silent peer |
 
 ### Core-logic unit tests (no hardware)
@@ -172,8 +172,8 @@ tests/                      # test apps + test_seam core-logic unit tests
 platform-independent core. Because the event-driven seam moved connection
 lifecycle, framing/reassembly, discovery parsing, ranking, and timeout
 logic out of the backends and into core, all of it is testable with a mock
-backend and synthetic events — no sockets, no discovery, no real hardware.
-A PASS covers all three backends. Build and run it with the POSIX build:
+backend and synthetic events, with no real hardware. The POSIX-only tests use
+loopback sockets on ports 17353-17355, so it runs beside a real PeerTalk. Build and run it with the POSIX build:
 
 ```bash
 cd build && make test_seam && ./test_seam

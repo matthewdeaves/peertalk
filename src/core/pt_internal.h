@@ -17,9 +17,12 @@
 /* Wire protocol constants                                             */
 /* ------------------------------------------------------------------ */
 
+/* test_seam builds with other ports, to run beside a real PeerTalk. */
+#ifndef PT_DISCOVERY_PORT
 #define PT_DISCOVERY_PORT   7353
 #define PT_TCP_PORT         7354
 #define PT_UDP_MSG_PORT     7355
+#endif
 
 #define PT_MAGIC_0  0x50  /* 'P' */
 #define PT_MAGIC_1  0x54  /* 'T' */
