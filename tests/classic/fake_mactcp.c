@@ -135,6 +135,18 @@ static OSErr control(void *p, int async)
         UStream *u = ub->udpStream ? &s_udp[ub->udpStream - 1] : NULL;
         ub->ioResult = noErr;
         if (code == UDPCreate) {
+            /* "at least 2N + 256 bytes", N the largest datagram */
+            if (ub->csParam.create.rcvBuffLen < 2 * 1404 + 256)
+                fake_udp_misuse++;
+            /* no code in the application may be called at interrupt time,
+               and nothing it frees written, if the stream outlives it */
+            if (!fake_no_sys_heap &&
+                (ub->csParam.create.notifyProc ||
+                 !fake_in_sys_heap(ub->csParam.create.rcvBuff,
+                                   ub->csParam.create.rcvBuffLen)))
+                fake_udp_misuse++;
+            if (fake_fail_udp && !--fake_fail_udp)
+                return ub->ioResult = -1;
             if (fake_fail_create && !--fake_fail_create)
                 return ub->ioResult = -1;
             for (i = 0; i < 4; i++) {
@@ -154,6 +166,8 @@ static OSErr control(void *p, int async)
         }
         if (code == UDPRead) {
             if (u->read_pb) fake_udp_misuse++; /* block already queued */
+            if (!fake_no_sys_heap && !fake_in_sys_heap(ub, sizeof(*ub)))
+                fake_udp_misuse++;
             u->read_pb = ub;
             ub->ioResult = inProgress;
             udp_complete(u);
@@ -312,6 +326,10 @@ static OSErr udp_write(UDPiopb *pb, int async)
         udp_done(pb);
         return noErr;
     }
+    if (!fake_no_sys_heap &&
+        (!fake_in_sys_heap(pb, sizeof(*pb)) ||
+         !fake_in_sys_heap(w, sizeof(*w) * 2) ||
+         !fake_in_sys_heap(w->ptr, w->length))) fake_udp_misuse++;
     for (i = 0; i < NPEND; i++) {
         if (s_wr[i].pb == pb) { fake_udp_misuse++; return noErr; }
     }

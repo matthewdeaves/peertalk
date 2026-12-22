@@ -9,6 +9,9 @@ int           fake_blocked = 0;
 long          fake_allocated = 0;
 int           fake_fail_alloc = 0;
 int           fake_fail_create = 0;
+int           fake_fail_udp = 0;
+long          fake_sys_allocated = 0;
+int           fake_no_sys_heap = 0;
 int           fake_fail_init = 0;
 unsigned long fake_local_ip = 0x0A000002UL;
 
@@ -33,9 +36,46 @@ Ptr NewPtrClear(Size n)
     return (Ptr)(p + 2);
 }
 
+#define NSYS 8
+static struct { char *p; long n; } s_sys[NSYS];
+
+Ptr NewPtrSysClear(Size n)
+{
+    int i;
+    if (fake_no_sys_heap) return NULL;
+    for (i = 0; i < NSYS && s_sys[i].p; i++) {}
+    if (i == NSYS) return NULL;
+    s_sys[i].p = (char *)calloc(1, (size_t)n);
+    s_sys[i].n = n;
+    fake_sys_allocated += n;
+    return (Ptr)s_sys[i].p;
+}
+
+int fake_in_sys_heap(const void *p, size_t n)
+{
+    int i;
+    const char *c = (const char *)p;
+    for (i = 0; i < NSYS; i++) {
+        if (s_sys[i].p && c >= s_sys[i].p && c + n <= s_sys[i].p + s_sys[i].n)
+            return 1;
+    }
+    return 0;
+}
+
+void SystemTask(void) {}
+
 void DisposePtr(Ptr p)
 {
-    long *h = (long *)(void *)p - 2;
+    long *h;
+    int i;
+    for (i = 0; i < NSYS; i++) {
+        if (s_sys[i].p != (char *)p) continue;
+        fake_sys_allocated -= s_sys[i].n;
+        free(s_sys[i].p);
+        s_sys[i].p = NULL;
+        return;
+    }
+    h = (long *)(void *)p - 2;
     fake_allocated -= h[0];
     free(h);
 }

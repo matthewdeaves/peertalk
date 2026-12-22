@@ -8,6 +8,9 @@ extern unsigned long fake_ticks;   /* TickCount() */
 extern long          fake_free_mem;
 extern int           fake_blocked; /* calls that would have hung the Mac */
 extern long          fake_allocated; /* bytes outstanding from NewPtrClear */
+extern long          fake_sys_allocated; /* ... from NewPtrSysClear */
+extern int           fake_no_sys_heap;   /* NewPtrSysClear fails */
+int    fake_in_sys_heap(const void *p, size_t n); /* memory that survives us */
 
 /* A connection is named by the index fake_incoming()/fake_dialed() return. */
 int    fake_incoming(unsigned long ip);      /* -1 if nobody is listening */
@@ -32,6 +35,7 @@ void   fake_no_orderly_release(void);        /* OT only */
 /* Failures for PT_Init: the Nth call from now fails (0 = none). */
 extern int fake_fail_alloc;   /* NewPtrClear */
 extern int fake_fail_create;  /* TCPCreate/UDPCreate or OTOpenEndpoint */
+extern int fake_fail_udp;     /* Nth UDPCreate from now fails */
 extern int fake_fail_init;    /* 1 = driver / Open Transport, 2 = address */
 int    fake_open_handles(void); /* streams or endpoints not yet released */
 

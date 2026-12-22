@@ -22,7 +22,8 @@
 
 #define MACTCP_DRIVER_NAME  ((StringPtr)"\004.IPP")
 #define TCP_BUF_SIZE        8192
-#define UDP_BUF_SIZE        2048
+/* "at least 2N + 256 bytes", N the largest datagram (1404) */
+#define UDP_BUF_SIZE        3072
 #define MAX_TCP_STREAMS     (PT_MAC_MAX_PEERS + 1)
 #define SEND_PBS            2       /* sends in flight per stream */
 #define SEND_ULP_SECONDS    PT_TCP_TIMEOUT
@@ -35,15 +36,17 @@
 #define STREAM_CONNECTED    3
 #define STREAM_CLOSING      4       /* no owner; orderly close under way */
 #define UDP_TX_BLOCKS       4       /* UDPWrites in flight; [0] broadcast only */
-#define UDP_TX_WAIT_TICKS   600     /* longest wait before a UDPRelease */
+/* Longest wait at quit for writes: short when what a stuck one touches can be
+   left behind, long when it cannot. */
+#define UDP_QUIT_TICKS      180
+#define UDP_QUIT_APP_TICKS  1800
+#define RETRY_TICKS         60      /* between attempts to create a stream */
 
 /* Tests define this to run code where an ASR could interrupt the poll. */
 #ifndef PT_ASR_WINDOW
 #define PT_ASR_WINDOW()     ((void)0)
 #endif
 
-/* UDP_FLAG_DATA removed (T127): poll checks read_pending/ioResult,
-   not flags. UDPDataArrival rarely fires when UDPRead outstanding. */
 
 /* ------------------------------------------------------------------ */
 /* Per-stream state                                                    */
@@ -73,8 +76,12 @@ typedef struct {
 
 typedef struct {
     StreamPtr   stream;
-    UDPiopb     read_pb;
+    UDPiopb    *read_pb;
     Ptr         buffer;
+    unsigned short port;
+    unsigned char restart;      /* to be released (if open) and created */
+    unsigned char listening;    /* keep a read outstanding */
+    unsigned long retry_at;     /* after a failed create */
     volatile int read_pending;  /* a callback can re-issue the read */
 } UDPStreamSlot;
 
@@ -87,6 +94,15 @@ typedef struct {
     unsigned char busy;
 } UDPTxBlock;
 
+/* All the memory the driver reads or writes for UDP.  A UDPWrite cannot be
+   aborted and its stream cannot be released while one is pending, so this
+   goes in the system heap, where it can be left if need be when we quit. */
+typedef struct {
+    UDPTxBlock  tx[UDP_TX_BLOCKS];
+    UDPiopb     read_pb[2];
+    char        rcv[2][UDP_BUF_SIZE];
+} UDPMemory;
+
 /* ------------------------------------------------------------------ */
 /* Platform state                                                      */
 /* ------------------------------------------------------------------ */
@@ -97,13 +113,14 @@ typedef struct {
 
     TCPStreamSlot tcp_streams[MAX_TCP_STREAMS];
     int           listen_active;
+    unsigned long tcp_retry_at;     /* after a failed TCPCreate */
 
-    UDPTxBlock udp_tx[UDP_TX_BLOCKS];
+    UDPMemory *udp_mem;
+    int        udp_mem_survives;    /* it is in the system heap */
     UDPStreamSlot discovery_udp;
     UDPStreamSlot message_udp;
 
     TCPNotifyUPP  tcp_upp;
-    UDPNotifyUPP  udp_upp;
     int           listener_count; /* track active listeners to avoid re-scan */
 
     /* Reusable param blocks for hot-path operations (avoid per-call memset) */
@@ -118,8 +135,6 @@ typedef struct {
 } MacTCPState;
 
 static MacTCPState g_mactcp;
-
-static void udp_write_wait(void);
 
 /* ------------------------------------------------------------------ */
 /* ASR callbacks (interrupt time -- set flags only)                     */
@@ -143,14 +158,6 @@ static pascal void tcp_asr(StreamPtr stream, unsigned short event,
         ts->ev_terminated = 1;
         break;
     }
-}
-
-static pascal void udp_asr(StreamPtr stream, unsigned short event,
-                           Ptr userDataPtr, ICMPReport *icmpMsg)
-{
-    /* T127: udp_asr is a no-op. Poll checks read_pending/ioResult
-       directly. UDPDataArrival rarely fires when UDPRead outstanding. */
-    (void)stream; (void)event; (void)userDataPtr; (void)icmpMsg;
 }
 
 /* ------------------------------------------------------------------ */
@@ -211,10 +218,8 @@ static StreamPtr create_tcp_stream(short driverRef, Ptr buffer,
     return pb.tcpStream;
 }
 
+/* No notify routine: our code is gone after quit, and a stream may not be. */
 static StreamPtr create_udp_stream(short driverRef, Ptr buffer,
-                                   unsigned long bufLen,
-                                   UDPNotifyUPP notifyProc,
-                                   Ptr userData,
                                    unsigned short localPort)
 {
     UDPiopb pb;
@@ -224,10 +229,8 @@ static StreamPtr create_udp_stream(short driverRef, Ptr buffer,
     pb.ioCRefNum = driverRef;
     pb.csCode = UDPCreate;
     pb.csParam.create.rcvBuff = buffer;
-    pb.csParam.create.rcvBuffLen = bufLen;
-    pb.csParam.create.notifyProc = notifyProc;
+    pb.csParam.create.rcvBuffLen = UDP_BUF_SIZE;
     pb.csParam.create.localPort = localPort;
-    pb.csParam.create.userDataPtr = userData;
 
     err = PBControlSync((ParmBlkPtr)&pb);
     if (err != noErr) return 0;
@@ -349,17 +352,66 @@ static void re_listen(void)
     }
 }
 
-static void issue_udp_read(UDPStreamSlot *us, short driverRef)
+static void issue_udp_read(UDPStreamSlot *us)
 {
-    memset(&us->read_pb, 0, sizeof(us->read_pb));
-    us->read_pb.ioCRefNum = driverRef;
-    us->read_pb.udpStream = us->stream;
-    us->read_pb.csCode = UDPRead;
-    us->read_pb.csParam.receive.timeOut = 0;  /* infinite -- UDPRelease cancels */
-    us->read_pb.ioCompletion = NULL;
+    UDPiopb *pb = us->read_pb;
 
-    PBControlAsync((ParmBlkPtr)&us->read_pb);
+    memset(pb, 0, sizeof(*pb));
+    pb->ioCRefNum = g_mactcp.driver_ref;
+    pb->udpStream = us->stream;
+    pb->csCode = UDPRead;
+    pb->csParam.receive.timeOut = 0;  /* infinite -- UDPRelease cancels */
+    pb->ioCompletion = NULL;
+
+    PBControlAsync((ParmBlkPtr)pb);
     us->read_pending = 1;
+}
+
+/* A UDPWrite still waiting on this stream? */
+static int udp_writing(const UDPStreamSlot *us)
+{
+    int i;
+
+    for (i = 0; i < UDP_TX_BLOCKS; i++) {
+        const UDPTxBlock *tx = &g_mactcp.udp_mem->tx[i];
+        if (tx->busy && tx->pb.udpStream == us->stream &&
+            tx->pb.ioResult == inProgress) return 1;
+    }
+    return 0;
+}
+
+/* Only with no write pending.  Cancels the outstanding read. */
+static void udp_release(UDPStreamSlot *us)
+{
+    UDPiopb upb;
+
+    memset(&upb, 0, sizeof(upb));
+    upb.ioCRefNum = g_mactcp.driver_ref;
+    upb.udpStream = us->stream;
+    upb.csCode = UDPRelease;
+    PBControlSync((ParmBlkPtr)&upb);
+    us->stream = 0;
+    us->read_pending = 0;
+}
+
+/* Carry a restart as far as it can go without waiting. */
+static void udp_step(UDPStreamSlot *us)
+{
+    if (!us->restart) return;
+    if (us->stream) {
+        if (udp_writing(us)) return;
+        udp_release(us);
+    } else if ((long)(TickCount() - us->retry_at) < 0) {
+        return;
+    }
+    us->stream = create_udp_stream(g_mactcp.driver_ref, us->buffer, us->port);
+    if (!us->stream) {
+        us->retry_at = TickCount() + RETRY_TICKS;
+        CLOG_WARN("UDPCreate failed, port %u", us->port);
+        return;
+    }
+    us->restart = 0;
+    if (us->listening) issue_udp_read(us);
 }
 
 /* ------------------------------------------------------------------ */
@@ -392,63 +444,97 @@ static int open_tcp_pool(const PT_Context_Internal *ctx, int *wanted)
     return i;
 }
 
-/* One UDP stream and its buffer: 1 if it opened. */
-static int open_udp(UDPStreamSlot *us, unsigned short port)
+static int alloc_udp_memory(void)
 {
-    us->buffer = NewPtrClear(UDP_BUF_SIZE);
-    if (!us->buffer) return 0;
-    us->stream = create_udp_stream(g_mactcp.driver_ref, us->buffer,
-                                   UDP_BUF_SIZE, g_mactcp.udp_upp,
-                                   (Ptr)us, port);
+    g_mactcp.udp_mem = (UDPMemory *)NewPtrSysClear(sizeof(UDPMemory));
+    g_mactcp.udp_mem_survives = g_mactcp.udp_mem != NULL;
+    if (!g_mactcp.udp_mem) {
+        CLOG_WARN("No system heap; quitting may be slower");
+        g_mactcp.udp_mem = (UDPMemory *)NewPtrClear(sizeof(UDPMemory));
+    }
+    return g_mactcp.udp_mem != NULL;
+}
+
+/* One UDP stream: 1 if it opened. */
+static int open_udp(UDPStreamSlot *us, int which, unsigned short port)
+{
+    us->buffer = g_mactcp.udp_mem->rcv[which];
+    us->read_pb = &g_mactcp.udp_mem->read_pb[which];
+    us->port = port;
+    us->stream = create_udp_stream(g_mactcp.driver_ref, us->buffer, port);
     return us->stream != 0;
 }
 
-static void close_udp(UDPStreamSlot *us)
+/* Wait, yielding, for every write to finish. */
+static void wait_for_writes(unsigned long limit)
 {
-    if (us->stream) {
-        UDPiopb upb;
-        memset(&upb, 0, sizeof(upb));
-        upb.ioCRefNum = g_mactcp.driver_ref;
-        upb.udpStream = us->stream;
-        upb.csCode = UDPRelease;
-        PBControlSync((ParmBlkPtr)&upb);
-        us->stream = 0;
-    }
-    if (us->buffer) {
-        DisposePtr(us->buffer);
-        us->buffer = NULL;
+    unsigned long start = TickCount();
+
+    while ((udp_writing(&g_mactcp.discovery_udp) ||
+            udp_writing(&g_mactcp.message_udp)) &&
+           TickCount() - start < limit) {
+        SystemTask();
     }
 }
 
-/* Undo a failed mactcp_init, however far it got. */
-static void init_cleanup(void)
+/* Release both UDP streams.  One with a write still stuck stays open, and so
+   does its memory in the system heap: its port is then taken until restart,
+   which is better than the driver writing into freed memory. */
+static void close_udp(void)
 {
-    int j;
-    TCPiopb pb;
+    UDPStreamSlot *both[2];
+    int i, left = 0;
 
-    close_udp(&g_mactcp.message_udp);
-    close_udp(&g_mactcp.discovery_udp);
-    for (j = 0; j < MAX_TCP_STREAMS; j++) {
-        if (g_mactcp.tcp_streams[j].stream) {
-            memset(&pb, 0, sizeof(pb));
-            pb.ioCRefNum = g_mactcp.driver_ref;
-            pb.tcpStream = g_mactcp.tcp_streams[j].stream;
-            pb.csCode = TCPRelease;
-            PBControlSync((ParmBlkPtr)&pb);
-            g_mactcp.tcp_streams[j].stream = 0;
-        }
-        if (g_mactcp.tcp_streams[j].buffer) {
-            DisposePtr(g_mactcp.tcp_streams[j].buffer);
-            g_mactcp.tcp_streams[j].buffer = NULL;
+    if (!g_mactcp.udp_mem) return;
+    both[0] = &g_mactcp.discovery_udp;
+    both[1] = &g_mactcp.message_udp;
+    wait_for_writes(g_mactcp.udp_mem_survives ? UDP_QUIT_TICKS
+                                              : UDP_QUIT_APP_TICKS);
+    for (i = 0; i < 2; i++) {
+        if (!both[i]->stream) continue;
+        if (g_mactcp.udp_mem_survives && udp_writing(both[i])) {
+            CLOG_WARN("UDPWrite stuck; port %u left open", both[i]->port);
+            left = 1;
+        } else {
+            udp_release(both[i]);
         }
     }
+    if (!left) DisposePtr((Ptr)g_mactcp.udp_mem);
+    g_mactcp.udp_mem = NULL;
+}
+
+/* Release the TCP streams (an implicit abort) and their buffers. */
+static void close_tcp_pool(void)
+{
+    int i;
+    TCPiopb pb;
+
+    for (i = 0; i < MAX_TCP_STREAMS; i++) {
+        TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
+        if (ts->stream) {
+            memset(&pb, 0, sizeof(pb));
+            pb.ioCRefNum = g_mactcp.driver_ref;
+            pb.tcpStream = ts->stream;
+            pb.csCode = TCPRelease;
+            PBControlSync((ParmBlkPtr)&pb);
+            ts->stream = 0;
+        }
+        if (ts->buffer) {
+            DisposePtr(ts->buffer);
+            ts->buffer = NULL;
+        }
+    }
+}
+
+/* Release everything, after PT_Shutdown or a failed init.  Ours is the
+   order MacTCP asks for: streams, then memory, then the notify routine. */
+static void release_all(void)
+{
+    close_tcp_pool();
+    close_udp();
     if (g_mactcp.tcp_upp) {
         DisposeTCPNotifyUPP(g_mactcp.tcp_upp);
         g_mactcp.tcp_upp = NULL;
-    }
-    if (g_mactcp.udp_upp) {
-        DisposeUDPNotifyUPP(g_mactcp.udp_upp);
-        g_mactcp.udp_upp = NULL;
     }
 }
 
@@ -493,9 +579,8 @@ static PT_Status mactcp_init(PT_Context_Internal *ctx)
 
     /* Create UPPs */
     g_mactcp.tcp_upp = NewTCPNotifyUPP(tcp_asr);
-    g_mactcp.udp_upp = NewUDPNotifyUPP(udp_asr);
-    if (!g_mactcp.tcp_upp || !g_mactcp.udp_upp) {
-        CLOG_ERR("Failed to create UPPs (OOM)");
+    if (!g_mactcp.tcp_upp || !alloc_udp_memory()) {
+        CLOG_ERR("Out of memory");
         goto fail;
     }
 
@@ -506,8 +591,8 @@ static PT_Status mactcp_init(PT_Context_Internal *ctx)
     }
     if (i < count) CLOG_WARN("Only %d of %d TCP streams", i, count);
 
-    if (!open_udp(&g_mactcp.discovery_udp, PT_DISCOVERY_PORT) ||
-        !open_udp(&g_mactcp.message_udp, PT_UDP_MSG_PORT)) goto fail;
+    if (!open_udp(&g_mactcp.discovery_udp, 0, PT_DISCOVERY_PORT) ||
+        !open_udp(&g_mactcp.message_udp, 1, PT_UDP_MSG_PORT)) goto fail;
 
     ctx->platform_state = &g_mactcp;
 
@@ -521,30 +606,8 @@ static PT_Status mactcp_init(PT_Context_Internal *ctx)
     return PT_OK;
 
 fail:
-    init_cleanup();
+    release_all();
     return PT_ERR_INIT;
-}
-
-static void mactcp_release_udp_stream(UDPStreamSlot *us, UDPiopb *upb,
-                                     const char *label)
-{
-    /* UDPRelease cancels pending reads per MacTCP Programmer's Guide
-     * line 1422: "Any outstanding commands on that stream are terminated
-     * with an error."  With cleanup_streams ensuring clean state before
-     * rediscovery, the old PPC-specific wait path is unnecessary. */
-    if (us->stream) {
-        memset(upb, 0, sizeof(*upb));
-        upb->ioCRefNum = g_mactcp.driver_ref;
-        upb->udpStream = us->stream;
-        upb->csCode = UDPRelease;
-        PBControlSync((ParmBlkPtr)upb);
-        CLOG_DEBUG("  %s UDP: release result=%d", label, (int)upb->ioResult);
-    }
-
-    if (us->buffer) {
-        DisposePtr(us->buffer);
-    }
-    CLOG_DEBUG("  %s UDP: released", label);
 }
 
 /* ------------------------------------------------------------------ */
@@ -555,7 +618,6 @@ static void mactcp_cleanup_streams(PT_Context_Internal *ctx)
 {
     int i;
     TCPiopb pb;
-    UDPiopb upb;
 
     (void)ctx;
 
@@ -587,97 +649,58 @@ static void mactcp_cleanup_streams(PT_Context_Internal *ctx)
     g_mactcp.listener_count = 0;
     g_mactcp.listen_active = 0;
 
-    udp_write_wait();
-
-    /* UDP: UDPRelease cancels pending reads per MacTCP docs line 1422.
-     * Buffer ownership returns to us (line 1424) -- reuse for
-     * fresh UDPCreate (zero allocation per Principle V). */
-    if (g_mactcp.discovery_udp.stream) {
-        memset(&upb, 0, sizeof(upb));
-        upb.ioCRefNum = g_mactcp.driver_ref;
-        upb.udpStream = g_mactcp.discovery_udp.stream;
-        upb.csCode = UDPRelease;
-        PBControlSync((ParmBlkPtr)&upb);
-        g_mactcp.discovery_udp.read_pending = 0;
-        g_mactcp.discovery_udp.stream = create_udp_stream(
-            g_mactcp.driver_ref, g_mactcp.discovery_udp.buffer,
-            UDP_BUF_SIZE, g_mactcp.udp_upp,
-            (Ptr)&g_mactcp.discovery_udp, PT_DISCOVERY_PORT);
-    }
-
-    if (g_mactcp.message_udp.stream) {
-        memset(&upb, 0, sizeof(upb));
-        upb.ioCRefNum = g_mactcp.driver_ref;
-        upb.udpStream = g_mactcp.message_udp.stream;
-        upb.csCode = UDPRelease;
-        PBControlSync((ParmBlkPtr)&upb);
-        g_mactcp.message_udp.read_pending = 0;
-        g_mactcp.message_udp.stream = create_udp_stream(
-            g_mactcp.driver_ref, g_mactcp.message_udp.buffer,
-            UDP_BUF_SIZE, g_mactcp.udp_upp,
-            (Ptr)&g_mactcp.message_udp, PT_UDP_MSG_PORT);
-    }
+    /* UDP: now if no write is pending, else from a later poll. */
+    g_mactcp.discovery_udp.restart = 1;
+    g_mactcp.discovery_udp.retry_at = TickCount();
+    g_mactcp.message_udp.restart = 1;
+    g_mactcp.message_udp.retry_at = TickCount();
+    udp_step(&g_mactcp.discovery_udp);
+    udp_step(&g_mactcp.message_udp);
 
     CLOG_INFO("Stream cleanup complete");
 }
 
-static void mactcp_shutdown(PT_Context_Internal *ctx)
+/* A stream that could not be recreated is tried again. */
+static void heal_tcp_pool(void)
 {
     int i;
-    TCPiopb pb;
-    UDPiopb upb;
 
-    /* TCP: TCPRelease each stream (does implicit abort if connected).
-     * MacTCP Programmer's Guide line 4012: "If there is an open
-     * connection on the stream, the connection is first broken as
-     * though a TCPAbort command had been issued." */
+    if ((long)(TickCount() - g_mactcp.tcp_retry_at) < 0) return;
     for (i = 0; i < MAX_TCP_STREAMS; i++) {
         TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
-        if (ts->stream) {
-            memset(&pb, 0, sizeof(pb));
-            pb.ioCRefNum = g_mactcp.driver_ref;
-            pb.tcpStream = ts->stream;
-            pb.csCode = TCPRelease;
-            PBControlSync((ParmBlkPtr)&pb);
-        }
-        if (ts->buffer) {
-            DisposePtr(ts->buffer);
+        if (ts->stream || !ts->buffer) continue;
+        ts->stream = create_tcp_stream(g_mactcp.driver_ref, ts->buffer,
+                                       TCP_BUF_SIZE, g_mactcp.tcp_upp,
+                                       (Ptr)ts);
+        if (!ts->stream) {
+            g_mactcp.tcp_retry_at = TickCount() + RETRY_TICKS;
+            return;
         }
     }
+}
 
-    udp_write_wait();
-
-    /* UDP: UDPRelease cancels pending reads per MacTCP docs */
-    mactcp_release_udp_stream(&g_mactcp.discovery_udp, &upb, "Discovery");
-    mactcp_release_udp_stream(&g_mactcp.message_udp, &upb, "Message");
-
-    /* Dispose UPPs after all async operations complete */
-    if (g_mactcp.tcp_upp) {
-        DisposeTCPNotifyUPP(g_mactcp.tcp_upp);
-        g_mactcp.tcp_upp = NULL;
-    }
-    if (g_mactcp.udp_upp) {
-        DisposeUDPNotifyUPP(g_mactcp.udp_upp);
-        g_mactcp.udp_upp = NULL;
-    }
-
+static void mactcp_shutdown(PT_Context_Internal *ctx)
+{
+    release_all();
     ctx->platform_state = NULL;
 }
 
 /* Queue a datagram without waiting.  With every block still in flight it is
    dropped: UDP traffic is allowed to be lost. */
-static PT_Status udp_write_async(StreamPtr stream, ip_addr host,
+static PT_Status udp_write_async(const UDPStreamSlot *us, ip_addr host,
                                  unsigned short port,
                                  const void *data, size_t len, int first)
 {
     UDPTxBlock *tx = NULL;
     int i;
 
-    if (len > sizeof(tx->data)) return PT_ERR_SEND_FAILED;
+    /* nothing new on a stream waiting to be released */
+    if (!us->stream || us->restart || len > sizeof(tx->data))
+        return PT_ERR_SEND_FAILED;
     for (i = first; i < UDP_TX_BLOCKS; i++) {
-        if (!g_mactcp.udp_tx[i].busy ||
-            g_mactcp.udp_tx[i].pb.ioResult != inProgress) {
-            tx = &g_mactcp.udp_tx[i];
+        if (!g_mactcp.udp_mem->tx[i].busy ||
+            g_mactcp.udp_mem->tx[i].pb.ioResult != inProgress) {
+            tx = &g_mactcp.udp_mem->tx[i];
             break;
         }
     }
@@ -691,7 +714,7 @@ static PT_Status udp_write_async(StreamPtr stream, ip_addr host,
 
     memset(&tx->pb, 0, sizeof(tx->pb));
     tx->pb.ioCRefNum = g_mactcp.driver_ref;
-    tx->pb.udpStream = stream;
+    tx->pb.udpStream = us->stream;
     tx->pb.csCode = UDPWrite;
     tx->pb.csParam.send.remoteHost = host;
     tx->pb.csParam.send.remotePort = port;
@@ -706,22 +729,6 @@ static PT_Status udp_write_async(StreamPtr stream, ip_addr host,
     return PT_ERR_SEND_FAILED;
 }
 
-/* "All pending UDPWrite commands" must be done before UDPRelease (MacTCP
-   Programmer's Guide); they cannot be aborted. */
-static void udp_write_wait(void)
-{
-    unsigned long start = TickCount();
-    int i;
-
-    for (i = 0; i < UDP_TX_BLOCKS; i++) {
-        while (g_mactcp.udp_tx[i].busy &&
-               g_mactcp.udp_tx[i].pb.ioResult == inProgress &&
-               TickCount() - start < UDP_TX_WAIT_TICKS) {
-        }
-        g_mactcp.udp_tx[i].busy = 0;
-    }
-}
-
 static PT_Status mactcp_udp_broadcast(PT_Context_Internal *ctx,
                                       unsigned short port,
                                       const void *data, size_t len)
@@ -733,7 +740,7 @@ static PT_Status mactcp_udp_broadcast(PT_Context_Internal *ctx,
     us = (port == PT_DISCOVERY_PORT) ?
          &g_mactcp.discovery_udp : &g_mactcp.message_udp;
 
-    return udp_write_async(us->stream, 0xFFFFFFFF, port, data, len, 0);
+    return udp_write_async(us, 0xFFFFFFFF, port, data, len, 0);
 }
 
 static PT_Status mactcp_udp_send(PT_Context_Internal *ctx,
@@ -743,7 +750,7 @@ static PT_Status mactcp_udp_send(PT_Context_Internal *ctx,
 {
     (void)ctx;
 
-    return udp_write_async(g_mactcp.message_udp.stream, peer->ip_addr, port,
+    return udp_write_async(&g_mactcp.message_udp, peer->ip_addr, port,
                            data, len, 1);
 }
 
@@ -756,8 +763,11 @@ static PT_Status mactcp_udp_listen(PT_Context_Internal *ctx,
     us = (port == PT_DISCOVERY_PORT) ?
          &g_mactcp.discovery_udp : &g_mactcp.message_udp;
 
+    us->listening = 1;
+    udp_step(us);
+    if (!us->stream) return PT_ERR_INIT;
     /* A second read on the same PB would corrupt MacTCP's queue. */
-    if (!us->read_pending) issue_udp_read(us, g_mactcp.driver_ref);
+    if (!us->read_pending) issue_udp_read(us);
     return PT_OK;
 }
 
@@ -1039,13 +1049,13 @@ static void mactcp_drain_udp(PT_Context_Internal *ctx, UDPStreamSlot *us,
     int n;
 
     for (n = 0; n < UDP_DRAIN_MAX; n++) {
-        if (!us->read_pending || us->read_pb.ioResult == inProgress) return;
+        if (!us->read_pending || us->read_pb->ioResult == inProgress) return;
         us->read_pending = 0;
 
-        if (us->read_pb.ioResult == noErr) {
-            Ptr data_ptr = us->read_pb.csParam.receive.rcvBuff;
-            unsigned short data_len = us->read_pb.csParam.receive.rcvBuffLen;
-            ip_addr src_addr = us->read_pb.csParam.receive.remoteHost;
+        if (us->read_pb->ioResult == noErr) {
+            Ptr data_ptr = us->read_pb->csParam.receive.rcvBuff;
+            unsigned short data_len = us->read_pb->csParam.receive.rcvBuffLen;
+            ip_addr src_addr = us->read_pb->csParam.receive.remoteHost;
 
             if (discovery) {
                 pt_discovery_receive(ctx, data_ptr, data_len, src_addr);
@@ -1063,7 +1073,7 @@ static void mactcp_drain_udp(PT_Context_Internal *ctx, UDPStreamSlot *us,
             PBControlSync((ParmBlkPtr)&g_mactcp.bfr_ret_pb);
         }
 
-        issue_udp_read(us, g_mactcp.driver_ref);
+        issue_udp_read(us);
     }
 }
 
@@ -1211,6 +1221,9 @@ static int mactcp_next_event(PT_Context_Internal *ctx, PT_Event *out)
     int i;
 
     if (!g_mactcp.ev_started) {
+        udp_step(&g_mactcp.discovery_udp);
+        udp_step(&g_mactcp.message_udp);
+        heal_tcp_pool();
         mactcp_poll_udp(ctx);
         g_mactcp.ev_started = 1;
         g_mactcp.ev_cursor = 0;

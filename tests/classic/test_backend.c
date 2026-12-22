@@ -83,7 +83,7 @@ static size_t frame(unsigned char *out, unsigned char type,
     return n + 4;
 }
 
-static void announce(unsigned long ip)
+static void disc_pkt(unsigned long ip)
 {
     static const unsigned char d[] = {'P','T','L','K',2,0,'h','i',0};
     fake_udp(7353, d, sizeof(d), ip);
@@ -191,7 +191,7 @@ static void t_data_with_connect(void)
     int c;
     PT_Peer *p;
     start();
-    announce(OTHER_IP);
+    disc_pkt(OTHER_IP);
     poll_n(2);
     p = PT_GetPeer(ctx, 0);
     CHECK(p && PT_Connect(ctx, p) == PT_OK, "dialling");
@@ -240,7 +240,7 @@ static void t_late_address(void)
     fake_local_ip = 0x0A000002UL;
     fake_ticks += 180; /* past the next discovery broadcast */
     poll_n(2);
-    announce(0x0A000002UL);
+    disc_pkt(0x0A000002UL);
     poll_n(3);
     CHECK(PT_GetPeerCount(ctx) == 0, "our own broadcast is not a peer");
 }
@@ -338,11 +338,11 @@ static void t_restart_in_datagram(void)
 {
     start();
     PT_OnPeerDiscovered(ctx, restart_on_peer, NULL);
-    announce(OTHER_IP);
+    disc_pkt(OTHER_IP);
     poll_n(3);
     CHECK(g_restarts == 1, "restarted from the callback");
     CHECK(fake_udp_misuse == 0, "old buffer and read block left alone");
-    announce(PEER_IP);
+    disc_pkt(PEER_IP);
     poll_n(3);
     CHECK(g_found == 2, "discovery still receives");
 }
@@ -481,7 +481,7 @@ static void t_refused_dial(void)
     int c;
     PT_Peer *p;
     start();
-    announce(OTHER_IP);
+    disc_pkt(OTHER_IP);
     poll_n(2);
     p = PT_GetPeer(ctx, 0);
     PT_Connect(ctx, p);
@@ -517,7 +517,7 @@ static void t_double_connect(void)
     PT_Peer *p;
     int a;
     start();
-    announce(OTHER_IP);
+    disc_pkt(OTHER_IP);
     poll_n(2);
     p = PT_GetPeer(ctx, 0);
     PT_Connect(ctx, p);
@@ -754,6 +754,79 @@ static void t_udp_release(void)
     PT_Send(ctx, g_peer, MSG_F, "x", 1);
     PT_Shutdown(ctx);
     CHECK(fake_udp_misuse == 0, "no write pending at UDPRelease");
+    CHECK(fake_sys_allocated == 0 && fake_open_handles() == 0, "all released");
+}
+
+#define PT_DISC_PORT 7353
+
+/* Quit while a write is stuck: it cannot be aborted and UDPRelease is not
+   allowed, so the stream and its memory are left, in the system heap. */
+static void t_udp_quit_stalled(void)
+{
+    unsigned long before;
+    start();
+    accept_one(PEER_IP);
+    fake_udp_stall(1);
+    PT_Send(ctx, g_peer, MSG_F, "x", 1);
+    before = fake_ticks;
+    PT_Shutdown(ctx);
+    CHECK(fake_ticks - before <= 4 * 60, "quit is not held long");
+    CHECK(fake_udp_misuse == 0, "no UDPRelease with a write pending");
+    CHECK(fake_sys_allocated > 0 && fake_open_handles() >= 1,
+          "the busy streams and their memory are left");
+    CHECK(fake_allocated == 0, "nothing left in our own heap");
+}
+
+/* A restart with a write stuck is finished by later polls, never by
+   waiting. */
+static void t_udp_restart_stalled(void)
+{
+    unsigned long before;
+    start();
+    fake_udp_stall(1);
+    fake_ticks += 3 * 60;
+    poll_n(1);
+    PT_StopDiscovery(ctx);
+    before = fake_ticks;
+    CHECK(PT_StartDiscovery(ctx) == PT_OK, "restart accepted");
+    CHECK(fake_ticks - before < 10, "no spinning");
+    CHECK(fake_udp_misuse == 0, "stream not released yet");
+    fake_udp_stall(0);
+    poll_n(3);
+    CHECK(fake_udp_misuse == 0 && fake_open_handles() >= 3, "reopened");
+    disc_pkt(OTHER_IP);
+    poll_n(2);
+    CHECK(fake_udp_pending(PT_DISC_PORT) == 0, "and reading again");
+}
+
+/* A stream that cannot be recreated is reported and tried again. */
+static void t_recreate_fails(void)
+{
+    int handles;
+    start();
+    handles = fake_open_handles();
+    PT_StopDiscovery(ctx);
+    fake_fail_udp = 1;
+    fake_fail_create = 1;       /* and the first TCPCreate */
+    CHECK(PT_StartDiscovery(ctx) != PT_OK, "failure is reported");
+    fake_ticks += 3 * 60;
+    poll_n(3);
+    CHECK(fake_open_handles() == handles, "every stream is back");
+    disc_pkt(OTHER_IP);
+    poll_n(2);
+    CHECK(fake_udp_pending(PT_DISC_PORT) == 0, "discovery reads again");
+}
+
+/* Without a system heap block the quit waits for the write instead. */
+static void t_udp_no_sys_heap(void)
+{
+    fake_no_sys_heap = 1;
+    start();
+    accept_one(PEER_IP);
+    PT_Send(ctx, g_peer, MSG_F, "x", 1);
+    PT_Shutdown(ctx);
+    CHECK(fake_udp_misuse == 0, "no write pending at UDPRelease");
+    CHECK(fake_allocated == 0 && fake_open_handles() == 0, "nothing left over");
 }
 #endif
 
@@ -803,6 +876,10 @@ int main(int argc, char **argv)
 #else
         {"udp_never_blocks", t_udp_never_blocks},
         {"udp_release", t_udp_release},
+        {"udp_quit_stalled", t_udp_quit_stalled},
+        {"udp_restart_stalled", t_udp_restart_stalled},
+        {"recreate_fails", t_recreate_fails},
+        {"udp_no_sys_heap", t_udp_no_sys_heap},
 #endif
 
     };

@@ -69,12 +69,13 @@ static size_t pt_memory_calculate_size(int max_peers, size_t tcp_recv,
  * happen inside platform init (via TCPCreate/OTOpenEndpoint) and
  * must be accounted for in the FreeMem() budget. (R15)
  *
- * MacTCP: ~8 KB per TCP stream buffer + 2 KB per UDP stream (x2 UDP)
+ * MacTCP: ~8 KB per TCP stream buffer; UDP memory is in the system heap,
+ *         with this much kept for when it cannot be
  * OT:     ~4 KB per TCP endpoint + 4 KB per UDP endpoint (x2 UDP)
  */
 #if defined(PT_PLATFORM_MACTCP)
 #define PT_PLATFORM_PER_PEER_OVERHEAD  8192  /* per TCP stream */
-#define PT_PLATFORM_FIXED_OVERHEAD     4096  /* 2 UDP streams x 2 KB (T126) */
+#define PT_PLATFORM_FIXED_OVERHEAD     4096
 #else /* PT_PLATFORM_OT */
 #define PT_PLATFORM_PER_PEER_OVERHEAD  4096  /* per TCP endpoint */
 #define PT_PLATFORM_FIXED_OVERHEAD     8192  /* 2 UDP endpoints x 4 KB */
