@@ -44,13 +44,11 @@
 /* ------------------------------------------------------------------ */
 
 #define OT_TCP_QLEN         4
-#define OT_RECV_BUF_SIZE    4096
 #define OT_MAX_ENDPOINTS    (PT_MAC_MAX_PEERS + 1)
 #define UDP_DRAIN_MAX       32      /* datagrams/errors per socket per poll */
 
 /* Endpoint states */
 #define EP_FREE             0
-#define EP_LISTENING        1
 #define EP_CONNECTING       2
 #define EP_CONNECTED        3
 
@@ -1108,7 +1106,7 @@ static void ot_cleanup_streams(PT_Context_Internal *ctx)
         slot->flags = 0;
 
         /* If endpoint is still connected/connecting, force cleanup */
-        if (slot->state != EP_FREE && slot->state != EP_LISTENING) {
+        if (slot->state != EP_FREE) {
             OTSndDisconnect(slot->ep, NULL);
             reset_endpoint(slot);
         }

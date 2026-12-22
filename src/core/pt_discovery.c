@@ -2,7 +2,7 @@
  * pt_discovery.c -- PeerTalk peer discovery
  *
  * UDP broadcast-based LAN discovery. Peers announce themselves
- * every 2 seconds. Peers not seen for 10 seconds are removed.
+ * every 2 seconds. Peers not seen for 15 seconds are removed.
  */
 
 #include "pt_internal.h"
@@ -192,7 +192,7 @@ void pt_discovery_check_timeouts(PT_Context_Internal *ctx)
         ctx->peers[i].last_seen =
             pt_clamp_stamp(ctx->peers[i].last_seen, ctx->current_time);
 
-        /* Check if peer has timed out (no discovery for 10s) */
+        /* Check if peer has timed out (no discovery for 15s) */
         if (ctx->peers[i].last_seen > 0 &&
             PT_ELAPSED(ctx->current_time, ctx->peers[i].last_seen) >=
                 PT_DISCOVERY_TIMEOUT) {

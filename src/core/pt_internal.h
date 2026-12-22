@@ -59,7 +59,6 @@
 #define PT_DEFAULT_MAX_PEERS    32
 #define PT_DEFAULT_TCP_RECV     8192
 #define PT_DEFAULT_TCP_SEND     4096
-#define PT_DEFAULT_UDP_BUF      512
 #define PT_DEFAULT_REASSEMBLY   65536
 
 /* Global overhead for memory sizing */
@@ -233,8 +232,6 @@ typedef struct PT_Peer_Internal {
     unsigned char *tcp_send_buf;
     size_t         tcp_send_size;
 
-    unsigned char *udp_buf;
-    size_t         udp_buf_size;
 
     /* Outbound reliable queue (ring).  tx_failed: the link can no longer
        keep its delivery promise; PT_Poll disconnects the peer. */
@@ -327,7 +324,7 @@ typedef struct PT_Context_Internal {
 /* pt_memory.c */
 int    pt_memory_allocate(PT_Context_Internal *ctx,
                           int max_peers, size_t tcp_recv,
-                          size_t tcp_send, size_t udp_buf,
+                          size_t tcp_send,
                           size_t reassembly);
 void   pt_memory_free(PT_Context_Internal *ctx);
 

@@ -2598,6 +2598,20 @@ static void test_empty_name(void)
     PT_SetName((PT_Context *)g_ctx, saved);
 }
 
+/* Every per-peer byte reserved at init has a user. */
+static void test_memory_accounted(void)
+{
+    const PT_Peer_Internal *a = &g_ctx->peers[0];
+    size_t per_peer = sizeof(*a) + PT_PEER_METADATA + a->tcp_recv_size +
+                      a->tcp_send_size + a->reassembly_buf_size +
+                      a->txq_size;
+
+    printf("[memory_accounted]\n");
+    CHECK(g_ctx->memory_size ==
+          PT_GLOBAL_OVERHEAD + (size_t)g_ctx->max_peers * per_peer,
+          "no unused per-peer buffer");
+}
+
 /* Shuts the context down, so it runs last. */
 static void test_shutdown_log_sink(PT_Context *pub)
 {
@@ -2712,6 +2726,7 @@ int main(void)
     test_reused_fd();
     test_unannounced_times_out();
     test_empty_name();
+    test_memory_accounted();
     test_restarted_peer();
     test_posix_fd_beyond_setsize();
     test_debug_send_huge_len();

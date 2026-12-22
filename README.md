@@ -56,8 +56,10 @@ Every function is documented inline in the single public header,
 
 PeerTalk gives every peer the same three things — **discovery**,
 **connections**, and **messages** — all driven from one `PT_Poll(ctx)` call in
-your main loop. No threads, and callbacks only fire from inside `PT_Poll`, so
-you never need locks.
+your main loop. No threads: callbacks fire on your own thread, from inside
+`PT_Poll`, or from a `PT_Connect`, `PT_Send` or `PT_Disconnect` call that itself
+changes a link, so you never need locks. Do not call `PT_Poll` or `PT_Shutdown`
+from a callback.
 
 - **Discovery** — each peer announces itself over UDP broadcast. You get an
   `on_discovered` callback when one appears and `on_peer_lost` when it leaves.
@@ -221,7 +223,11 @@ still pull the `PT_<appname>` clog file directly.
 
 ## Hardware Verification
 
-All test apps verified on real Classic Mac hardware:
+Releases up to 1.13 were verified with the test apps on real Classic Mac
+hardware. The MacTCP and Open Transport code as it is now has only run against
+the fake transports in `tests/classic/`.
+
+Last hardware results:
 
 - **Mac SE** (68000, System 6.0.8, MacTCP): test_lifecycle, test_reliable, test_multi PASS
 - **Performa 6200** (PPC 603, System 7.5.3, MacTCP): test_lifecycle, test_reliable, test_multi, test_init_only PASS

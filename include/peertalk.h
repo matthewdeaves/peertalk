@@ -7,6 +7,8 @@
  * Threading model: PeerTalk is NOT thread-safe. All PT_* functions
  * must be called from a single thread (the main loop). Do not call
  * PT_Poll(), PT_Send(), or callback registration from different threads.
+ *
+ * Do not call PT_Poll() or PT_Shutdown() from inside a callback.
  */
 
 #ifndef PEERTALK_H

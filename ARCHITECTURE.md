@@ -7,7 +7,7 @@
 ```mermaid
 graph TB
     Dev["App Developer<br/><i>Games and chat apps</i>"]
-    SDK["<b>PeerTalk SDK</b><br/>C89 LAN peer-to-peer networking<br/>29 functions, 4,720 LOC"]
+    SDK["<b>PeerTalk SDK</b><br/>C89 LAN peer-to-peer networking<br/>31 functions, 4,720 LOC"]
     LAN["LAN<br/><i>Ethernet</i>"]
     Clog["clog<br/><i>Logging library</i>"]
 
@@ -27,12 +27,12 @@ graph TB
 graph TB
     Dev["App Developer"]
 
-    subgraph SDK ["PeerTalk SDK — 4,720 LOC"]
-        API["<b>peertalk.h</b><br/>29 functions<br/><i>C89, 179 LOC</i>"]
-        Core["<b>Core Layer</b><br/>Discovery, messaging, memory, debug<br/><i>C89, 1,892 LOC</i>"]
-        POSIX["<b>POSIX Backend</b><br/>BSD sockets + select()<br/><i>C89, 552 LOC</i>"]
-        MacTCP["<b>MacTCP Backend</b><br/>Async PBs + ASR flags<br/><i>C89, 1,051 LOC</i>"]
-        OT["<b>OT Backend</b><br/>Endpoints + notifiers<br/><i>C89, 1,046 LOC</i>"]
+    subgraph SDK ["PeerTalk SDK"]
+        API["<b>peertalk.h</b><br/>31 functions<br/><i>C89</i>"]
+        Core["<b>Core Layer</b><br/>Discovery, messaging, memory, debug<br/><i>C89</i>"]
+        POSIX["<b>POSIX Backend</b><br/>BSD sockets + select()<br/><i>C89</i>"]
+        MacTCP["<b>MacTCP Backend</b><br/>Async PBs + ASR flags<br/><i>C89</i>"]
+        OT["<b>OT Backend</b><br/>Endpoints + notifiers<br/><i>C89</i>"]
     end
 
     Dev --> API
@@ -53,12 +53,12 @@ graph TB
 
 ```mermaid
 graph LR
-    subgraph Core ["Core Layer — 1,892 LOC"]
-        ptcore["<b>pt_core.c</b><br/>848 LOC<br/><i>Lifecycle, peers, callbacks, debug</i>"]
-        disc["<b>pt_discovery.c</b><br/>156 LOC<br/><i>UDP broadcast discovery</i>"]
-        msg["<b>pt_messaging.c</b><br/>380 LOC<br/><i>Framing, chunking, routing</i>"]
-        mem["<b>pt_memory.c</b><br/>203 LOC<br/><i>Single-block allocator</i>"]
-        internal["<b>pt_internal.h</b><br/>305 LOC<br/><i>Types, constants, vtable</i>"]
+    subgraph Core ["Core Layer"]
+        ptcore["<b>pt_core.c</b><br/><i>Lifecycle, peers, callbacks, debug</i>"]
+        disc["<b>pt_discovery.c</b><br/><i>UDP broadcast discovery</i>"]
+        msg["<b>pt_messaging.c</b><br/><i>Framing, chunking, routing</i>"]
+        mem["<b>pt_memory.c</b><br/><i>Single-block allocator</i>"]
+        internal["<b>pt_internal.h</b><br/><i>Types, constants, vtable</i>"]
     end
 
     ptcore --> disc
@@ -78,19 +78,19 @@ graph LR
 
 ```mermaid
 graph TB
-    subgraph POSIX ["POSIX — 548 LOC"]
+    subgraph POSIX ["POSIX"]
         p1["Sockets<br/><i>UDP :7353/:7355, TCP :7354</i>"]
         p2["select() loop<br/><i>Non-blocking poll</i>"]
         p3["Connections<br/><i>Connect/accept per peer</i>"]
     end
 
-    subgraph MacTCP ["MacTCP — 995 LOC"]
+    subgraph MacTCP ["MacTCP"]
         m1["TCP Streams<br/><i>8 async, two sends in flight</i>"]
         m2["ASR Callbacks<br/><i>Interrupt-safe flags</i>"]
         m3["UDP Streams<br/><i>Async read + return</i>"]
     end
 
-    subgraph OT ["Open Transport — 1,001 LOC"]
+    subgraph OT ["Open Transport"]
         o1["TCP Endpoints<br/><i>8 eps + tilisten</i>"]
         o2["Notifiers<br/><i>OTAtomic* flags</i>"]
         o3["UDP Endpoints<br/><i>OTRcvUData drain</i>"]
@@ -164,14 +164,14 @@ graph LR
 
 ```mermaid
 graph LR
-    subgraph tests ["7 Test Apps — 2,040 LOC"]
-        t1["<b>test_lifecycle</b><br/>210 LOC<br/><i>Connect/disconnect cycles</i>"]
-        t2["<b>test_fast</b><br/>308 LOC<br/><i>60Hz UDP — Bomberman</i>"]
-        t3["<b>test_reliable</b><br/>307 LOC<br/><i>TCP moves — Chess</i>"]
-        t4["<b>test_chat</b><br/>259 LOC<br/><i>Bidirectional TCP chat</i>"]
-        t5["<b>test_multi</b><br/>294 LOC<br/><i>2-4 peer broadcast</i>"]
-        t6["<b>test_init_only</b><br/>186 LOC<br/><i>Init + error paths</i>"]
-        t7["<b>test_clog_minimal</b><br/>43 LOC<br/><i>Logging only</i>"]
+    subgraph tests ["7 Test Apps"]
+        t1["<b>test_lifecycle</b><br/><i>Connect/disconnect cycles</i>"]
+        t2["<b>test_fast</b><br/><i>60Hz UDP — Bomberman</i>"]
+        t3["<b>test_reliable</b><br/><i>TCP moves — Chess</i>"]
+        t4["<b>test_chat</b><br/><i>Bidirectional TCP chat</i>"]
+        t5["<b>test_multi</b><br/><i>2-4 peer broadcast</i>"]
+        t6["<b>test_init_only</b><br/><i>Init + error paths</i>"]
+        t7["<b>test_clog_minimal</b><br/><i>Logging only</i>"]
     end
 
     style t1 fill:#438dd5,stroke:#2e6295,color:#fff
@@ -278,7 +278,6 @@ graph LR
         subgraph peer0 ["Per-Peer Buffers (x N)"]
             tr["tcp_recv<br/><i>4,100 - 8,192</i>"]
             ts["tcp_send<br/><i>1,024 - 4,096</i>"]
-            ub["udp_buf<br/><i>512</i>"]
             rb["reassembly<br/><i>4,096 - 65,536</i>"]
             tq["send queue<br/><i>5,632 - 74,752</i>"]
             md["metadata<br/><i>128</i>"]
@@ -291,7 +290,6 @@ graph LR
     style pa fill:#1168bd,stroke:#0b4884,color:#fff
     style tr fill:#438dd5,stroke:#2e6295,color:#fff
     style ts fill:#438dd5,stroke:#2e6295,color:#fff
-    style ub fill:#438dd5,stroke:#2e6295,color:#fff
     style rb fill:#438dd5,stroke:#2e6295,color:#fff
     style tq fill:#438dd5,stroke:#2e6295,color:#fff
     style md fill:#438dd5,stroke:#2e6295,color:#fff
@@ -346,7 +344,7 @@ graph TB
     tt{"TCP inactive?<br/>(8s)"}
     ttact["Disconnect (TIMEOUT)"]
     rt{"Reassembly<br/>timeout? (5s)"}
-    rtact["Reset reassembly"]
+    rtact["Disconnect (ERROR)"]
     done["Return"]
 
     poll --> time --> disc

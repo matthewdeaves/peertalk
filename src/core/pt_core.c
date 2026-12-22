@@ -533,7 +533,6 @@ PT_Status PT_Init(PT_Context **out_ctx, const char *name)
     /* Allocate memory (Classic Mac overrides sizes via FreeMem) */
     if (pt_memory_allocate(ctx, PT_DEFAULT_MAX_PEERS,
                            PT_DEFAULT_TCP_RECV, PT_DEFAULT_TCP_SEND,
-                           PT_DEFAULT_UDP_BUF,
                            PT_DEFAULT_REASSEMBLY) != 0) {
 #if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
         DisposePtr((Ptr)ctx);

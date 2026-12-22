@@ -15,13 +15,12 @@
 #endif
 
 static size_t pt_memory_calculate_size(int max_peers, size_t tcp_recv,
-                                       size_t tcp_send, size_t udp_buf,
-                                       size_t reassembly)
+                                       size_t tcp_send, size_t reassembly)
 {
     size_t per_peer;
     size_t peers_array;
 
-    per_peer = PT_PEER_METADATA + tcp_recv + tcp_send + udp_buf + reassembly +
+    per_peer = PT_PEER_METADATA + tcp_recv + tcp_send + reassembly +
                PT_TXQ_SIZE(reassembly);
     peers_array = (size_t)max_peers * sizeof(PT_Peer_Internal);
     return PT_GLOBAL_OVERHEAD + peers_array + ((size_t)max_peers * per_peer);
@@ -47,11 +46,14 @@ static size_t pt_memory_calculate_size(int max_peers, size_t tcp_recv,
 #define PT_PLATFORM_FIXED_OVERHEAD     8192  /* 2 UDP endpoints x 4 KB */
 #endif
 
+/* Left free per peer when choosing how many fit, so that the peer count for a
+   given FreeMem() stays what it has been. */
+#define PT_MAC_PEER_HEADROOM 512
+
 static void mac_size_from_memory(long avail,
                                  int *out_max_peers,
                                  size_t *out_tcp_recv,
                                  size_t *out_tcp_send,
-                                 size_t *out_udp_buf,
                                  size_t *out_reassembly)
 {
     size_t per_peer;
@@ -77,8 +79,6 @@ static void mac_size_from_memory(long avail,
         *out_reassembly = 4096;
     }
 
-    *out_udp_buf = 512;
-
     /* Subtract fixed platform overhead from available budget */
     budget = avail - PT_PLATFORM_FIXED_OVERHEAD;
     if (budget < (long)PT_GLOBAL_OVERHEAD) budget = (long)PT_GLOBAL_OVERHEAD + 1;
@@ -86,7 +86,7 @@ static void mac_size_from_memory(long avail,
     /* Include platform per-peer overhead in the per-peer cost */
     per_peer = sizeof(PT_Peer_Internal) + PT_PEER_METADATA +
                *out_tcp_recv + *out_tcp_send +
-               *out_udp_buf + *out_reassembly +
+               PT_MAC_PEER_HEADROOM + *out_reassembly +
                PT_TXQ_SIZE(*out_reassembly) +
                PT_PLATFORM_PER_PEER_OVERHEAD;
 
@@ -100,8 +100,7 @@ static void mac_size_from_memory(long avail,
 
 int pt_memory_allocate(PT_Context_Internal *ctx,
                        int max_peers, size_t tcp_recv,
-                       size_t tcp_send, size_t udp_buf,
-                       size_t reassembly)
+                       size_t tcp_send, size_t reassembly)
 {
     size_t total;
     unsigned char *block;
@@ -118,7 +117,7 @@ int pt_memory_allocate(PT_Context_Internal *ctx,
         long avail = (free_mem * 3) / 4; /* use 75% conservatively */
         CLOG_INFO("FreeMem() = %ld, using %ld for PeerTalk", free_mem, avail);
         mac_size_from_memory(avail, &max_peers, &tcp_recv,
-                             &tcp_send, &udp_buf, &reassembly);
+                             &tcp_send, &reassembly);
         CLOG_INFO("Mac sizing: %d peers, tcp_recv=%lu, tcp_send=%lu, "
                   "reassembly=%lu",
                   max_peers, (unsigned long)tcp_recv,
@@ -127,7 +126,7 @@ int pt_memory_allocate(PT_Context_Internal *ctx,
 #endif
 
     total = pt_memory_calculate_size(max_peers, tcp_recv, tcp_send,
-                                     udp_buf, reassembly);
+                                     reassembly);
 
 #if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
     block = (unsigned char *)NewPtrClear((Size)total);
@@ -161,10 +160,6 @@ int pt_memory_allocate(PT_Context_Internal *ctx,
         ctx->peers[i].tcp_send_buf = ptr;
         ctx->peers[i].tcp_send_size = tcp_send;
         ptr += tcp_send;
-
-        ctx->peers[i].udp_buf = ptr;
-        ctx->peers[i].udp_buf_size = udp_buf;
-        ptr += udp_buf;
 
         ctx->peers[i].reassembly_buf = ptr;
         ctx->peers[i].reassembly_buf_size = reassembly;
