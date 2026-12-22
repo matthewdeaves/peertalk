@@ -228,6 +228,9 @@ static void drain_endpoint_events(EndpointRef ep)
 /* Reset an endpoint to T_IDLE for reuse: unbind then rebind with
    ephemeral port.  If rebind fails, close the endpoint entirely so
    find_free_ep never hands out an unusable slot. */
+static EndpointRef create_tcp_endpoint(OTNotifyUPP notifyUPP,
+                                       void *context);
+
 static void reset_endpoint(OTEndpointSlot *slot)
 {
     InetAddress addr;
@@ -246,10 +249,10 @@ static void reset_endpoint(OTEndpointSlot *slot)
 
     err = OTBind(slot->ep, &req, NULL);
     if (err != kOTNoError) {
-        CLOG_WARN("OTBind failed on reset (%d), closing endpoint",
-                  (int)err);
+        /* replace it rather than let the pool shrink */
+        CLOG_WARN("OTBind failed on reset (%d), new endpoint", (int)err);
         OTCloseProvider(slot->ep);
-        slot->ep = kOTInvalidEndpointRef;
+        slot->ep = create_tcp_endpoint(g_ot.tcp_upp, slot);
     } else {
         OTSetAsynchronous(slot->ep);
         OTSetNonBlocking(slot->ep);
@@ -266,6 +269,10 @@ static void abort_endpoint(OTEndpointSlot *slot)
 {
     /* OTSndDisconnect returns kOTLookErr if events are pending */
     drain_endpoint_events(slot->ep);
+    /* Synchronous, so the abort is over before reset_endpoint unbinds: an
+       OTUnbind overtaking it fails and costs the endpoint. */
+    OTSetSynchronous(slot->ep);
+    OTSetBlocking(slot->ep);
     OTSndDisconnect(slot->ep, NULL);
     reset_endpoint(slot);
 }
@@ -1243,8 +1250,7 @@ static void ot_cleanup_streams(PT_Context_Internal *ctx)
 
         /* If endpoint is still connected/connecting, force cleanup */
         if (slot->state != EP_FREE) {
-            OTSndDisconnect(slot->ep, NULL);
-            reset_endpoint(slot);
+            abort_endpoint(slot);
         }
     }
 

@@ -27,6 +27,7 @@ struct FakeEP {
     unsigned char tx[TXCAP];
     size_t        txlen, seen;
     int           orderly, aborts, peer_released, accepting;
+    int           sync, aborting;
     long          window;
     int           flow_blocked, godata_inline;
     int           pend;      /* T_CONNECT / T_DISCONNECT / T_ORDREL bits */
@@ -93,19 +94,23 @@ OSStatus OTBind(EndpointRef ep, TBind *req, TBind *ret)
 {
     const InetAddress *a = (const InetAddress *)(const void *)req->addr.buf;
     (void)ret;
+    if (ep->aborting) return kOTOutStateErr;
     ep->port = a->fPort;
     ep->listener_qlen = (int)req->qlen;
     return kOTNoError;
 }
-OSStatus OTUnbind(EndpointRef ep) { (void)ep; return kOTNoError; }
+OSStatus OTUnbind(EndpointRef ep)
+{
+    return ep->aborting ? kOTOutStateErr : kOTNoError;
+}
 OSStatus OTInstallNotifier(EndpointRef ep, OTNotifyUPP proc, void *context)
 {
     ep->notify = proc;
     ep->ctx = context;
     return kOTNoError;
 }
-OSStatus OTSetSynchronous(EndpointRef ep) { (void)ep; return 0; }
-OSStatus OTSetAsynchronous(EndpointRef ep) { (void)ep; return 0; }
+OSStatus OTSetSynchronous(EndpointRef ep) { ep->sync = 1; return 0; }
+OSStatus OTSetAsynchronous(EndpointRef ep) { ep->sync = 0; return 0; }
 OSStatus OTSetBlocking(EndpointRef ep) { (void)ep; return 0; }
 OSStatus OTSetNonBlocking(EndpointRef ep) { (void)ep; return 0; }
 
@@ -264,6 +269,7 @@ OSStatus OTSndDisconnect(EndpointRef ep, TCall *call)
     if (ep->connected) {
         ep->aborts++;
         ep->txlen = ep->seen;
+        if (!ep->sync) ep->aborting = 1;
     } else if (!ep->connecting) {
         return kOTOutStateErr;
     }
@@ -491,6 +497,7 @@ void fake_advance(void)
     for (i = 0; i < NEP; i++) {
         EndpointRef ep = &s_ep[i];
         if (!ep->dead) ep->seen = ep->txlen;
+        ep->aborting = 0;
         if (ep->used && ep->accepting) {
             ep->accepting = 0;
             if (s_fail_accept) {

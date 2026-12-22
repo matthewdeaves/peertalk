@@ -678,6 +678,22 @@ static void t_accept_fails(void)
     CHECK(g_conn == 1, "next one works");
 }
 #define FIRST_POOL_CREATE 2     /* the listener is opened first */
+
+/* Aborting connections must not cost endpoints. */
+static void t_abort_keeps_pool(void)
+{
+    int i, c;
+    fake_no_orderly_release();
+    start();
+    for (i = 0; i < 20; i++) {
+        c = accept_one(PEER_IP);
+        if (c < 0 || g_conn != i + 1) break;
+        PT_Disconnect(ctx, g_peer);
+        poll_n(2);
+    }
+    CHECK(g_conn == 20, "twenty connections in turn");
+    CHECK(fake_open_handles() >= 10, "no endpoint was closed");
+}
 #else
 #define FIRST_POOL_CREATE 1
 #endif
@@ -783,6 +799,7 @@ int main(int argc, char **argv)
         {"short_pool", t_short_pool},
 #ifdef PT_PLATFORM_OT
         {"accept_fails", t_accept_fails},
+        {"abort_keeps_pool", t_abort_keeps_pool},
 #else
         {"udp_never_blocks", t_udp_never_blocks},
         {"udp_release", t_udp_release},
