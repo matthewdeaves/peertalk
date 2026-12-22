@@ -388,4 +388,4 @@ If an application needs to reject a peer that claims another peer's identity, th
 
 ## Layering
 
-`peertalk.h` exposes no clog type or macro. The core includes no MacTCP, Open Transport or socket header. Backends move bytes and report events; they build no discovery packets and set no message policy. They do hand received datagrams and accepted connections to the core's `pt_discovery_receive`, `pt_messaging_process_udp_data` and `pt_handle_incoming_connection`. `tools/check-layers.sh` checks this from the includes and call names.
+`peertalk.h` exposes no clog type or macro. The core includes no MacTCP, Open Transport or socket header. Backends move bytes and report events; they build no discovery packets and set no message policy. They do hand received datagrams and accepted connections to the core's `pt_discovery_receive`, `pt_messaging_process_udp_data` and `pt_handle_incoming_connection`. `tools/check-layers.sh` checks this from the includes and call names. `tools/code_health.py` (the `health` stage of `tools/static-analysis.sh`, also run in CI) keeps functions within complexity, length and parameter limits and fails on dead or duplicated code.

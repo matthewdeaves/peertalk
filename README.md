@@ -118,7 +118,7 @@ CLOG_DIR=~/clog tools/build-macosx-fat.sh   # run on the OS X build host
 include(FetchContent)
 FetchContent_Declare(clog
     GIT_REPOSITORY https://github.com/matthewdeaves/clog.git
-    GIT_TAG        main
+    GIT_TAG        v1.5.0
     GIT_SHALLOW    TRUE
 )
 set(CLOG_BUILD_TESTS OFF CACHE BOOL "" FORCE)

@@ -50,6 +50,12 @@ jobs:
             -I src/core \
             src/
 
+      - name: Check complexity, duplication and dead code
+        run: |
+          python3 -m venv /tmp/health
+          /tmp/health/bin/pip install lizard==1.24.3
+          /tmp/health/bin/python tools/code_health.py
+
   # Cross-compilation using Retro68 container (includes MPW Interfaces)
   build-68k-mactcp:
     runs-on: ubuntu-latest

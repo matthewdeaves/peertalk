@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 #
 # Static-analysis gate for the PeerTalk SDK (POSIX build of core + backend).
-# Extends tools/cppcheck.sh with clang-tidy, scan-build and an ASan/UBSan run
-# of tests/test_seam.c.  Standard tools only (Constitution XI); every stage
+# Extends tools/cppcheck.sh with clang-tidy, scan-build, an ASan/UBSan run
+# of tests/test_seam.c and tools/code_health.py (needs lizard 1.24.3).  Standard tools only (Constitution XI); every stage
 # exits non-zero on a finding so it can gate a release.
 #
 # Usage:  CLOG_DIR=~/clog tools/static-analysis.sh [stage...]
-#         stages: layers cppcheck tidy scan sanitize classic (default: all)
+#         stages: layers health cppcheck tidy scan sanitize classic (default: all)
 # Env:    CLOG_DIR  clog checkout (default ~/clog)
 #         LLVM_BIN  dir with clang-tidy/scan-build (default: PATH, then
 #                   /opt/homebrew/opt/llvm/bin)
@@ -24,7 +24,7 @@ tool() { if [ -n "$llvm" ] && [ -x "$llvm/$1" ]; then echo "$llvm/$1"; else comm
 
 [ -d "$clog/include" ] || { echo "clog headers not found at $clog (set CLOG_DIR)" >&2; exit 1; }
 mkdir -p "$out"
-stages=("$@"); [ ${#stages[@]} -eq 0 ] && stages=(layers cppcheck tidy scan sanitize classic)
+stages=("$@"); [ ${#stages[@]} -eq 0 ] && stages=(layers health cppcheck tidy scan sanitize classic)
 rc=0
 fail() { echo "FAIL: $1" >&2; rc=1; }
 
@@ -38,6 +38,10 @@ case "$stage" in
 layers)
     echo "== include and call layering =="
     sh "$repo/tools/check-layers.sh" && echo "ok" || fail layers ;;
+
+health)
+    echo "== complexity, length, duplication and dead code =="
+    python3 "$repo/tools/code_health.py" || fail health ;;
 
 classic)
     echo "== MacTCP and OT backends against fake transports, ASan+UBSan =="
