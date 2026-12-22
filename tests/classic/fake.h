@@ -1,0 +1,71 @@
+/* Script controls for the fake MacTCP driver and fake Open Transport. */
+#ifndef PT_FAKE_H
+#define PT_FAKE_H
+
+#include <stddef.h>
+
+extern unsigned long fake_ticks;   /* TickCount() */
+extern long          fake_free_mem;
+extern int           fake_blocked; /* calls that would have hung the Mac */
+extern long          fake_allocated; /* bytes outstanding from NewPtrClear */
+extern long          fake_sys_allocated; /* ... from NewPtrSysClear */
+extern int           fake_no_sys_heap;   /* NewPtrSysClear fails */
+int    fake_in_sys_heap(const void *p, size_t n); /* memory that survives us */
+
+/* A connection is named by the index fake_incoming()/fake_dialed() return. */
+int    fake_incoming(unsigned long ip);      /* -1 if nobody is listening */
+int    fake_dialed(unsigned long ip);        /* outgoing dial to ip, or -1 */
+void   fake_dial_result(int c, int ok);
+void   fake_feed(int c, const void *data, size_t len); /* bytes arrive */
+void   fake_close(int c, int orderly);       /* remote closes */
+size_t fake_sent(int c, unsigned char *out, size_t cap); /* wire bytes */
+void   fake_set_window(int c, long bytes);   /* how much more it takes; -1 = any */
+void   fake_set_peer_dead(int c);            /* sends never complete */
+void   fake_advance(void);                   /* complete what can complete */
+size_t fake_unread(int c);
+/* Bytes reach the remote application at the next fake_advance(); an abort
+   before that loses them, as a reset may.  These report how we closed. */
+void   fake_fail_accept(void);               /* OT: T_ACCEPTCOMPLETE error */
+/* A failed accept leaves the call outstanding on the listener, which holds
+   back the later ones until it is rejected (OT). */
+void   fake_fail_accept_sync(void);          /* OTAccept itself fails */
+void   fake_accept_cookie_listener(void);    /* cookie = listener ("ref") */
+void   fake_accept_cookie_opaque(void);      /* cookie = neither */
+void   fake_udp_stall(int on);               /* MacTCP: UDPWrite hangs (ARP) */
+void   fake_udp_stall_for(unsigned long ticks); /* ... then completes */
+int    fake_udp_writes(int broadcast);       /* MacTCP: completed UDPWrites */
+int    fake_closed_orderly(int c);           /* TCPClose / orderly release */
+int    fake_aborted(int c);                  /* aborted while connected */
+void   fake_no_orderly_release(void);        /* OT only */
+
+/* Failures for PT_Init: the Nth call from now fails (0 = none). */
+extern int fake_fail_alloc;   /* NewPtrClear */
+extern int fake_fail_create;  /* TCPCreate/UDPCreate or OTOpenEndpoint */
+extern int fake_fail_udp;     /* Nth UDPCreate from now fails */
+extern int fake_fail_init;    /* 1 = driver / Open Transport, 2 = address */
+int    fake_open_handles(void); /* streams or endpoints not yet released */
+
+extern unsigned long fake_local_ip; /* OT interface address, 0 = none yet */
+
+void   fake_udp(int port, const void *data, size_t len, unsigned long ip);
+int    fake_udp_pending(int port);
+
+/* MacTCP only */
+void   fake_stale_data_flag(int c);          /* ASR says data, none there */
+void   fake_at_asr_window(void (*fn)(void)); /* run once inside the poll */
+void   fake_fail_listen(void);
+int    fake_tcp_aborts(void);                /* TCPAbort calls so far */
+extern int fake_udp_misuse;  /* wrong buffer returned or read reissued */
+/* Run once after a poll has read UDP, before it looks at the connections. */
+void   fake_at_round_window(void (*fn)(void));
+/* OT only */
+int    fake_incoming_at_bind(unsigned long ip); /* calls as we bind */
+void   fake_hang_accept(void);       /* the next accept never completes */
+void   fake_late_accept_error(int hung); /* ... and may still fail, later */
+void   fake_fail_bind(void);                 /* the next OTBind fails */
+int    fake_opens(void);                     /* endpoints ever opened */
+int    fake_unbound(void);                   /* open ones left unbound */
+void   fake_udp_error(int port);             /* ICMP error: T_UDERR */
+void   fake_godata_during_flow_err(int c);   /* T_GODATA before OTSnd returns */
+
+#endif

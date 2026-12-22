@@ -7,6 +7,11 @@
  * Threading model: PeerTalk is NOT thread-safe. All PT_* functions
  * must be called from a single thread (the main loop). Do not call
  * PT_Poll(), PT_Send(), or callback registration from different threads.
+ *
+ * Do not call PT_Poll() from inside a callback. PT_Shutdown() may be
+ * called from one: it takes effect when the PT_ call that ran the
+ * callback returns, so do not use ctx afterwards, and do not quit the
+ * application from inside that same callback.
  */
 
 #ifndef PEERTALK_H
@@ -88,6 +93,11 @@ typedef void (*PT_ErrorCallback)(
 /* Lifecycle (2)                                                       */
 /* ------------------------------------------------------------------ */
 
+/* An empty name (here or in PT_SetName) is replaced with "peer". */
+/* On MacTCP and Open Transport, call PT_Shutdown on every way out of the
+   application once PT_Init has succeeded, ExitToShell included: streams and
+   endpoints left open keep calling into memory that is gone. There is no
+   exit handler to do it for you. */
 PT_Status PT_Init(PT_Context **ctx, const char *name);
 void      PT_Shutdown(PT_Context *ctx);
 
@@ -102,6 +112,10 @@ void      PT_StopDiscovery(PT_Context *ctx);
 /* Connections (5)                                                     */
 /* ------------------------------------------------------------------ */
 
+/* PT_Disconnect and PT_DisconnectAll do not block. What is queued, then a
+   goodbye, is sent in the background by later PT_Poll calls, for up to 8 s.
+   PT_Shutdown is abortive, so after a disconnect keep calling PT_Poll for a
+   moment (half a second on a healthy LAN) before shutting down. */
 PT_Status PT_Connect(PT_Context *ctx, PT_Peer *peer);
 void      PT_Disconnect(PT_Context *ctx, PT_Peer *peer);
 void      PT_DisconnectAll(PT_Context *ctx);
@@ -122,8 +136,9 @@ int       PT_ShouldInitiate(const PT_Context *ctx, const PT_Peer *peer);
    connection open to every peer it has discovered, without the app calling
    PT_Connect at all: each poll it dials any discovered-but-unconnected peer
    for which this node is the designated initiator (PT_ShouldInitiate), and
-   re-dials after a drop. Because every pair is dialed from exactly one side,
-   the simultaneous-connect race cannot arise, and the mesh self-heals.
+   re-dials after a drop. So a pair does not race, and the mesh self-heals.
+   If no link has come after 10 s the higher IP dials as well, in case the
+   lower one cannot reach it (a firewall that refuses inbound TCP).
 
    This is the topology layer any full-mesh LAN app needs (the app decides
    WHEN to play and WHO is who; PeerTalk decides who is connected to whom).
@@ -137,6 +152,12 @@ void      PT_EnableAutoMesh(PT_Context *ctx, int enable);
 /* ------------------------------------------------------------------ */
 /* Messaging (3)                                                       */
 /* ------------------------------------------------------------------ */
+
+/* The largest reliable message, the same between any two peers: a 4 MB
+   Mac has to be able to receive it. PT_Send and PT_Broadcast refuse a
+   longer one with PT_ERR_NO_ROOM and queue nothing. Fast messages are
+   limited to 1400 bytes. */
+#define PT_MAX_MESSAGE_SIZE 4096
 
 void      PT_RegisterMessage(PT_Context *ctx, unsigned char type,
                              PT_Transport transport);
@@ -188,7 +209,9 @@ PT_Status PT_SetName(PT_Context *ctx, const char *name);
 int              PT_GetPeerCount(const PT_Context *ctx);
 PT_Peer         *PT_GetPeer(PT_Context *ctx, int index);
 const char      *PT_PeerName(const PT_Peer *peer);
-const char      *PT_PeerAddress(const PT_Peer *peer);   /* static buf, valid until next call */
+/* PT_PeerAddress returns the peer's own string: it lasts as long as the
+   peer. PT_LocalAddress uses one static buffer. */
+const char      *PT_PeerAddress(const PT_Peer *peer);
 const char      *PT_LocalAddress(const PT_Context *ctx); /* static buf, valid until next call */
 PT_Status        PT_SendUDPBroadcast(PT_Context *ctx, unsigned short port,
                                      const void *data, size_t len);

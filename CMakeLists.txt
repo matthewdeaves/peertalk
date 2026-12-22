@@ -34,7 +34,7 @@ if(NOT TARGET clog)
         message(STATUS "Fetching clog from GitHub")
         FetchContent_Declare(clog
             GIT_REPOSITORY https://github.com/matthewdeaves/clog.git
-            GIT_TAG        main
+            GIT_TAG        v1.5.0
             GIT_SHALLOW    TRUE
         )
         set(CLOG_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -55,10 +55,12 @@ if(PT_PLATFORM STREQUAL "POSIX")
     set(PLATFORM_SOURCES src/platform/posix/pt_posix.c)
     set(PLATFORM_DEFINE PT_PLATFORM_POSIX)
 elseif(PT_PLATFORM STREQUAL "MACTCP")
-    set(PLATFORM_SOURCES src/platform/mactcp/pt_mactcp.c)
+    set(PLATFORM_SOURCES src/platform/mactcp/pt_mactcp.c
+                         src/platform/mac/pt_mac_system.c)
     set(PLATFORM_DEFINE PT_PLATFORM_MACTCP)
 elseif(PT_PLATFORM STREQUAL "OT")
-    set(PLATFORM_SOURCES src/platform/opentransport/pt_ot.c)
+    set(PLATFORM_SOURCES src/platform/opentransport/pt_ot.c
+                         src/platform/mac/pt_mac_system.c)
     set(PLATFORM_DEFINE PT_PLATFORM_OT)
 else()
     message(FATAL_ERROR "Unknown PT_PLATFORM: ${PT_PLATFORM}")
@@ -73,7 +75,7 @@ target_compile_definitions(peertalk PRIVATE ${PLATFORM_DEFINE})
 # C standard and warnings
 if(PT_PLATFORM STREQUAL "POSIX")
     set_target_properties(peertalk PROPERTIES C_STANDARD 90)
-    target_compile_options(peertalk PRIVATE -Wall -Wextra)
+    target_compile_options(peertalk PRIVATE -Wall -Wextra -Wdeclaration-after-statement)
 endif()
 
 # Retro68: suppress warnings that Classic Mac headers trigger
@@ -117,21 +119,31 @@ if(PT_PLATFORM STREQUAL "OT")
 endif()
 
 # Test and demo applications (skip when used as a subdirectory)
-if(NOT PEERTALK_BUILD_TESTS)
+# The release source package has no tests/ directory.
+if(NOT PEERTALK_BUILD_TESTS OR NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests")
     return()
 endif()
 
 # POSIX test executables
 if(PT_PLATFORM STREQUAL "POSIX")
-    set(TEST_APPS test_fast test_reliable test_chat test_lifecycle test_multi test_mesh test_seam)
+    set(TEST_APPS test_fast test_reliable test_chat test_lifecycle test_multi test_mesh net_node)
     foreach(TEST_APP ${TEST_APPS})
         add_executable(${TEST_APP} tests/${TEST_APP}.c)
         target_include_directories(${TEST_APP} PRIVATE include tests)
         target_compile_definitions(${TEST_APP} PRIVATE ${PLATFORM_DEFINE})
         set_target_properties(${TEST_APP} PROPERTIES C_STANDARD 11)
-        target_compile_options(${TEST_APP} PRIVATE -Wall -Wextra)
+        target_compile_options(${TEST_APP} PRIVATE -Wall -Wextra -Wdeclaration-after-statement)
         target_link_libraries(${TEST_APP} PRIVATE peertalk clog)
     endforeach()
+
+    # White-box tests: their own build of the library, on ports of their own.
+    add_executable(test_seam tests/test_seam.c ${CORE_SOURCES} ${PLATFORM_SOURCES})
+    target_include_directories(test_seam PRIVATE include src/core tests)
+    target_compile_definitions(test_seam PRIVATE ${PLATFORM_DEFINE})
+    set_target_properties(test_seam PROPERTIES C_STANDARD 11)
+    target_compile_options(test_seam PRIVATE -Wall -Wextra
+        -include ${CMAKE_CURRENT_SOURCE_DIR}/tests/seam_ports.h)
+    target_link_libraries(test_seam PRIVATE clog)
 
     # Minimal clog test (no peertalk dependency)
     add_executable(test_clog_minimal tests/test_clog_minimal.c)

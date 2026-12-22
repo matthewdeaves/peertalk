@@ -36,6 +36,11 @@ variableScope
 missingInclude
 missingIncludeSystem
 
+# --- Backend operations have fixed signatures -----------------------------
+# A PT_PlatformOps member takes what the vtable says, whether or not one
+# backend's implementation writes through it.
+constParameterCallback
+
 # --- Informational only ---------------------------------------------------
 checkersReport
 # Not every suppression id matches in every per-platform pass.

@@ -38,7 +38,7 @@ plus `tests/test_seam.c` which can now verify it without hardware.
 | Backend | Code | Hardware test |
 |---------|------|---------------|
 | POSIX (`pt_posix.c`) | done | PASS (gate suite) |
-| MacTCP (`pt_mactcp.c`) | done | **PASS on real Mac (.213)** — lifecycle, chat, reliable, fast, multi |
+| MacTCP (`pt_mactcp.c`) | done | **PASS on real Mac (PPC MacTCP Mac)** — lifecycle, chat, reliable, fast, multi |
 | OT (`pt_ot.c`) | done, builds clean PPC + 68k | **NOT YET RUN** ← this handoff |
 
 The seam unit test (`build/test_seam`, 23 checks, all PASS) already proves
@@ -56,7 +56,7 @@ This mirrors exactly the MacTCP procedure that passed on 2026-06-29.
 ### 1. Register the OT Mac in the MCP
 
 The `classic-mac-hardware` MCP reads `machines.json`. The MacTCP Mac is
-registered as id `mactcp` (10.188.1.213). Add the OT Mac similarly, e.g.
+registered as id `mactcp` (192.0.2.213). Add the OT Mac similarly, e.g.
 id `ot` / its IP, platform PPC. Then confirm:
 
 ```
@@ -110,7 +110,7 @@ execute_binary(machine="ot", platform="ppc",
 Then read the capture — both sides are in one file, tagged `[name@ip]`:
 
 ```bash
-grep '10.188.1.102' /tmp/mac_run.log    # the OT Mac's own lines; verdict = *** PASS ***
+grep '192.0.2.102' /tmp/mac_run.log    # the OT Mac's own lines; verdict = *** PASS ***
 ```
 
 (For FTP machines you can still `download_file(..., "PT_test_lifecycle")`

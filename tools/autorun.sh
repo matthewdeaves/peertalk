@@ -265,10 +265,20 @@ get_machine_status() {
     local machines=""
     local p6400_ftp p6400_la p6200_ftp p6200_la macse_la
     local p6400_caps p6200_caps
+    local p6400_ip p6200_ip macse_ip
 
-    # Performa 6400 (10.188.1.102) — FTP 21, LaunchAPPL 1984
-    p6400_ftp="$(check_machine 10.188.1.102 21)"
-    p6400_la="$(check_machine 10.188.1.102 1984)"
+    # Test machine addresses: environment, or the untracked tools/autorun.local.
+    # The defaults are documentation addresses, so unset machines show OFFLINE.
+    if [ -f tools/autorun.local ]; then
+        . tools/autorun.local
+    fi
+    p6400_ip="${PT_P6400_IP:-192.0.2.102}"
+    p6200_ip="${PT_P6200_IP:-192.0.2.213}"
+    macse_ip="${PT_MACSE_IP:-192.0.2.55}"
+
+    # Performa 6400 — FTP 21, LaunchAPPL 1984
+    p6400_ftp="$(check_machine "$p6400_ip" 21)"
+    p6400_la="$(check_machine "$p6400_ip" 1984)"
     if [ "$p6400_ftp" = "reachable" ] || [ "$p6400_la" = "reachable" ]; then
         p6400_caps=""
         [ "$p6400_ftp" = "reachable" ] && p6400_caps="FTP"
@@ -278,9 +288,9 @@ get_machine_status() {
         machines="${machines}- performa6400 (PPC/OT): OFFLINE\n"
     fi
 
-    # Performa 6200 (10.188.1.213) — FTP 21, LaunchAPPL 1984
-    p6200_ftp="$(check_machine 10.188.1.213 21)"
-    p6200_la="$(check_machine 10.188.1.213 1984)"
+    # Performa 6200 — FTP 21, LaunchAPPL 1984
+    p6200_ftp="$(check_machine "$p6200_ip" 21)"
+    p6200_la="$(check_machine "$p6200_ip" 1984)"
     if [ "$p6200_ftp" = "reachable" ] || [ "$p6200_la" = "reachable" ]; then
         p6200_caps=""
         [ "$p6200_ftp" = "reachable" ] && p6200_caps="FTP"
@@ -290,8 +300,8 @@ get_machine_status() {
         machines="${machines}- performa6200 (PPC/MacTCP): OFFLINE\n"
     fi
 
-    # Mac SE (10.188.1.55) — LaunchAPPL 1984 only (no FTP)
-    macse_la="$(check_machine 10.188.1.55 1984)"
+    # Mac SE — LaunchAPPL 1984 only (no FTP)
+    macse_la="$(check_machine "$macse_ip" 1984)"
     if [ "$macse_la" = "reachable" ]; then
         machines="${machines}- macse (68k/MacTCP): ONLINE (LaunchAPPL only, no FTP)\n"
     else

@@ -11,8 +11,9 @@
 #              (default: test_lifecycle)
 #   seconds    per-peer run cap (default: 25)
 #
-# Requires: docker, the pt-spike image (build-essential + cmake on ubuntu:24.04),
-#           and a one-time in-container build into build-docker/.
+# Requires: docker and a local image with bash, cmake and gcc, named by
+#           PT_IMAGE (default pt-dev); README.md, "Several peers on one Linux
+#           host", shows how to make one.
 # Exit code: 0 if BOTH peers print "*** PASS ***", else 1.
 set -u
 
@@ -20,14 +21,14 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 CLOG="${CLOG_DIR:-$HOME/clog}"
 TEST="${1:-test_lifecycle}"
 SECS="${2:-25}"
-IMG="pt-spike"
+IMG="${PT_IMAGE:-pt-dev}"
 NET="ptnet"
 
 mounts=(-v "$REPO":/workspace -v "$CLOG":/clog)
 
 # Ensure image exists
 if ! docker image inspect "$IMG" >/dev/null 2>&1; then
-  echo "ERROR: image '$IMG' missing. Build it from an ubuntu:24.04 + build-essential + cmake Dockerfile." >&2
+  echo "ERROR: no Docker image '$IMG'. Make one as README.md shows, or set PT_IMAGE." >&2
   exit 2
 fi
 

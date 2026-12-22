@@ -1,0 +1,99 @@
+#include "mac_types.h"
+#include "fake.h"
+
+#include <stdlib.h>
+
+unsigned long fake_ticks = 6000;
+long          fake_free_mem = 2500000L;
+int           fake_blocked = 0;
+long          fake_allocated = 0;
+int           fake_fail_alloc = 0;
+int           fake_fail_create = 0;
+int           fake_fail_udp = 0;
+long          fake_sys_allocated = 0;
+int           fake_no_sys_heap = 0;
+int           fake_fail_init = 0;
+unsigned long fake_local_ip = 0x0A000002UL;
+
+void (*fake_tick_hook)(void);
+unsigned long TickCount(void)
+{
+    if (fake_tick_hook) fake_tick_hook();
+    return fake_ticks;
+}
+long FreeMem(void) { return fake_free_mem; }
+void MaxApplZone(void) {}
+void MoreMasters(void) {}
+
+Ptr NewPtrClear(Size n)
+{
+    long *p;
+    if (fake_fail_alloc && !--fake_fail_alloc) return NULL;
+    p = (long *)calloc(1, (size_t)n + sizeof(long) * 2);
+    if (!p) return NULL;
+    p[0] = n;
+    fake_allocated += n;
+    return (Ptr)(p + 2);
+}
+
+#define NSYS 8
+static struct { char *p; long n; } s_sys[NSYS];
+
+Ptr NewPtrSysClear(Size n)
+{
+    int i;
+    if (fake_no_sys_heap) return NULL;
+    for (i = 0; i < NSYS && s_sys[i].p; i++) {}
+    if (i == NSYS) return NULL;
+    s_sys[i].p = (char *)calloc(1, (size_t)n);
+    s_sys[i].n = n;
+    fake_sys_allocated += n;
+    return (Ptr)s_sys[i].p;
+}
+
+int fake_in_sys_heap(const void *p, size_t n)
+{
+    int i;
+    const char *c = (const char *)p;
+    for (i = 0; i < NSYS; i++) {
+        if (s_sys[i].p && c >= s_sys[i].p && c + n <= s_sys[i].p + s_sys[i].n)
+            return 1;
+    }
+    return 0;
+}
+
+void SystemTask(void) {}
+
+static void (*s_round_hook)(void);
+
+void fake_round_window(void)
+{
+    void (*fn)(void) = s_round_hook;
+    s_round_hook = NULL;
+    if (fn) fn();
+}
+
+void fake_at_round_window(void (*fn)(void)) { s_round_hook = fn; }
+
+void DisposePtr(Ptr p)
+{
+    long *h;
+    int i;
+    for (i = 0; i < NSYS; i++) {
+        if (s_sys[i].p != (char *)p) continue;
+        fake_sys_allocated -= s_sys[i].n;
+        free(s_sys[i].p);
+        s_sys[i].p = NULL;
+        return;
+    }
+    h = (long *)(void *)p - 2;
+    fake_allocated -= h[0];
+    free(h);
+}
+
+OSErr Gestalt(unsigned long selector, long *response)
+{
+    (void)selector;
+    *response = 0;
+    return noErr;
+}

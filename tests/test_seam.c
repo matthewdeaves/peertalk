@@ -16,6 +16,8 @@
  * core entry points and the context/peer structs.
  */
 
+#define _DEFAULT_SOURCE 1
+
 #include "peertalk.h"
 #include "clog.h"
 #include "../src/core/pt_internal.h"
@@ -24,10 +26,13 @@
 #include <stdlib.h>   /* malloc, free */
 #include <string.h>
 #include <unistd.h>   /* dup, close -- real fd for the no-room test */
+#include <poll.h>
 #include <arpa/inet.h>   /* htonl */
 #include <sys/socket.h>  /* socketpair -- real stream for the POSIX send test */
 #include <errno.h>
 #include <sys/select.h>  /* FD_SETSIZE */
+#include <sys/time.h>  /* gettimeofday */
+#include <time.h>
 #include <sys/resource.h> /* setrlimit -- allow fds beyond FD_SETSIZE */
 #include <fcntl.h>    /* fcntl(F_GETFD) -- probe whether an fd is still open */
 
@@ -61,9 +66,10 @@ static int                 g_disconnect_calls;   /* backend tcp_disconnect */
 static int                 g_connect_calls;       /* backend tcp_connect */
 static int                 g_errors;              /* on_error fired count */
 static int                 g_tcp_sends;           /* mock tcp_send call count */
-static int                 g_tcp_send_fail_at;    /* 1-based call to fail at; 0=never */
+static int                 g_tcp_send_fail;       /* mock link is broken */
+static long                g_tcp_window = -1;     /* bytes it still takes */
 static size_t              g_tcp_last_frame_len;  /* len passed to last tcp_send */
-static unsigned char       g_tcp_last_frame[8];   /* first bytes (header) of it */
+static unsigned char       g_tcp_last_frame[128];   /* first bytes (header) of it */
 static int                 g_discovered;          /* on_peer_discovered count */
 static int                 g_lost;                /* on_peer_lost count */
 static int                 g_udp_broadcasts;      /* mock udp_broadcast calls */
@@ -137,7 +143,8 @@ static void reset_recorders(void)
     g_connect_calls = 0;
     g_errors = 0;
     g_tcp_sends = 0;
-    g_tcp_send_fail_at = 0;
+    g_tcp_send_fail = 0;
+    g_tcp_window = -1;
     g_tcp_last_frame_len = 0;
     memset(g_tcp_last_frame, 0, sizeof(g_tcp_last_frame));
     g_discovered = 0;
@@ -166,7 +173,9 @@ static PT_Peer_Internal *fresh_peer(PT_PeerState state)
 
     p->in_use = 1;
     p->state = state;
-    p->connect_start = (state == PT_PEER_CONNECTED) ? 0 : 1;
+    /* a dial only just begun, unless connected */
+    p->connect_start = (state == PT_PEER_CONNECTED) ? 0 :
+                       g_ctx->current_time ? g_ctx->current_time : 1;
     p->tcp_recv_len = 0;
     p->reassembly_total = 0;
     p->reassembly_received = 0;
@@ -197,6 +206,8 @@ static void reset_all_peers(void)
         p->name[0] = '\0';
         p->last_seen = 0;
         p->connect_start = 0;
+        p->txq_holder = NULL;
+        p->dial_held = 0;
         p->tcp_recv_len = 0;
         p->reassembly_total = 0;
         p->reassembly_received = 0;
@@ -355,21 +366,22 @@ static PT_Status mock_udp_send(PT_Context_Internal *c,
                                unsigned short p, const void *d, size_t l)
 { (void)c; (void)pe; (void)p; (void)d; (void)l; return PT_OK; }
 
-/* Counts calls and captures each frame's header so tests can assert what
-   was sent (keepalive frames, chunk seq/total).  Set g_tcp_send_fail_at to
-   a 1-based call index to make that call (and any after it) fail -- used to
-   test send-error propagation and chunked-send abort. */
-static PT_Status mock_tcp_send(PT_Context_Internal *c, PT_Peer_Internal *pe,
-                               const void *d, size_t l)
+/* Counts calls and captures the bytes of the last one so tests can assert
+   what was sent (keepalive frames, chunk seq/total).  g_tcp_window limits
+   how much is taken (-1 = all); g_tcp_send_fail makes the link broken. */
+static long mock_tcp_send(PT_Context_Internal *c, PT_Peer_Internal *pe,
+                          const void *d, size_t l)
 {
-    size_t n = l < sizeof(g_tcp_last_frame) ? l : sizeof(g_tcp_last_frame);
+    size_t n;
     (void)c; (void)pe;
     g_tcp_sends++;
+    if (g_tcp_send_fail) return -1;
+    if (g_tcp_window >= 0 && (long)l > g_tcp_window) l = (size_t)g_tcp_window;
+    if (g_tcp_window >= 0) g_tcp_window -= (long)l;
+    n = l < sizeof(g_tcp_last_frame) ? l : sizeof(g_tcp_last_frame);
     g_tcp_last_frame_len = l;
     memcpy(g_tcp_last_frame, d, n);
-    if (g_tcp_send_fail_at != 0 && g_tcp_sends >= g_tcp_send_fail_at)
-        return PT_ERR_SEND_FAILED;
-    return PT_OK;
+    return (long)l;
 }
 
 static void mock_tcp_disconnect(PT_Context_Internal *c, PT_Peer_Internal *pe)
@@ -491,9 +503,10 @@ static void test_tiebreak_swap_outbound_for_incoming(void)
     CHECK(g_disconnect_calls == 1, "old outbound transport closed");
     CHECK(p->platform_peer.tcp_fd == 42, "incoming socket adopted");
     CHECK(p->inbound == 1, "peer now marked inbound");
-    CHECK(p->state == PT_PEER_CONNECTED, "still CONNECTED (no flap)");
-    CHECK(g_connected == 0, "on_connected NOT re-fired");
-    CHECK(g_disconnected == 0, "on_disconnected NOT fired");
+    CHECK(p->state == PT_PEER_CONNECTED, "CONNECTED on the new link");
+    /* anything queued on the old link is gone, so the app must hear of it */
+    CHECK(g_disconnected == 1, "loss of the old link reported");
+    CHECK(g_connected == 1, "new link reported");
 
     /* Fabricated fds are not real sockets -- clear so PT_Shutdown's
        disconnect sweep does not close() an unrelated descriptor. */
@@ -904,6 +917,62 @@ static void test_auto_mesh_sweep(void)
     g_ctx->local_ip = 0;
 }
 
+/* The higher IP accepts but cannot be dialled (its firewall): after a
+   grace period it dials, and the lower takes that over its stuck dial. */
+static void test_auto_mesh_fallback(void)
+{
+    PT_PlatformOps *saved;
+    PT_PlatformPeer incoming;
+    PT_Peer_Internal *p;
+    unsigned long t;
+
+    printf("[auto_mesh_fallback]\n");
+    reset_all_peers();
+    reset_recorders();
+    saved = install_mock_ops();
+    memset(&incoming, 0, sizeof(incoming));
+    incoming.tcp_fd = 42;
+
+    g_ctx->local_ip = 0x0A000002UL;
+    p = fresh_peer(PT_PEER_DISCOVERED);
+    p->ip_addr = 0x0A000001UL;                  /* lower: it should dial */
+    p->connect_start = 0;
+    g_ctx->peer_count = 1;
+    g_ctx->auto_mesh = 1;
+    for (t = 100; t < 100 + PT_MESH_FALLBACK; t += PT_MESH_RETRY_INTERVAL) {
+        g_ctx->current_time = t;
+        pt_mesh_dial_sweep(g_ctx);
+    }
+    CHECK(g_connect_calls == 0, "lower IP is given its turn first");
+    g_ctx->current_time = t;
+    pt_mesh_dial_sweep(g_ctx);
+    CHECK(g_connect_calls == 1, "higher IP dials when nothing came");
+
+    p->connect_start = 0;                       /* that failed too */
+    p->state = PT_PEER_DISCONNECTED;
+    g_ctx->current_time = t + PT_MESH_RETRY_INTERVAL;
+    pt_mesh_dial_sweep(g_ctx);
+    CHECK(g_connect_calls == 1, "and waits again before the next");
+    g_ctx->auto_mesh = 0;
+
+    /* the lower side, its own dial pending */
+    g_ctx->local_ip = 0x0A000001UL;
+    p = fresh_peer(PT_PEER_DISCOVERED);
+    p->ip_addr = 0x0A000002UL;
+    p->connect_start = 200;
+    g_ctx->current_time = 200 + PT_DIAL_STUCK - 1;
+    CHECK(pt_handle_incoming_connection(g_ctx, p->ip_addr, &incoming) == NULL,
+          "a young dial still wins the tie");
+    g_ctx->current_time = 200 + PT_DIAL_STUCK;
+    CHECK(pt_handle_incoming_connection(g_ctx, p->ip_addr, &incoming) == p &&
+          p->state == PT_PEER_CONNECTED && p->connect_start == 0,
+          "a stuck dial gives way to theirs");
+
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+    g_ctx->local_ip = 0;
+}
+
 /* ------------------------------------------------------------------ */
 /* TCP frame parsing / reassembly (pt_messaging_process_tcp_data)       */
 /*                                                                      */
@@ -1078,7 +1147,8 @@ static void test_chunk_total_one(void)
 }
 
 /* A chunk whose offset+payload exceeds the reassembly buffer must fire
-   PT_ERR_NO_ROOM and abort reassembly -- never overrun the buffer. */
+   PT_ERR_NO_ROOM and drop that message only -- never overrun the buffer,
+   and never drop the link (the app would redial and be sent it again). */
 static void test_chunk_oversize_rejected(void)
 {
     static const unsigned char C0[12] = {
@@ -1103,8 +1173,43 @@ static void test_chunk_oversize_rejected(void)
     CHECK(g_last_error == PT_ERR_NO_ROOM, "error code is NO_ROOM");
     CHECK(g_messages == 0, "no message delivered");
     CHECK(p->reassembly_total == 0, "reassembly aborted");
+    CHECK(p->state == PT_PEER_CONNECTED, "link kept");
 
     p->reassembly_buf_size = saved_size;
+    stage_bytes(p, MSG_HI, sizeof(MSG_HI));
+    pt_messaging_process_tcp_data(g_ctx, p);
+    CHECK(g_messages == 1, "the next message still arrives");
+}
+
+/* One size limit for every peer: what PT_Send takes, any peer can receive. */
+static void test_message_size_limit(void)
+{
+    static unsigned char big[PT_MAX_MESSAGE_SIZE + 1];
+    PT_Peer_Internal *p;
+    PT_PlatformOps *saved;
+    int i;
+
+    printf("[message_size_limit]\n");
+    saved = install_mock_ops();
+    reset_all_peers();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    g_ctx->peer_count = 1;
+    g_ctx->message_types[MSG_TYPE] = PT_RELIABLE;
+    reset_recorders();
+
+    CHECK(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, big,
+                  PT_MAX_MESSAGE_SIZE + 1) == PT_ERR_NO_ROOM,
+          "one byte too many is refused");
+    CHECK(g_tcp_sends == 0 && p->txq_len == 0, "nothing queued");
+    CHECK(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, big,
+                  PT_MAX_MESSAGE_SIZE) == PT_OK, "the limit itself is sent");
+    for (i = 0; i < g_ctx->max_peers; i++)
+        if (g_ctx->peers[i].reassembly_buf_size != PT_MAX_MESSAGE_SIZE) break;
+    CHECK(i == g_ctx->max_peers, "every peer can take exactly that");
+    CHECK(p->state == PT_PEER_CONNECTED, "link unaffected");
+
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
 }
 
 /* Chunk reassembly must accept only the next expected chunk of the SAME
@@ -1387,8 +1492,7 @@ static void test_discovery_leave(void)
 }
 
 /* A LEAVE for a peer that still owns a transport must not just free the
-   slot: a CONNECTED peer is disconnected (on_disconnected, ERROR -- a
-   graceless close, see PT_Shutdown) and a mid-dial peer has its dial
+   slot: a CONNECTED peer is disconnected (on_disconnected, QUIT) and a mid-dial peer has its dial
    released.  Otherwise the socket/endpoint leaks and the app never hears
    the connection end. */
 static void test_discovery_leave_connected(void)
@@ -1413,7 +1517,7 @@ static void test_discovery_leave_connected(void)
     pt_discovery_receive(g_ctx, pkt, len, 0x0A000009UL);
     CHECK(g_disconnect_calls == 1, "transport released on leave");
     CHECK(g_disconnected == 1, "on_disconnected fired");
-    CHECK(g_last_reason == PT_DISCONNECT_ERROR, "reason is ERROR");
+    CHECK(g_last_reason == PT_QUIT, "reason is QUIT: it said it was leaving");
     CHECK(g_lost == 1, "on_peer_lost fired");
     CHECK(strcmp(g_order, "X") == 0, "disconnect reported before peer_lost");
     CHECK(p->in_use == 0 && g_ctx->peer_count == 0, "slot freed");
@@ -1648,6 +1752,7 @@ static void ip_view(unsigned long local, unsigned long remote, int *init,
     p->inbound = 0;
     p->platform_peer.tcp_fd = 7;
     g_ctx->peer_count = 1;
+    p->last_tcp_activity = g_ctx->current_time; /* a live link */
     *init = PT_ShouldInitiate((PT_Context *)g_ctx, (PT_Peer *)p) ? 1 : 0;
     *rself = PT_GetPeerRank((PT_Context *)g_ctx, NULL);
     *rpeer = PT_GetPeerRank((PT_Context *)g_ctx, (PT_Peer *)p);
@@ -1762,32 +1867,75 @@ static void test_alloc_peer_exhaustion(void)
 /* Timeout sweeps (driven by setting ctx->current_time directly)        */
 /* ------------------------------------------------------------------ */
 
-static void test_reassembly_timeout(void)
+/* A stall the link survives (under 8 s) must not cost the message: over a
+   stream there is nothing to give up on while the link is alive. */
+static void test_stall_keeps_message(void)
 {
-    PT_Peer_Internal *stale, *fresh;
-    printf("[reassembly_timeout]\n");
+    static const unsigned char C0[12] = {
+        0x00, 0x04, MSG_TYPE, PT_CHUNK_FLAG, 0x00, 0x00, 0x00, 0x02,
+        'A', 'A', 'A', 'A' };
+    static const unsigned char C1[12] = {
+        0x00, 0x04, MSG_TYPE, PT_CHUNK_FLAG, 0x00, 0x01, 0x00, 0x02,
+        'B', 'B', 'B', 'B' };
+    PT_PlatformOps *saved;
+    PT_Peer_Internal *p;
 
+    printf("[stall_keeps_message]\n");
+    saved = install_mock_ops();
     reset_all_peers();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    reset_recorders();
+    PT_Poll((PT_Context *)g_ctx);
+    g_ctx->current_time -= PT_TCP_TIMEOUT - 1;
+    stage_bytes(p, C0, sizeof(C0));
+    pt_messaging_process_tcp_data(g_ctx, p);
 
-    stale = &g_ctx->peers[0];
-    stale->in_use = 1;
-    stale->reassembly_total = 2;
-    stale->reassembly_received = 1;
-    stale->reassembly_timer = 100;
+    p->last_tcp_activity = p->last_tcp_send = g_ctx->current_time + 2;
+    g_script_n = g_script_cursor = 0;
+    PT_Poll((PT_Context *)g_ctx);
+    stage_bytes(p, C1, sizeof(C1));
+    pt_messaging_process_tcp_data(g_ctx, p);
+    CHECK(g_messages == 1, "delivered after a 7 s stall");
 
-    fresh = &g_ctx->peers[1];
-    fresh->in_use = 1;
-    fresh->reassembly_total = 2;
-    fresh->reassembly_received = 1;
-    fresh->reassembly_timer = 104;
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
 
-    g_ctx->current_time = 100 + PT_REASSEMBLY_TIMEOUT; /* 105 */
-    pt_messaging_check_reassembly_timeouts(g_ctx);
+/* Discovery is often stopped once a game starts, so nobody has been heard
+   from for minutes: a dropped peer still gets redialled. */
+static void test_redial_after_quiet_discovery(void)
+{
+    PT_PlatformOps *saved;
+    PT_Peer_Internal *p;
 
-    CHECK(stale->reassembly_total == 0, "stale reassembly aborted");
-    CHECK(stale->reassembly_received == 0, "stale received cleared");
-    CHECK(fresh->reassembly_total == 2, "recent reassembly untouched");
+    printf("[redial_after_quiet_discovery]\n");
+    saved = install_mock_ops();
+    reset_all_peers();
+    reset_recorders();
+    g_ctx->local_ip = 0x0A000001UL;
+    p = fresh_peer(PT_PEER_CONNECTED);
+    p->ip_addr = 0x0A000002UL;
+    g_ctx->peer_count = 1;
+    g_ctx->discovery_listening = 1;
+    g_ctx->auto_mesh = 1;
+    g_ctx->mesh_dial_timer = 0;
+    g_ctx->current_time = 1000;
+    p->last_seen = 1000 - 10 * PT_DISCOVERY_TIMEOUT;
 
+    pt_handle_peer_disconnect(g_ctx, p, PT_TIMEOUT);
+    pt_discovery_check_timeouts(g_ctx);
+    CHECK(p->in_use && g_lost == 0, "not dropped from the list at once");
+    pt_mesh_dial_sweep(g_ctx);
+    CHECK(g_connect_calls == 1, "redialled");
+
+    p->connect_start = 0;
+    g_ctx->current_time += PT_DISCOVERY_TIMEOUT;
+    pt_discovery_check_timeouts(g_ctx);
+    CHECK(!p->in_use && g_lost == 1, "lost if it stays unheard of");
+
+    g_ctx->auto_mesh = 0;
+    g_ctx->discovery_listening = 0;
+    g_ctx->platform_ops = saved;
     reset_all_peers();
 }
 
@@ -1829,7 +1977,7 @@ static void test_discovery_timeout(void)
 /* Per-peer timeout sweep (pt_check_peer_timeouts, extracted from       */
 /* PT_Poll so it is reachable without a real backend).  Each branch is  */
 /* driven by hand-setting ctx->current_time relative to the peer's      */
-/* timers, exactly as PT_Poll does after pt_get_time().                 */
+/* timers, exactly as PT_Poll does after pt_platform_time().                 */
 /* ------------------------------------------------------------------ */
 
 static void test_peer_timeouts(void)
@@ -1913,43 +2061,34 @@ static void test_peer_timeouts(void)
 /* POSIX backend: partial TCP send                                      */
 /* ------------------------------------------------------------------ */
 
-/* If send() stalls part-way through a frame the wire holds a truncated
-   frame; any later frame would be mis-parsed by the receiver.  The backend
-   must fail the connection (the partner sees EOF) rather than return an
-   error and leave the stream open to desync. */
-static void test_posix_partial_send_fails_connection(void)
+/* A send() that stalls part-way reports how far it got, so the core can
+   resume there; a broken socket reports -1.  Neither may leave the core
+   guessing where the stream stands. */
+static void test_posix_partial_send_reports_count(void)
 {
     static unsigned char big[1 << 20];
-    unsigned char sink[65536];
     PT_Peer_Internal *p = fresh_peer(PT_PEER_CONNECTED);
     PT_PlatformOps *posix = posix_get_ops();
     int sv[2];
-    ssize_t n;
-    PT_Status st;
-    int saw_eof = 0, i;
+    long took;
 
-    printf("[posix_partial_send_fails_connection]\n");
+    printf("[posix_partial_send_reports_count]\n");
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) {
         CHECK(0, "socketpair");
         return;
     }
     fcntl(sv[0], F_SETFL, fcntl(sv[0], F_GETFL, 0) | O_NONBLOCK);
-    fcntl(sv[1], F_SETFL, fcntl(sv[1], F_GETFL, 0) | O_NONBLOCK);
     p->platform_peer.tcp_fd = sv[0];
 
-    st = posix->tcp_send(g_ctx, p, big, sizeof(big));
-    CHECK(st == PT_ERR_SEND_FAILED, "oversized send reports failure");
-
-    /* Drain what made it onto the wire, then look for EOF. */
-    for (i = 0; i < 1000 && !saw_eof; i++) {
-        n = recv(sv[1], sink, sizeof(sink), 0);
-        if (n == 0) saw_eof = 1;
-        else if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) break;
-    }
-    CHECK(saw_eof, "partner sees EOF (connection failed, not left desynced)");
+    took = posix->tcp_send(g_ctx, p, big, sizeof(big));
+    CHECK(took > 0 && took < (long)sizeof(big), "partial count returned");
+    took = posix->tcp_send(g_ctx, p, big, sizeof(big));
+    CHECK(took == 0, "full buffer takes nothing");
+    close(sv[1]);
+    took = posix->tcp_send(g_ctx, p, big, sizeof(big));
+    CHECK(took == -1, "broken link reported");
 
     close(sv[0]);
-    close(sv[1]);
     p->platform_peer.tcp_fd = -1;
 }
 
@@ -2082,16 +2221,6 @@ static void test_clock_step_back(void)
     CHECK(g_tcp_sends == 0, "peer sweep: no spurious keepalive");
     CHECK(g_disconnected == 0, "peer sweep: no spurious inactivity timeout");
 
-    /* reassembly timeout */
-    reset_all_peers();
-    p = &g_ctx->peers[0];
-    p->in_use = 1;
-    p->reassembly_total = 2; p->reassembly_received = 1;
-    p->reassembly_timer = 1000;
-    g_ctx->current_time = 990;
-    pt_messaging_check_reassembly_timeouts(g_ctx);
-    CHECK(p->reassembly_total == 2, "reassembly: not aborted on clock step");
-
     /* auto-mesh timer armed in the future must re-arm, not stall */
     reset_all_peers();
     reset_recorders();
@@ -2200,18 +2329,6 @@ static void test_clock_step_back_recovers(void)
     CHECK(g_lost == 1 && p->in_use == 0, "step back: silent peer still lost");
     g_ctx->discovery_listening = 0;
 
-    /* reassembly: stalled message is still aborted */
-    reset_all_peers();
-    p = &g_ctx->peers[0];
-    p->in_use = 1;
-    p->reassembly_total = 2; p->reassembly_received = 1;
-    p->reassembly_timer = 1000;
-    g_ctx->current_time = 900;
-    pt_messaging_check_reassembly_timeouts(g_ctx);
-    g_ctx->current_time = 900 + PT_REASSEMBLY_TIMEOUT;
-    pt_messaging_check_reassembly_timeouts(g_ctx);
-    CHECK(p->reassembly_total == 0, "step back: stalled reassembly aborted");
-
     g_ctx->platform_ops = saved;
     reset_all_peers();
 }
@@ -2240,45 +2357,55 @@ static void test_send_error_paths(void)
     g_ctx->message_types[TCP_TYPE] = PT_RELIABLE;
     orig_size = g_ctx->peers[0].tcp_send_size;
 
-    /* --- single-frame send failure propagates, timer untouched --- */
+    /* --- broken link propagates, timer untouched, peer reported --- */
     reset_all_peers();
     reset_recorders();
     p = &g_ctx->peers[0];
     p->in_use = 1;
     p->state = PT_PEER_CONNECTED;
+    pt_peer_reset_rx(p);
     p->last_tcp_send = 5;
-    g_tcp_send_fail_at = 1;             /* first (only) send fails */
+    g_tcp_send_fail = 1;
     st = PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, TCP_TYPE, "hi", 2);
-    CHECK(st == PT_ERR_SEND_FAILED, "single send: failure propagated");
-    CHECK(g_tcp_sends == 1, "single send: exactly one attempt");
+    CHECK(st == PT_ERR_SEND_FAILED, "broken link: failure propagated");
+    CHECK(g_tcp_sends == 1, "broken link: exactly one attempt");
     CHECK(p->last_tcp_send == 5,
-          "single send: last_tcp_send NOT advanced on failure");
+          "broken link: last_tcp_send NOT advanced on failure");
+    PT_Poll((PT_Context *)g_ctx);
+    CHECK(p->state == PT_PEER_DISCONNECTED && g_disconnected == 1,
+          "broken link: peer reported disconnected");
 
-    /* --- chunked send aborts at the failing chunk --- */
+    /* --- a transport that takes part is offered the rest, in order --- */
     reset_all_peers();
     reset_recorders();
     p = &g_ctx->peers[0];
     p->in_use = 1;
     p->state = PT_PEER_CONNECTED;
+    pt_peer_reset_rx(p);
+    g_tcp_window = 3;
+    st = PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, TCP_TYPE, big, 10);
+    CHECK(st == PT_OK, "partial: accepted");
+    CHECK(p->txq_len == 11, "partial: remainder queued");
+    g_tcp_window = -1;
+    pt_txq_flush(g_ctx, p);
+    CHECK(p->txq_len == 0 && g_tcp_last_frame_len == 11 &&
+          g_tcp_last_frame[0] == 0, "partial: remainder sent");
+
+    /* --- chunked send: all chunks queued, CHUNK flag + total set --- */
+    reset_all_peers();
+    reset_recorders();
+    p = &g_ctx->peers[0];
+    p->in_use = 1;
+    p->state = PT_PEER_CONNECTED;
+    pt_peer_reset_rx(p);
     p->tcp_send_size = 20;             /* max_chunk_payload = 12 -> 3 chunks/30B */
-    g_tcp_send_fail_at = 2;            /* second chunk fails */
-    st = PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, TCP_TYPE, big, 30);
-    CHECK(st == PT_ERR_SEND_FAILED, "chunked: failure propagated");
-    CHECK(g_tcp_sends == 2, "chunked: aborted at failing chunk (no 3rd send)");
-
-    /* --- chunked send success: all chunks sent, CHUNK flag + total set --- */
-    reset_all_peers();
-    reset_recorders();
-    p = &g_ctx->peers[0];
-    p->in_use = 1;
-    p->state = PT_PEER_CONNECTED;
-    p->tcp_send_size = 20;
     st = PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, TCP_TYPE, big, 30);
     CHECK(st == PT_OK, "chunked ok: PT_Send succeeded");
-    CHECK(g_tcp_sends == 3, "chunked ok: 3 chunks for 30 bytes @ 12/chunk");
-    CHECK((g_tcp_last_frame[3] & PT_CHUNK_FLAG) != 0,
+    CHECK(g_tcp_last_frame_len == 3 * PT_TCP_CHUNK_HEADER + 30,
+          "chunked ok: 3 chunks for 30 bytes @ 12/chunk");
+    CHECK((g_tcp_last_frame[43] & PT_CHUNK_FLAG) != 0,
           "chunked ok: last frame carries the CHUNK flag");
-    CHECK(g_tcp_last_frame[7] == 3, "chunked ok: total-chunks field == 3");
+    CHECK(g_tcp_last_frame[47] == 3, "chunked ok: total-chunks field == 3");
 
     g_ctx->peers[0].tcp_send_size = orig_size;
     g_ctx->message_types[TCP_TYPE] = PT_FAST;
@@ -2290,6 +2417,905 @@ static void test_send_error_paths(void)
 /* main                                                                */
 /* ------------------------------------------------------------------ */
 
+/* A host with two interfaces must ignore its own broadcasts from either
+   and judge dial direction by the address facing the peer. */
+static void test_multi_homed(void)
+{
+    unsigned char pkt[PT_DISCOVERY_MAX];
+    PT_Peer_Internal *p;
+    unsigned long first = inet_addr("10.0.0.5");
+    unsigned long second = inet_addr("192.168.7.5");
+    unsigned long peer_ip = inet_addr("192.168.7.3");
+    int saved_count = g_ctx->own_count;
+    int len;
+
+    printf("[multi_homed]\n");
+    reset_all_peers();
+    g_ctx->local_ip = first;
+    g_ctx->own_ip[0] = first;
+    g_ctx->own_mask[0] = inet_addr("255.255.255.0");
+    g_ctx->own_ip[1] = second;
+    g_ctx->own_mask[1] = inet_addr("255.255.255.0");
+    g_ctx->own_count = 2;
+
+    memcpy(pkt, "PTLK", 4);
+    pkt[4] = 2;
+    pkt[5] = 0;
+    memcpy(pkt + 6, "me", 3);
+    len = 9;
+    pt_discovery_receive(g_ctx, pkt, (size_t)len, second);
+    CHECK(PT_GetPeerCount((PT_Context *)g_ctx) == 0,
+          "own second address ignored");
+
+    p = fresh_peer(PT_PEER_CONNECTED);
+    p->ip_addr = peer_ip;
+    CHECK(PT_ShouldInitiate((PT_Context *)g_ctx, (PT_Peer *)p) == 0,
+          "dial direction uses the address on the peer's subnet");
+    CHECK(PT_GetPeerRank((PT_Context *)g_ctx, NULL) == 1,
+          "rank uses it too");
+
+    g_ctx->own_count = saved_count;
+    reset_all_peers();
+}
+
+/* The same address connecting again after silence is a restarted peer, not
+   a duplicate. */
+static void test_restarted_peer(void)
+{
+    PT_PlatformOps *saved;
+    PT_PlatformPeer incoming;
+    PT_Peer_Internal *p;
+
+    printf("[restarted_peer]\n");
+    reset_all_peers();
+    reset_recorders();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    p->ip_addr = inet_addr("10.0.0.9");
+    p->inbound = 1;
+    p->platform_peer.tcp_fd = 7;
+    p->last_tcp_activity = 100;
+    g_ctx->peer_count = 1;
+    g_ctx->current_time = 100 + PT_KEEPALIVE_INTERVAL + 2;
+    saved = install_mock_ops();
+    memset(&incoming, 0, sizeof(incoming));
+    incoming.tcp_fd = 42;
+    CHECK(pt_handle_incoming_connection(g_ctx, p->ip_addr, &incoming) == p,
+          "new connection adopted");
+    g_ctx->platform_ops = saved;
+    CHECK(g_disconnected == 1 && g_disconnect_calls == 1,
+          "old one reported and closed");
+    CHECK(p->state == PT_PEER_CONNECTED && p->platform_peer.tcp_fd == 42,
+          "connected on the new transport");
+    reset_all_peers();
+}
+
+/* Started before the network was up (or the address changed): the next
+   discovery broadcast learns the current addresses. */
+static void test_own_address_refresh(void)
+{
+    unsigned long stale = inet_addr("203.0.113.9");
+    unsigned long saved = g_ctx->local_ip;
+
+    printf("[own_address_refresh]\n");
+    reset_all_peers();
+    g_ctx->local_ip = stale;
+    pt_discovery_broadcast(g_ctx);
+    CHECK(g_ctx->local_ip != stale, "local address follows the host");
+    g_ctx->local_ip = saved;
+}
+
+/* A slot that turns out to be ourselves is removed. */
+static void test_self_slot_removed(void)
+{
+    PT_PlatformOps *saved;
+    PT_Peer_Internal *p;
+
+    printf("[self_slot_removed]\n");
+    reset_all_peers();
+    reset_recorders();
+    p = fresh_peer(PT_PEER_DISCOVERED);
+    p->connect_start = 0;
+    p->ip_addr = g_ctx->local_ip;
+    g_ctx->peer_count = 1;
+    saved = install_mock_ops();
+    pt_discovery_broadcast(g_ctx);
+    g_ctx->platform_ops = saved;
+    CHECK(!p->in_use && g_lost == 1, "our own slot is dropped and reported");
+    reset_all_peers();
+}
+
+/* The wall clock jumping forward must not drop quiet links.  This time()
+   overrides the C library's for the whole program. */
+static time_t g_wall_jump = 0;
+
+time_t time(time_t *out)
+{
+    struct timeval tv;
+    time_t t;
+    gettimeofday(&tv, NULL);
+    t = tv.tv_sec + g_wall_jump;
+    if (out) *out = t;
+    return t;
+}
+
+static void test_wall_clock_jump(void)
+{
+    PT_PlatformOps *saved;
+    PT_Peer_Internal *p;
+
+    printf("[wall_clock_jump]\n");
+    reset_all_peers();
+    saved = install_mock_ops();
+    g_script_n = g_script_cursor = 0;
+    PT_Poll((PT_Context *)g_ctx);
+    reset_recorders();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    p->ip_addr = inet_addr("10.0.0.9");
+    p->last_tcp_activity = g_ctx->current_time;
+    p->last_tcp_send = g_ctx->current_time;
+    p->last_seen = g_ctx->current_time;
+    g_ctx->peer_count = 1;
+    g_wall_jump = 3600;
+    PT_Poll((PT_Context *)g_ctx);
+    g_wall_jump = 0;
+    CHECK(p->state == PT_PEER_CONNECTED && g_disconnected == 0,
+          "link kept across a clock step");
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+static int send_loopback(unsigned short port, const void *d, size_t len)
+{
+    struct sockaddr_in to;
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    int ok;
+    memset(&to, 0, sizeof(to));
+    to.sin_family = AF_INET;
+    to.sin_port = htons(port);
+    to.sin_addr.s_addr = inet_addr("127.0.0.1");
+    ok = sendto(fd, d, len, 0, (struct sockaddr *)&to, sizeof(to)) >= 0;
+    close(fd);
+    return ok;
+}
+
+/* Waits are on the condition, bounded: nothing here depends on how fast the
+   host is. */
+#define WAIT_MS 5000
+
+static unsigned long now_ms(void)
+{
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return (unsigned long)tv.tv_sec * 1000UL + (unsigned long)tv.tv_usec / 1000;
+}
+
+static int wait_fd(int fd, short events, int ms)
+{
+    struct pollfd p;
+    p.fd = fd;
+    p.events = events;
+    return poll(&p, 1, ms) > 0;
+}
+
+static void poll_posix_round(void)
+{
+    PT_Event ev;
+    int guard = 0;
+    while (guard++ < 100 && g_ctx->platform_ops->next_event(g_ctx, &ev)) {}
+}
+
+/* One poll must not spend the whole frame on a flood of datagrams. */
+static void test_udp_drain_bounded(void)
+{
+    unsigned char msg[8];
+    PT_Peer_Internal *p;
+    unsigned long saved_local = g_ctx->local_ip;
+    int saved_own = g_ctx->own_count, i, first;
+
+    printf("[udp_drain_bounded]\n");
+    reset_all_peers();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    p->ip_addr = inet_addr("127.0.0.1");
+    g_ctx->peer_count = 1;
+    g_ctx->message_types[MSG_TYPE] = PT_FAST;
+    poll_posix_round();
+    reset_recorders();
+    msg[0] = 0; msg[1] = 1; msg[2] = MSG_TYPE; msg[3] = 0; msg[4] = 'x';
+    for (i = 0; i < 100; i++) send_loopback(PT_UDP_MSG_PORT, msg, 5);
+    poll_posix_round();
+    first = g_messages;
+    CHECK(first > 0 && first <= 32, "one poll takes a bounded number");
+    for (i = 0; i < 5; i++) poll_posix_round();
+    CHECK(g_messages == 100, "the rest follow");
+
+    g_ctx->message_types[MSG_TYPE] = PT_RELIABLE;
+    g_ctx->local_ip = saved_local;
+    g_ctx->own_count = saved_own;
+    reset_all_peers();
+}
+
+/* A peer dropped and another dialled onto the same fd number must not be
+   read as connected from the events select() saw for the old one. */
+static void test_reused_fd(void)
+{
+    PT_Peer_Internal *a = &g_ctx->peers[0], *b = &g_ctx->peers[1];
+    int one[2], two[2], fd;
+    PT_Event ev;
+
+    printf("[reused_fd]\n");
+    reset_all_peers();
+    poll_posix_round();
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, one) != 0 ||
+        socketpair(AF_UNIX, SOCK_STREAM, 0, two) != 0) return;
+    fresh_peer(PT_PEER_CONNECTED);
+    a->platform_peer.tcp_fd = one[0];
+    CHECK(write(one[1], "x", 1) == 1, "data waiting");
+    *b = *b; /* b dials */
+    b->in_use = 1;
+    b->state = PT_PEER_DISCOVERED;
+    b->connect_start = 1;
+    b->platform_peer.tcp_fd = two[0];
+    CHECK(g_ctx->platform_ops->next_event(g_ctx, &ev) && ev.peer == a,
+          "first event is the other peer's");
+    fd = two[0];
+    g_ctx->platform_ops->tcp_disconnect(g_ctx, b);
+    b->platform_peer.tcp_fd = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(b->platform_peer.tcp_fd == fd, "number reused");
+    CHECK(!g_ctx->platform_ops->next_event(g_ctx, &ev),
+          "nothing known yet about the new socket");
+    close(b->platform_peer.tcp_fd);
+    close(one[0]); close(one[1]); close(two[1]);
+    a->platform_peer.tcp_fd = b->platform_peer.tcp_fd = -1;
+    reset_all_peers();
+}
+
+/* A connected TCP pair on loopback with small buffers: sv[0] is ours. */
+static int tcp_pair(int sv[2])
+{
+    struct sockaddr_in a;
+    socklen_t len = sizeof(a);
+    int small = 4096, i;
+    int l = socket(AF_INET, SOCK_STREAM, 0);
+
+    memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = inet_addr("127.0.0.1");
+    if (l < 0 || bind(l, (struct sockaddr *)&a, sizeof(a)) != 0 ||
+        listen(l, 1) != 0 ||
+        getsockname(l, (struct sockaddr *)&a, &len) != 0) return -1;
+    sv[0] = socket(AF_INET, SOCK_STREAM, 0);
+    setsockopt(sv[0], SOL_SOCKET, SO_SNDBUF, &small, sizeof(small));
+    setsockopt(l, SOL_SOCKET, SO_RCVBUF, &small, sizeof(small));
+    if (connect(sv[0], (struct sockaddr *)&a, sizeof(a)) != 0) return -1;
+    sv[1] = accept(l, NULL, NULL);
+    close(l);
+    for (i = 0; i < 2; i++) {
+        fcntl(sv[i], F_SETFL, fcntl(sv[i], F_GETFL, 0) | O_NONBLOCK);
+    }
+    return sv[1] < 0 ? -1 : 0;
+}
+
+/* What the far end receives: keeps the last 10 bytes and the total. */
+typedef struct {
+    unsigned char tail[10];
+    size_t total;
+    int end;        /* 1 orderly end of stream, -1 reset, 0 still open */
+} FarEnd;
+
+static void far_read(int fd, FarEnd *f)
+{
+    unsigned char b[2048];
+    ssize_t n, i;
+
+    while (!f->end) {
+        n = read(fd, b, sizeof(b));
+        if (n == 0) f->end = 1;
+        else if (n < 0) {
+            if (errno != EAGAIN && errno != EWOULDBLOCK) f->end = -1;
+            return;
+        }
+        for (i = 0; i < n; i++) {
+            memmove(f->tail, f->tail + 1, sizeof(f->tail) - 1);
+            f->tail[sizeof(f->tail) - 1] = b[i];
+        }
+        if (n > 0) f->total += (size_t)n;
+    }
+}
+
+static void pump(int fd, FarEnd *f)
+{
+    unsigned long end = now_ms() + WAIT_MS;
+    while (!f->end && now_ms() < end) {
+        poll_posix_round();
+        far_read(fd, f);
+        wait_fd(fd, POLLIN, 1);
+    }
+}
+
+static PT_Peer_Internal *connected_on(int fd)
+{
+    PT_Peer_Internal *p;
+
+    reset_all_peers();
+    poll_posix_round();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    p->txq_head = p->txq_len = 0;
+    p->tx_failed = 0;
+    p->platform_peer.tcp_fd = fd;
+    g_ctx->peer_count = 1;
+    reset_recorders();
+    return p;
+}
+
+static void bye(PT_Peer_Internal *p)
+{
+    PT_Disconnect((PT_Context *)g_ctx, (PT_Peer *)p);
+}
+
+/* PT_Disconnect on a full socket: the queue and the goodbye still arrive. */
+static void test_posix_parting_full_socket(void)
+{
+    static unsigned char junk[4096];
+    int sv[2];
+    size_t filled = 0;
+    ssize_t n;
+    FarEnd f;
+    PT_Peer_Internal *p;
+
+    printf("[posix_parting_full_socket]\n");
+    if (tcp_pair(sv) != 0) { CHECK(0, "tcp pair"); return; }
+    while ((n = write(sv[0], junk, sizeof(junk))) > 0) filled += (size_t)n;
+    p = connected_on(sv[0]);
+    CHECK(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, "hi", 2)
+          == PT_OK, "queued behind a full socket");
+    bye(p);
+    CHECK(p->platform_peer.tcp_fd == -1, "the slot lets go at once");
+    memset(&f, 0, sizeof(f));
+    pump(sv[1], &f);
+    CHECK(f.total == filled + sizeof(MSG_HI) + sizeof(GOODBYE),
+          "every queued byte arrives");
+    CHECK(memcmp(f.tail, MSG_HI, 6) == 0 &&
+          memcmp(f.tail + 6, GOODBYE, 4) == 0, "message, then goodbye");
+    CHECK(f.end == 1, "then an orderly end");
+    close(sv[1]);
+    reset_all_peers();
+}
+
+/* Unread inbound data at close must not reset the goodbye away. */
+static void test_posix_parting_unread_input(void)
+{
+    int sv[2];
+    FarEnd f;
+    PT_Peer_Internal *p;
+
+    printf("[posix_parting_unread_input]\n");
+    if (tcp_pair(sv) != 0) { CHECK(0, "tcp pair"); return; }
+    p = connected_on(sv[0]);
+    CHECK(write(sv[1], "unread", 6) == 6, "data on its way to us");
+    CHECK(wait_fd(sv[0], POLLIN, WAIT_MS), "and here");
+    bye(p);
+    memset(&f, 0, sizeof(f));
+    pump(sv[1], &f);
+    CHECK(f.total == sizeof(GOODBYE) && f.end == 1,
+          "goodbye and an orderly end, no reset");
+    close(sv[1]);
+    reset_all_peers();
+}
+
+/* Full to the last byte, so not even a goodbye fits.  A 4 KB write can
+   fail with room left, and the stack may move data along after a moment. */
+static void fill_socket(int fd)
+{
+    static unsigned char junk[4096];
+    size_t n;
+    int pass, took = 1;
+
+    for (pass = 0; pass < 50 && took; pass++) {
+        took = 0;
+        for (n = sizeof(junk); n > 0; n /= 2) {
+            while (write(fd, junk, n) > 0) took = 1;
+        }
+        wait_fd(fd, POLLOUT, 2);    /* until it moved some along */
+    }
+}
+
+/* A new link from the same peer takes the queue's memory.  A background
+   close still draining it must stop, even if the new link is gone again
+   before the next poll. */
+static void test_posix_parting_queue_reused(void)
+{
+    static char old[64], fresh[64];
+    static unsigned char wire[65536];
+    int sv[2], sw[2];
+    unsigned long deadline;
+    size_t got = 0;
+    ssize_t n;
+    PT_Peer_Internal *p;
+    PT_PlatformPeer incoming;
+
+    printf("[posix_parting_queue_reused]\n");
+    if (tcp_pair(sv) != 0 || tcp_pair(sw) != 0) { CHECK(0, "tcp pair"); return; }
+    fill_socket(sv[0]);
+    p = connected_on(sv[0]);
+    p->ip_addr = inet_addr("127.0.0.1");
+    memset(old, 'O', sizeof(old));
+    memset(fresh, 'N', sizeof(fresh));
+    PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, old, sizeof(old));
+    bye(p);
+
+    /* the peer dials in again; its link fails at once */
+    fill_socket(sw[0]);
+    memset(&incoming, 0, sizeof(incoming));
+    incoming.tcp_fd = sw[0];
+    pt_handle_incoming_connection(g_ctx, p->ip_addr, &incoming);
+    PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, fresh, sizeof(fresh));
+    p->tx_failed = 1;
+    bye(p);
+
+    deadline = now_ms() + WAIT_MS;
+    do {                                /* to the old link's end */
+        poll_posix_round();
+        while ((n = read(sv[1], wire, sizeof(wire))) > 0) {
+            ssize_t k;
+            for (k = 0; k < n; k++) got += wire[k] == 'N';
+        }
+        wait_fd(sv[1], POLLIN, 1);
+    } while (n < 0 && errno == EAGAIN && now_ms() < deadline);
+    CHECK(got == 0, "no byte of the new link's queue on the old one");
+    close(sv[1]);
+    close(sw[1]);
+    reset_all_peers();
+}
+
+/* Dropping a dial leaves the slot's background close alone. */
+static void test_posix_parting_dial_cancelled(void)
+{
+    int sv[2], sw[2];
+    PT_Peer_Internal *p;
+
+    printf("[posix_parting_dial_cancelled]\n");
+    if (tcp_pair(sv) != 0 || tcp_pair(sw) != 0) { CHECK(0, "tcp pair"); return; }
+    fill_socket(sv[0]);
+    p = connected_on(sv[0]);
+    bye(p);
+    p->platform_peer.tcp_fd = sw[0];          /* a dial under way */
+    g_ctx->platform_ops->tcp_disconnect(g_ctx, p);
+    CHECK(fcntl(sv[0], F_GETFD) != -1, "the old close is still open");
+    close(sv[1]);
+    close(sw[1]);
+    reset_all_peers();
+}
+
+/* The background close gives up after PT_TCP_TIMEOUT, or when the slot's
+   queue memory is needed by a new link. */
+static void parting_gives_up(int by_time)
+{
+    int sv[2];
+    FarEnd f;
+    PT_Peer_Internal *p;
+
+    if (tcp_pair(sv) != 0) { CHECK(0, "tcp pair"); return; }
+    fill_socket(sv[0]);
+    p = connected_on(sv[0]);
+    bye(p);
+    poll_posix_round();
+    if (by_time) g_ctx->current_time += PT_TCP_TIMEOUT + 1;
+    else p->txq_holder = NULL;          /* as a new incoming link does */
+    poll_posix_round();
+    CHECK(fcntl(sv[0], F_GETFD) == -1, by_time ? "closed after 8 s"
+                                  : "closed when the slot is reused");
+    memset(&f, 0, sizeof(f));
+    pump(sv[1], &f);
+    CHECK(f.end != 0, "far end learns of it");
+    close(sv[1]);
+    reset_all_peers();
+}
+
+static void test_posix_parting_gives_up(void)
+{
+    printf("[posix_parting_gives_up]\n");
+    parting_gives_up(1);
+    parting_gives_up(0);
+}
+
+static int g_left_fd;
+
+static void on_conn_leave(PT_Peer *peer, void *ud)
+{
+    (void)ud;
+    g_left_fd = ((PT_Peer_Internal *)peer)->platform_peer.tcp_fd;
+    PT_Disconnect((PT_Context *)g_ctx, peer);
+}
+
+/* PT_Disconnect from on_connected on an accepted link is a goodbye too. */
+static void test_posix_leave_on_accept(void)
+{
+    struct sockaddr_in sa;
+    FarEnd f;
+    int client;
+    unsigned long deadline;
+
+    printf("[posix_leave_on_accept]\n");
+    reset_all_peers();
+    reset_recorders();
+    if (g_ctx->platform_ops->tcp_listen(g_ctx) != PT_OK) {
+        CHECK(0, "tcp_listen");
+        return;
+    }
+    client = socket(AF_INET, SOCK_STREAM, 0);
+    memset(&sa, 0, sizeof(sa));
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons(PT_TCP_PORT);
+    sa.sin_addr.s_addr = htonl(0x7F000001UL);
+    CHECK(connect(client, (struct sockaddr *)&sa, sizeof(sa)) == 0, "a caller");
+    fcntl(client, F_SETFL, fcntl(client, F_GETFL, 0) | O_NONBLOCK);
+
+    PT_OnConnected((PT_Context *)g_ctx, on_conn_leave, NULL);
+    g_left_fd = -1;
+    deadline = now_ms() + WAIT_MS;
+    while (g_left_fd < 0 && now_ms() < deadline) {
+        poll_posix_round();
+        wait_fd(client, POLLIN, 1);
+    }
+    CHECK(g_left_fd >= 0 && fcntl(g_left_fd, F_GETFD) != -1,
+          "the socket stays with the background close");
+    memset(&f, 0, sizeof(f));
+    pump(client, &f);
+    PT_OnConnected((PT_Context *)g_ctx, on_conn, NULL);
+    CHECK(f.total == sizeof(GOODBYE) && f.end == 1,
+          "it gets the goodbye and an orderly end");
+    close(client);
+    reset_all_peers();
+}
+
+/* A peer's leave and its link's end arrive together: it quit. */
+static void leave_then_end(int reset)
+{
+    unsigned char pkt[PT_DISCOVERY_MAX];
+    struct sockaddr_in from, to;
+    struct linger now = {1, 0};
+    int tcp, udp;
+    unsigned long deadline;
+    size_t len;
+
+    reset_all_peers();
+    reset_recorders();
+    memset(&from, 0, sizeof(from));
+    from.sin_family = AF_INET;
+    from.sin_addr.s_addr = inet_addr("127.0.0.2");
+    to = from;
+    to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    tcp = socket(AF_INET, SOCK_STREAM, 0);
+    udp = socket(AF_INET, SOCK_DGRAM, 0);
+    if (bind(tcp, (struct sockaddr *)&from, sizeof(from)) != 0 ||
+        bind(udp, (struct sockaddr *)&from, sizeof(from)) != 0) {
+        printf("  skip: no 127.0.0.2 on this host\n");
+    } else {
+        to.sin_port = htons(PT_TCP_PORT);
+        CHECK(connect(tcp, (struct sockaddr *)&to, sizeof(to)) == 0, "a caller");
+        deadline = now_ms() + WAIT_MS;
+        while (g_ctx->peer_count == 0 && now_ms() < deadline) {
+            PT_Poll((PT_Context *)g_ctx);
+            wait_fd(tcp, POLLIN, 1);
+        }
+        len = build_discovery(pkt, PT_WIRE_VERSION, PT_DISCOVERY_FLAG_LEAVE,
+                              "Bob");
+        to.sin_port = htons(PT_DISCOVERY_PORT);
+        sendto(udp, pkt, len, 0, (struct sockaddr *)&to, sizeof(to));
+        if (reset) setsockopt(tcp, SOL_SOCKET, SO_LINGER, &now, sizeof(now));
+        close(tcp);
+        tcp = -1;
+        deadline = now_ms() + WAIT_MS;
+        while (g_disconnected == 0 && now_ms() < deadline) {
+            PT_Poll((PT_Context *)g_ctx);
+            wait_fd(udp, POLLIN, 1);
+        }
+        CHECK(g_disconnected == 1 && g_last_reason == PT_QUIT,
+              reset ? "leave then reset is a quit"
+                    : "leave then close is a quit");
+    }
+    if (tcp >= 0) close(tcp);
+    close(udp);
+    reset_all_peers();
+}
+
+static void test_posix_leave_then_end(void)
+{
+    unsigned long local_ip = g_ctx->local_ip;
+    int own = g_ctx->own_count;
+
+    printf("[posix_leave_then_end]\n");
+    if (PT_StartDiscovery((PT_Context *)g_ctx) != PT_OK) {
+        CHECK(0, "discovery");
+        return;
+    }
+    PT_StopDiscovery((PT_Context *)g_ctx);      /* listen, do not send */
+    leave_then_end(0);
+    leave_then_end(1);
+    g_ctx->discovery_listening = 0;
+    g_ctx->local_ip = local_ip;
+    g_ctx->own_count = own;
+}
+
+/* A non-blocking socket call is not supposed to be interrupted, so the
+   signal is faked: this recv() takes precedence over the library's. */
+static int g_eintr;
+
+ssize_t recv(int fd, void *buf, size_t len, int flags)
+{
+    if (g_eintr > 0) {
+        g_eintr--;
+        errno = EINTR;
+        return -1;
+    }
+    return recvfrom(fd, buf, len, flags, NULL, NULL);
+}
+
+static void test_posix_interrupted_recv(void)
+{
+    int sv[2], i, closed = 0;
+    PT_Event ev;
+    PT_Peer_Internal *p;
+    static const unsigned char wire[] = {0, 2, MSG_TYPE, 0, 'h', 'i'};
+
+    printf("[posix_interrupted_recv]\n");
+    if (tcp_pair(sv) != 0) { CHECK(0, "tcp pair"); return; }
+    p = connected_on(sv[0]);
+    CHECK(write(sv[1], wire, sizeof(wire)) == (ssize_t)sizeof(wire), "data");
+    CHECK(wait_fd(sv[0], POLLIN, WAIT_MS), "arrived");
+    g_eintr = 1;
+    for (i = 0; i < 20; i++) {
+        if (!g_ctx->platform_ops->next_event(g_ctx, &ev)) continue;
+        closed += ev.type == PT_EVT_CLOSED;
+    }
+    CHECK(g_eintr == 0, "the interruption happened");
+    CHECK(closed == 0, "not reported as a closed link");
+    CHECK(p->tcp_recv_len == sizeof(wire),
+          "the data is read on a later round, not a close");
+    close(sv[1]);
+    reset_all_peers();
+}
+
+/* A log sink that forwards to PT_DebugSend must not reach the network once
+   the backend is shut down. */
+static PT_Context *g_sink_ctx;
+static int g_sends_after_shutdown, g_is_shut;
+
+static PT_Status count_broadcast(PT_Context_Internal *c, unsigned short p,
+                                 const void *d, size_t l)
+{
+    (void)c; (void)p; (void)d; (void)l;
+    if (g_is_shut) g_sends_after_shutdown++;
+    return PT_OK;
+}
+
+static void logging_shutdown(PT_Context_Internal *c)
+{
+    (void)c;
+    g_is_shut = 1;
+    CLOG_WARN("streams released");
+}
+
+static void debug_sink(const char *msg, int len, void *u)
+{
+    (void)u;
+    PT_DebugSend(g_sink_ctx, msg, (size_t)len);
+}
+
+/* A TCP caller that never announces must not hold its slot for ever. */
+static void test_unannounced_times_out(void)
+{
+    PT_PlatformOps *saved;
+    PT_PlatformPeer incoming;
+    PT_Peer_Internal *p;
+    int listening = g_ctx->discovery_listening;
+
+    printf("[unannounced_times_out]\n");
+    reset_all_peers();
+    saved = install_mock_ops();
+    g_ctx->current_time = 1000;
+    g_ctx->discovery_listening = 1;
+    memset(&incoming, 0, sizeof(incoming));
+    incoming.tcp_fd = -1;
+    p = pt_handle_incoming_connection(g_ctx, inet_addr("10.0.0.77"),
+                                      &incoming);
+    CHECK(p != NULL, "accepted");
+    if (p) {
+        pt_handle_peer_disconnect(g_ctx, p, PT_DISCONNECT_ERROR);
+        g_ctx->current_time = 1000 + PT_DISCOVERY_TIMEOUT + 1;
+        pt_discovery_check_timeouts(g_ctx);
+        CHECK(!p->in_use, "nameless slot freed");
+    }
+    g_ctx->discovery_listening = listening;
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+/* An empty name could not be announced; a default is used. */
+static void test_empty_name(void)
+{
+    char saved[PT_NAME_MAX + 1];
+
+    printf("[empty_name]\n");
+    strcpy(saved, g_ctx->name);
+    CHECK(PT_SetName((PT_Context *)g_ctx, "") == PT_OK, "accepted");
+    CHECK(strcmp(g_ctx->name, "peer") == 0, "default name used");
+    PT_SetName((PT_Context *)g_ctx, saved);
+}
+
+/* The block holds each peer's struct and the buffers it uses, end to end,
+   and nothing else.  POSIX sends straight from the queue. */
+static void test_memory_accounted(void)
+{
+    const PT_Peer_Internal *p = g_ctx->peers;
+    const unsigned char *end =
+        (const unsigned char *)(p + g_ctx->max_peers);
+    int i, ok = (const unsigned char *)p == g_ctx->memory_block;
+
+    printf("[memory_accounted]\n");
+    for (i = 0; i < g_ctx->max_peers; i++, p++) {
+        ok = ok && p->tcp_send_buf == NULL && p->tcp_recv_buf == end;
+        end += p->tcp_recv_size;
+        ok = ok && p->reassembly_buf == end;
+        end += p->reassembly_buf_size;
+        ok = ok && p->txq == end;
+        end += p->txq_size;
+    }
+    CHECK(ok, "no padding, no unused buffer");
+    CHECK(end == g_ctx->memory_block + g_ctx->memory_size, "block fully used");
+}
+
+/* Shuts the context down, so it runs last. */
+static void test_shutdown_log_sink(PT_Context *pub)
+{
+    static PT_PlatformOps ops;
+    PT_PlatformOps *real = g_ctx->platform_ops;
+
+    printf("[shutdown_log_sink]\n");
+    reset_all_peers();
+    real->shutdown(g_ctx);
+    memset(&ops, 0, sizeof(ops));
+    ops.udp_broadcast = count_broadcast;
+    ops.shutdown = logging_shutdown;
+    ops.tcp_disconnect = mock_tcp_disconnect;
+    g_ctx->platform_ops = &ops;
+    PT_EnableDebugBroadcast(pub, 0);
+    g_sink_ctx = pub;
+    g_is_shut = g_sends_after_shutdown = 0;
+    clog_set_network_sink(debug_sink, NULL);
+    PT_Shutdown(pub);
+    clog_set_network_sink(NULL, NULL);
+    CHECK(g_sends_after_shutdown == 0, "no send through released streams");
+}
+
+/* ------------------------------------------------------------------ */
+/* Misuse that is cheap to refuse                                       */
+/* ------------------------------------------------------------------ */
+
+static void test_misuse(void)
+{
+    PT_PlatformOps *saved;
+    PT_Peer_Internal *p;
+
+    printf("[misuse]\n");
+    saved = install_mock_ops();
+    reset_all_peers();
+    reset_recorders();
+    p = fresh_peer(PT_PEER_DISCOVERED);
+    p->connect_start = 0;
+    p->in_use = 0;
+    CHECK(PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p) ==
+          PT_ERR_INVALID_ARG && g_connect_calls == 0,
+          "no dial from a freed slot");
+
+    p = fresh_peer(PT_PEER_CONNECTED);
+    CHECK(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p,
+                  PT_MSG_TYPE_GOODBYE, "x", 1) == PT_ERR_INVALID_ARG &&
+          PT_Send((PT_Context *)g_ctx, (PT_Peer *)p,
+                  PT_MSG_TYPE_KEEPALIVE, "x", 1) == PT_ERR_INVALID_ARG &&
+          PT_Broadcast((PT_Context *)g_ctx, PT_MSG_TYPE_GOODBYE,
+                       "x", 1) != PT_OK && g_tcp_sends == 0,
+          "the library's own message types are not sent for the app");
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+static int g_shutdowns, g_shutdowns_in_callback;
+static void (*g_real_shutdown)(PT_Context_Internal *);
+
+static void counting_shutdown(PT_Context_Internal *ctx)
+{
+    g_shutdowns++;
+    g_real_shutdown(ctx);
+}
+
+static void shut_down_from_disc(PT_Peer *peer, PT_DisconnectReason r, void *ud)
+{
+    (void)peer; (void)r;
+    PT_Shutdown((PT_Context *)ud);
+    g_shutdowns_in_callback = g_shutdowns;
+}
+
+static void shut_down_from_msg(PT_Peer *peer, const void *d, size_t n,
+                               void *ud)
+{
+    (void)peer; (void)d; (void)n;
+    g_messages++;
+    PT_Shutdown((PT_Context *)ud);
+    g_shutdowns_in_callback = g_shutdowns;
+}
+
+/* PT_Shutdown inside a callback must not free what the library is still
+   using: it takes effect as the call that ran the callback returns. */
+static void test_shutdown_inside_callback(int from_poll)
+{
+    static PT_PlatformOps ops;
+    static const unsigned char TWO[12] = {
+        0x00, 0x02, MSG_TYPE, 0x00, 'h', 'i',
+        0x00, 0x02, MSG_TYPE, 0x00, 'h', 'o' };
+    PT_Context *pub;
+    PT_Peer_Internal *p;
+
+    printf("[shutdown_inside_callback %d]\n", from_poll);
+    if (PT_Init(&pub, "seam-test") != PT_OK) { CHECK(0, "init"); return; }
+    g_ctx = (PT_Context_Internal *)pub;
+    g_real_shutdown = g_ctx->platform_ops->shutdown;
+    ops = *g_ctx->platform_ops;
+    ops.shutdown = counting_shutdown;
+    ops.tcp_disconnect = mock_tcp_disconnect;
+    ops.tcp_send = mock_tcp_send;
+    ops.next_event = mock_next_event;
+    g_ctx->platform_ops = &ops;
+    reset_recorders();
+    g_shutdowns = 0;
+    g_shutdowns_in_callback = -1;
+
+    p = fresh_peer(PT_PEER_CONNECTED);
+    g_ctx->peer_count = 1;
+    if (from_poll) {
+        PT_OnMessage(pub, MSG_TYPE, shut_down_from_msg, pub);
+        g_script[0].type = PT_EVT_DATA;
+        g_script[0].peer = p;
+        g_script[0].bytes = TWO;
+        g_script[0].len = sizeof(TWO);
+        g_script_n = 1;
+        g_script_cursor = 0;
+        PT_Poll(pub);
+        CHECK(g_messages == 1, "nothing delivered after the shutdown");
+        g_script_n = g_script_cursor = 0;
+    } else {
+        PT_OnDisconnected(pub, shut_down_from_disc, pub);
+        PT_Disconnect(pub, (PT_Peer *)p);
+    }
+    CHECK(g_shutdowns_in_callback == 0, "not torn down under the callback");
+    CHECK(g_shutdowns == 1, "torn down once the call returned");
+}
+
+unsigned short seam_port[3];
+
+/* Ports the system says are free.  Every probe socket is held until all are
+   picked, so that no two can be the same. */
+static void pick_ports(void)
+{
+    static const int type[3] = {SOCK_DGRAM, SOCK_STREAM, SOCK_DGRAM};
+    int fd[3];
+    int i;
+
+    for (i = 0; i < 3; i++) {
+        struct sockaddr_in sa;
+        socklen_t len = sizeof(sa);
+
+        fd[i] = socket(AF_INET, type[i], 0);
+        memset(&sa, 0, sizeof(sa));
+        sa.sin_family = AF_INET;
+        if (bind(fd[i], (struct sockaddr *)&sa, sizeof(sa)) == 0 &&
+            getsockname(fd[i], (struct sockaddr *)&sa, &len) == 0) {
+            seam_port[i] = ntohs(sa.sin_port);
+        }
+    }
+    for (i = 0; i < 3; i++) close(fd[i]);
+}
+
 int main(void)
 {
     PT_Context *pub;
@@ -2298,6 +3324,7 @@ int main(void)
 
     printf("=== test_seam (event-seam unit tests) ===\n");
 
+    pick_ports();
     if (PT_Init(&pub, "seam-test") != PT_OK) {
         printf("*** FAIL: PT_Init failed ***\n");
         return 1;
@@ -2327,9 +3354,12 @@ int main(void)
     test_incoming_adoption();
     test_incoming_reentrant_dial();
     test_posix_accept_fd_reuse();
+    test_posix_leave_on_accept();
+    test_posix_leave_then_end();
 
     /* Auto-mesh topology maintenance */
     test_auto_mesh_sweep();
+    test_auto_mesh_fallback();
 
     /* Wire protocol: TCP framing / reassembly */
     test_frame_single();
@@ -2341,6 +3371,7 @@ int main(void)
     test_chunk_last_full_stride();
     test_chunk_total_one();
     test_chunk_oversize_rejected();
+    test_message_size_limit();
     test_chunk_forged_total();
     test_chunk_duplicate();
     test_chunk_out_of_order();
@@ -2367,12 +3398,30 @@ int main(void)
     test_alloc_peer_exhaustion();
 
     /* Timeout sweeps */
-    test_reassembly_timeout();
+    test_stall_keeps_message();
+    test_redial_after_quiet_discovery();
     test_discovery_timeout();
     test_peer_timeouts();
 
     /* POSIX backend */
-    test_posix_partial_send_fails_connection();
+    test_posix_partial_send_reports_count();
+    test_multi_homed();
+    test_own_address_refresh();
+    test_self_slot_removed();
+    test_wall_clock_jump();
+    test_udp_drain_bounded();
+    test_reused_fd();
+    test_posix_parting_full_socket();
+    test_posix_parting_queue_reused();
+    test_posix_parting_dial_cancelled();
+    test_posix_parting_unread_input();
+    test_posix_parting_gives_up();
+    test_posix_interrupted_recv();
+    test_unannounced_times_out();
+    test_empty_name();
+    test_memory_accounted();
+    test_misuse();
+    test_restarted_peer();
     test_posix_fd_beyond_setsize();
     test_debug_send_huge_len();
 
@@ -2384,7 +3433,9 @@ int main(void)
     /* TCP send error paths */
     test_send_error_paths();
 
-    PT_Shutdown(pub);
+    test_shutdown_log_sink(pub);
+    test_shutdown_inside_callback(0);
+    test_shutdown_inside_callback(1);
 
     printf("=== Summary ===\n");
     printf("Checks: %d, Failures: %d\n", g_checks, g_failures);

@@ -33,4 +33,4 @@ tests/test_reliable.c    # Only file changed
 
 **Root cause**: Line 204 `g_is_first = (name[0] <= 'M')` — both sides get "Unnamed", 'U' > 'M', both think they're second.
 
-**Fix**: In on_connected, compare `PT_PeerAddress(peer)` (the remote peer's IP) with our own local IP. The side with the lower IP goes first. Use strcmp on dotted-quad strings — this works because the IPs are on the same /24 subnet (10.188.1.x).
+**Fix**: In on_connected, compare `PT_PeerAddress(peer)` (the remote peer's IP) with our own local IP. The side with the lower IP goes first. Use strcmp on dotted-quad strings — this works because the IPs are on the same /24 subnet (192.0.2.x).

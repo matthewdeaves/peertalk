@@ -26,7 +26,7 @@ These 11 principles govern ALL implementation decisions. Full text: `.specify/me
 ## Project Structure
 
 ```
-include/peertalk.h          # Single public header (C89, 29 functions)
+include/peertalk.h          # Single public header (C89, 31 functions)
 src/core/                   # Platform-independent core
 src/platform/posix/         # BSD sockets + select()
 src/platform/mactcp/        # MacTCP async parameter blocks (68k)
@@ -90,7 +90,7 @@ event-driven seam moved connection lifecycle, TCP framing/reassembly,
 discovery v2 parsing, peer ranking, and timeout sweeps out of the backends
 into core, so all of it is testable with a mock backend + synthetic events
 — no sockets, no hardware. A PASS covers all three backends. Build with the
-POSIX build (`cd build && make test_seam && ./test_seam`, 226 checks).
+POSIX build (`cd build && make test_seam && ./test_seam`).
 
 Conventions when adding tests here: include `pt_internal.h` for white-box
 access; drive core entry points directly (`pt_messaging_process_tcp_data`,
@@ -104,14 +104,15 @@ regressions rather than merely exercising code. Wire new tests into `main()`.
 `CLOG_DIR=~/clog tools/static-analysis.sh` is the release gate for the POSIX
 core + backend. It runs `tools/cppcheck.sh`, clang-tidy (bugprone/cert/
 clang-analyzer/..., minus the known-noise checks listed in the script),
-scan-build, and `test_seam` under ASan+UBSan; any finding fails it. Pass
-stage names (`cppcheck tidy scan sanitize`) to run a subset. Needs LLVM's
+scan-build, `test_seam` under ASan+UBSan, the classic-backend tests and the
+layering check; any finding fails it. Pass stage names (`layers cppcheck tidy
+scan sanitize classic`) to run a subset. Needs LLVM's
 clang-tidy/scan-build (`brew install llvm`; found at
 `/opt/homebrew/opt/llvm/bin` automatically).
 
 ### TCP Keepalive
 
-PeerTalk sends automatic keepalive frames (type `PT_MSG_TYPE_KEEPALIVE` = 254) every `PT_KEEPALIVE_INTERVAL` (20s) to prevent TCP inactivity timeout. This is critical for apps like BomberTalk where position updates go via UDP (`PT_FAST`) and TCP can starve during normal gameplay if no game events fire for 60s.
+PeerTalk sends keepalive frames (type `PT_MSG_TYPE_KEEPALIVE` = 254) every `PT_KEEPALIVE_INTERVAL` (2 s) on an idle link, and drops a link with no incoming TCP data for `PT_TCP_TIMEOUT` (8 s). Apps that send only `PT_FAST` messages therefore keep their links, and a dead peer is noticed in about 8 s. An app must keep calling `PT_Poll` (also in menus and during loads longer than a few seconds).
 
 - Zero-payload 4-byte TCP frame: `[0x00 0x00 0xFE 0x00]`
 - `last_tcp_send` per peer tracks when TCP data was last sent; keepalive fires when idle
@@ -123,7 +124,7 @@ PeerTalk sends automatic keepalive frames (type `PT_MSG_TYPE_KEEPALIVE` = 254) e
 `on_disconnected`'s reason reflects the *transport* event, and `PT_QUIT` requires a buffered **goodbye frame** (`PT_MSG_TYPE_GOODBYE` = 255) arriving before the close:
 
 - **`PT_Disconnect` / `PT_DisconnectAll`** (mid-run) send a goodbye first → the partner buffers it → **`PT_QUIT`**.
-- **`PT_Shutdown`** deliberately sends **no** goodbye (MacTCP's send is synchronous with a 60s ULP timeout — a goodbye to a dead peer would freeze the machine) and closes gracelessly on every backend (OT `OTSndDisconnect`/MacTCP `TCPAbort` → RST; POSIX `close()` → FIN). A peer still connected at our shutdown therefore sees **`PT_DISCONNECT_ERROR`**, *uniformly across all three platforms* — this is by design, not an OT wart.
+- **`PT_Shutdown`** deliberately sends **no** goodbye (sends are queued and asynchronous, and shutdown does not wait: a goodbye to a dead peer would hold up quitting) and closes gracelessly on every backend (OT `OTSndDisconnect`/MacTCP `TCPAbort` → RST; POSIX `close()` → FIN). A peer still connected at our shutdown therefore sees **`PT_DISCONNECT_ERROR`**, *uniformly across all three platforms* — this is by design, not an OT wart.
 - The **clean-quit signal at shutdown is the UDP leave broadcast** (`PT_DISCOVERY_FLAG_LEAVE`, v1.11.0), which fires the partner's **`on_peer_lost`**. On the partner, handling our RST marks its slot for us DISCONNECTED but leaves `in_use` set, so its leave handler still finds us whichever arrives first and `on_peer_lost` fires either way. The TCP side is not order-independent: if the leave beats the TCP close, the partner releases the connection itself (reason `ERROR`) and discards any TCP data it has not yet read, so it can lose in-flight messages and never sees `QUIT`. Documented behaviour, not a bug to redesign around. Apps that need "did the peer leave cleanly?" should watch `on_peer_lost`, not the `on_disconnected` reason. Hardware-confirmed on the OT Mac (test_chat, Mac quits mid-exchange): partner logs `ERROR`, both sides exit cleanly, `Integrity: ok`. Full analysis: memory `ot-shutdown-goodbye-abortive-close`.
 
 ### Debug Broadcast Channel
@@ -149,7 +150,7 @@ timeout 55 socat -u UDP-RECV:7356,reuseaddr - > run.log &
 # 2. a POSIX peer for the Mac to talk to (also broadcasts; interleaved, tagged by IP)
 timeout 55 ./build/test_lifecycle --name POSIXHOST &
 # 3. run on the Mac (MCP execute_binary), then:
-grep '10.188.1.55' run.log   # SE's own lines; verdict line is "*** PASS ***"
+grep '192.0.2.55' run.log    # SE's own lines; verdict line is "*** PASS ***"
 ```
 
 Both sides' logs land in one file; filter by IP. Verified on the Mac SE (68k/MacTCP) and a PPC/OT Mac.
@@ -202,6 +203,14 @@ All design docs live in `specs/001-peertalk-sdk/`:
 - PeerTalk SDK, test_common.h framework
 
 ## Recent Changes
+- v1.14.0: Robustness release for BomberTalk 2.0. Public API unchanged; frame formats unchanged, **but all nodes must be upgraded together**: keepalive is now every 2 s and a link silent for 8 s is dropped, so an older peer (20 s keepalive) is timed out, and so is an app that stops calling `PT_Poll` for more than 8 s.
+  - **Delivery**: reliable messages go through a per-peer send queue. `PT_OK` means the message is delivered or the peer is reported disconnected. A full queue, or a frame the receiver cannot hold, drops the link instead of losing data. The largest reliable message is bounded by the queue (about 5.5 KB on a small Mac).
+  - **MacTCP**: no synchronous send or receive on the game loop; UDP drains several datagrams per poll; 7 peers, memory sized to match.
+  - **Open Transport**: partial `OTSnd` kept and continued (no more half-written frames), `T_GODATA` race gone, all pending data drained, data arriving with the connect kept, `T_UDERR` cleared, refused dials reported at once.
+  - **POSIX**: several interfaces and no default route work; own broadcasts from any address ignored.
+  - **Lifecycle**: a restarted peer is accepted; a second `PT_Connect` is a no-op; restarting discovery keeps live connections.
+  - **Tests**: `tests/classic/` compiles the real MacTCP and OT backends on the host against fake transports (the stubs are not Apple's headers); `tools/mesh-test.sh` runs three POSIX peers in containers with a kill and a freeze; `tools/check-layers.sh` enforces the include and call layering.
+  - **Several instances on one Linux host**: one per network namespace. A second instance in the same namespace fails in `PT_Init` (ports 7353-7355 are taken), so give each its own container on a bridge network, as `tools/mesh-test.sh` does.
 - v1.13.2: Hardening patch from the post-v1.13.1 review. No public API change, identical wire protocol.
   - **IP ordering**: `ip_addr`/`local_ip` hold network-order bytes, but six sites compared them as native integers, so on a little-endian host the last octet dominated and on big-endian Macs the first did. New `pt_ip_cmp()` (byte-wise) is used by the connect tiebreaker, `PT_ShouldInitiate` and `PT_GetPeerRank`, so they now agree across endianness. The auto-mesh sweep calls `PT_ShouldInitiate` instead of a second inline copy.
   - **Chunk reassembly**: only the next expected chunk (`seq == received`) of the same message (same total and type) is accepted, non-final chunks must be exactly one stride, and any violation drops the partial message (forged/duplicate/out-of-order chunks can no longer complete a message early).

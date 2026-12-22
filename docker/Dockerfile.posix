@@ -6,7 +6,7 @@
 #
 # Size target: <500MB
 
-FROM ubuntu:22.04
+FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -34,13 +34,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Install Python analysis tools in venv
 RUN python3 -m venv /opt/venv && \
-    /opt/venv/bin/pip install --no-cache-dir --upgrade pip && \
-    /opt/venv/bin/pip install --no-cache-dir lizard flawfinder click rich
+    /opt/venv/bin/pip install --no-cache-dir lizard==1.24.3 flawfinder==2.0.20 \
+        click==8.5.1 rich==15.0.0
 
 ENV PATH="/opt/venv/bin:${PATH}"
 
 # Install jscpd for code duplication detection
-RUN npm install -g jscpd@3 && npm cache clean --force
+RUN npm install -g jscpd@3.5.10 && npm cache clean --force
 
 WORKDIR /workspace
 

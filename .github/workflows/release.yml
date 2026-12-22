@@ -16,13 +16,21 @@ jobs:
       - name: Build
         run: cmake -B build && cmake --build build
 
+      - name: Test
+        run: |
+          ./build/test_clog_minimal
+          ./build/test_seam
+          sh tools/check-layers.sh
+          CLOG_DIR="$PWD/build/_deps/clog-src" tests/classic/run.sh
+
       - name: Package POSIX binary
         run: |
           mkdir -p pkg/include pkg/lib
           cp include/peertalk.h pkg/include/
           cp build/libpeertalk.a pkg/lib/
-          cp LICENSE pkg/
-          tar czf libpeertalk-posix-linux-x86_64.tar.gz -C pkg include lib LICENSE
+          cp build/_deps/clog-build/libclog.a pkg/lib/
+          cp README.md LICENSE pkg/
+          tar czf libpeertalk-posix-linux-x86_64.tar.gz -C pkg include lib README.md LICENSE
 
       - name: Package SDK source
         run: |
@@ -31,7 +39,13 @@ jobs:
             src/core/ \
             src/platform/ \
             CMakeLists.txt \
+            README.md \
             LICENSE
+
+      - name: Check the source package builds on its own
+        run: |
+          mkdir /tmp/sdk && tar xzf peertalk-sdk-source.tar.gz -C /tmp/sdk
+          cmake -S /tmp/sdk -B /tmp/sdk-build && cmake --build /tmp/sdk-build
 
       - name: Generate release notes
         id: notes
@@ -44,10 +58,12 @@ jobs:
           fi
           {
             echo "notes<<ENDOFNOTES"
+            sed -n '/^## Upgrading to /,/^## Memory/p' README.md | sed '$d'
             echo "## What's in this release"
             echo ""
             echo "**Pre-built POSIX library** (\`libpeertalk-posix-linux-x86_64.tar.gz\`):"
             echo "- \`lib/libpeertalk.a\` — static library for Linux x86_64"
+            echo "- \`lib/libclog.a\` — the logging library it links against"
             echo "- \`include/peertalk.h\` — public header"
             echo ""
             echo "**SDK source** (\`peertalk-sdk-source.tar.gz\`):"

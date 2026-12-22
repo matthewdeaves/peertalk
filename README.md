@@ -11,7 +11,7 @@ public header, zero heap allocation after startup, no threads.
 - **3 platform backends**: POSIX (BSD sockets), MacTCP (68k/PPC), Open Transport (PPC)
 - **Zero allocation after init** — all buffers pre-allocated in a single block
 - **Automatic peer discovery** via UDP broadcast with instant leave notification
-- **Automatic full-mesh topology** (`PT_EnableAutoMesh`) — opt-in, race-free (each pair dialed from one side), self-healing
+- **Automatic full-mesh topology** (`PT_EnableAutoMesh`) — opt-in, self-healing
 - **Reliable (TCP) and fast (UDP)** message transports
 - **~4,700 lines of SDK code** across all platforms
 
@@ -56,18 +56,27 @@ Every function is documented inline in the single public header,
 
 PeerTalk gives every peer the same three things — **discovery**,
 **connections**, and **messages** — all driven from one `PT_Poll(ctx)` call in
-your main loop. No threads, and callbacks only fire from inside `PT_Poll`, so
-you never need locks.
+your main loop. No threads: callbacks fire on your own thread, from inside
+`PT_Poll`, or from a `PT_Disconnect` or `PT_DisconnectAll` call that itself
+changes a link, so you never need locks. Do not call `PT_Poll` from a callback.
+`PT_Shutdown` from a callback takes effect when the call that ran it returns.
+
+`PT_Disconnect` returns at once; what was queued and the goodbye go out during
+later `PT_Poll` calls (up to 8 s). `PT_Shutdown` is abortive, so keep polling
+for a moment after a disconnect before shutting down.
 
 - **Discovery** — each peer announces itself over UDP broadcast. You get an
   `on_discovered` callback when one appears and `on_peer_lost` when it leaves.
 - **Connections** — call `PT_Connect` to open a TCP link to a peer, or call
   `PT_EnableAutoMesh(ctx, 1)` once and PeerTalk keeps every discovered peer
-  connected for you: each pair is dialed from one side only (so there's no
-  connect race), and a dropped link is re-dialed automatically.
+  connected for you: the lower IP of a pair dials (so there's no connect
+  race), the higher one too if no link has come after 10 s, and a dropped
+  link is re-dialed automatically.
 - **Messages** — register a message type as `PT_RELIABLE` (TCP, ordered — game
   events, chat) or `PT_FAST` (UDP — positions, anything you'd rather drop than
   wait for), then `PT_Send` to one peer or `PT_Broadcast` to all.
+  A reliable message may be up to `PT_MAX_MESSAGE_SIZE` (4096 bytes), a fast
+  one up to 1400, between any two peers.
 
 Peer identity is deterministic: peers are ranked by IP address, so every
 machine independently agrees on who is "player 0" — no host, no negotiation.
@@ -112,7 +121,7 @@ CLOG_DIR=~/clog tools/build-macosx-fat.sh   # run on the OS X build host
 include(FetchContent)
 FetchContent_Declare(clog
     GIT_REPOSITORY https://github.com/matthewdeaves/clog.git
-    GIT_TAG        main
+    GIT_TAG        v1.5.0
     GIT_SHALLOW    TRUE
 )
 set(CLOG_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -120,7 +129,7 @@ FetchContent_MakeAvailable(clog)
 
 FetchContent_Declare(peertalk
     GIT_REPOSITORY https://github.com/matthewdeaves/peertalk.git
-    GIT_TAG        main
+    GIT_TAG        v1.14.0
     GIT_SHALLOW    TRUE
 )
 set(PEERTALK_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -155,7 +164,8 @@ tests/                      # test apps + test_seam core-logic unit tests
 | test_multi | Multi-peer | N-way discovery, connect all, broadcast to all, verify receipt |
 | test_init_only | Init/shutdown | Memory allocation, error path validation (10 checks) |
 | test_clog_minimal | Logging | clog library verification |
-| test_seam | Core logic (white-box) | Event-seam transitions, framing/reassembly, discovery v2 parse, ranking, timeout sweeps, send-error paths — no sockets, 120 checks |
+| test_seam | Core logic (white-box) | Event-seam transitions, framing/reassembly, discovery v2 parse, ranking, timeout sweeps, send-error paths, POSIX close and accept over loopback |
+| net_node | LAN mesh | One node of `tools/mesh-test.sh`: ordered delivery, kill/restart, silent peer |
 
 ### Core-logic unit tests (no hardware)
 
@@ -163,15 +173,93 @@ tests/                      # test apps + test_seam core-logic unit tests
 platform-independent core. Because the event-driven seam moved connection
 lifecycle, framing/reassembly, discovery parsing, ranking, and timeout
 logic out of the backends and into core, all of it is testable with a mock
-backend and synthetic events — no sockets, no discovery, no real hardware.
-A PASS covers all three backends. Build and run it with the POSIX build:
+backend and synthetic events, with no real hardware. The POSIX-only tests use
+loopback sockets on ports the system picks, so it runs beside a real PeerTalk. Build and run it with the POSIX build:
 
 ```bash
-cd build && make test_seam && ./test_seam   # 120 checks
+cd build && make test_seam && ./test_seam
 ```
+
+The MacTCP and Open Transport backends run on the build host too, against
+fake transports (`CLOG_DIR=... tests/classic/run.sh`). The stand-in headers in
+`tests/classic/stubs/` are not Apple's, so a real cross build is still needed.
 
 Each test is written to **fail on pre-seam / broken logic** (verified by
 mutation), so it catches regressions rather than merely exercising code.
+
+## Several peers on one Linux host
+
+PeerTalk needs ports 7353-7355 to itself, so run one instance per network
+namespace: one container per peer on the same docker bridge network. Discovery
+broadcasts reach every container on the bridge. A second instance in the same
+namespace fails in `PT_Init`. `tools/mesh-test.sh` (three peers, one killed
+and restarted, one frozen) is a working example. It needs Docker and runs for
+over a minute, so it is a gate to run locally before a release, not part of CI.
+
+It and `tools/two-peer-test.sh` need a local image with a compiler and CMake.
+Make one from a pinned public base:
+
+```bash
+docker build -t pt-dev - <<'END'
+FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
+RUN apt-get update && apt-get install -y build-essential cmake
+END
+CLOG_DIR=/path/to/clog tools/mesh-test.sh pt-dev
+```
+
+## Link health and delivery
+
+- `PT_Send` with `PT_RELIABLE` returning `PT_OK` means the message is delivered
+  or the peer is reported disconnected. The application does not retry or
+  acknowledge.
+- A new connection from an already connected peer (crossed dials, or a restart)
+  replaces the old one and is reported as `on_disconnected` (error) followed by
+  `on_connected`, because messages queued on the old one are lost.
+- `PT_Disconnect` returns at once. What was queued, then the goodbye, is sent
+  in the background by later `PT_Poll` calls, for up to 8 s.
+- On MacTCP the UDP buffers are in the system heap. If the app quits while
+  the driver still holds a UDP write (a few seconds are allowed for it), that
+  stream and about 13 KB are left behind until restart, not freed under it.
+  Should the system heap be full they come from the application heap, and
+  quitting then waits for the write however long it takes.
+- A peer that announced it was leaving (`PT_Shutdown` on its side) is reported
+  as `PT_QUIT`. Data still unread from it is lost.
+- A peer that goes silent is disconnected after 8 s. Call `PT_Poll` at least
+  every few seconds, or the other side drops you.
+
+## Upgrading to 1.14
+
+- Upgrade every node together. A link is now kept alive every 2 s and dropped
+  after 8 s of silence, so an older peer is timed out, and so is an app that
+  stops calling `PT_Poll` for more than 8 s.
+- The largest reliable message is `PT_MAX_MESSAGE_SIZE`, 4096 bytes, between
+  any two peers. Up to 1.13 it was 64 KB where memory allowed; `PT_Send` and
+  `PT_Broadcast` now refuse a longer one with `PT_ERR_NO_ROOM`. Split large
+  data yourself.
+- `PT_Disconnect` returns at once and sends what is queued in the background;
+  keep calling `PT_Poll` for a moment before `PT_Shutdown`.
+- If both ends call `PT_StopDiscovery` and the link is then cut for more than
+  15 s, they do not find each other again until one calls `PT_StartDiscovery`.
+
+## Memory on Classic Mac
+
+PeerTalk allocates everything in `PT_Init` and nothing afterwards. It sizes
+itself from `FreeMem()` at that moment: it may take up to 75% of it (the
+`PeerTalk may take up to` log line, a ceiling), but takes far less on any but
+the smallest heaps. The `Mac sizing` log line estimates what it took. For 7
+peers, roughly:
+
+| Free heap at `PT_Init` | MacTCP | Open Transport |
+|---|---|---|
+| under 2 MB | 180 KB | 110 KB |
+| 2 to 8 MB (a 4 MB SE) | 290 KB | 210 KB |
+| 8 MB or more | 720 KB | 620 KB |
+
+With very little free memory it also lowers the number of peers. The stack
+takes some memory of its own on top (Open Transport per endpoint).
+
+Allocate the memory your app must have before calling `PT_Init`, so that
+PeerTalk sizes itself from what is left.
 
 ## Hardware Testing
 
@@ -197,13 +285,31 @@ still pull the `PT_<appname>` clog file directly.
 
 ## Hardware Verification
 
-All test apps verified on real Classic Mac hardware:
+Releases up to 1.13 were verified with the test apps on real Classic Mac
+hardware. 1.14 has run on emulated Macs and against the fake transports in
+`tests/classic/`, not yet on real ones.
+
+Emulated Macs with 1.14, each talking to a Linux peer:
+
+- **Mac SE** (System 6.0.8, MacTCP): connects, and quitting with a connection
+  open is reported as `PT_QUIT` by the other side, 3 times out of 3. A killed
+  peer was noticed within 5 s and a cut link within 8 s, with a reconnection
+  after both.
+- **Power Macintosh** (Mac OS 9.2.2, Open Transport): test_lifecycle PASS, 12 of
+  12 quick connections right after launch accepted, and the same `PT_QUIT`. A
+  killed peer was noticed within 6 s and a cut link within 9 s, with a
+  reconnection after both.
+
+Emulators say nothing about speed on the real machines. PPC MacTCP has not been
+run with 1.14.
+
+Last results on real hardware (1.13 and earlier):
 
 - **Mac SE** (68000, System 6.0.8, MacTCP): test_lifecycle, test_reliable, test_multi PASS
 - **Performa 6200** (PPC 603, System 7.5.3, MacTCP): test_lifecycle, test_reliable, test_multi, test_init_only PASS
 - **Performa 6400** (PPC 603e, System 7.6.1, Open Transport): test_lifecycle, test_reliable, test_multi, test_init_only PASS
 
-4-peer multi-peer test verified: all 4 machines (POSIX + Mac SE + 6200 + 6400) discovering, connecting, and exchanging broadcasts simultaneously.
+4-peer multi-peer test verified (1.13 and earlier): all 4 machines (POSIX + Mac SE + 6200 + 6400) discovering, connecting, and exchanging broadcasts simultaneously.
 
 ## Design Principles
 

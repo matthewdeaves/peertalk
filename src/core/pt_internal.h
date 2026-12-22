@@ -17,9 +17,12 @@
 /* Wire protocol constants                                             */
 /* ------------------------------------------------------------------ */
 
+/* test_seam builds with other ports, to run beside a real PeerTalk. */
+#ifndef PT_DISCOVERY_PORT
 #define PT_DISCOVERY_PORT   7353
 #define PT_TCP_PORT         7354
 #define PT_UDP_MSG_PORT     7355
+#endif
 
 #define PT_MAGIC_0  0x50  /* 'P' */
 #define PT_MAGIC_1  0x54  /* 'T' */
@@ -44,12 +47,14 @@
 #define PT_CHUNK_FLAG           0x01
 
 #define PT_DISCOVERY_INTERVAL   2   /* seconds between broadcasts */
+#define PT_DEFAULT_NAME      "peer"  /* used for an empty name */
 #define PT_DISCOVERY_TIMEOUT    15  /* seconds before peer lost */
-#define PT_TCP_TIMEOUT          60  /* seconds of TCP inactivity */
-#define PT_KEEPALIVE_INTERVAL   20  /* seconds between TCP keepalives */
+#define PT_TCP_TIMEOUT          8  /* seconds of TCP inactivity */
+#define PT_KEEPALIVE_INTERVAL   2  /* seconds between TCP keepalives */
 #define PT_CONNECT_TIMEOUT      15  /* seconds to establish TCP */
-#define PT_REASSEMBLY_TIMEOUT   5   /* seconds for chunk reassembly */
 #define PT_MESH_RETRY_INTERVAL  2   /* seconds between auto-mesh dial sweeps */
+#define PT_MESH_FALLBACK        10  /* then the higher IP dials too */
+#define PT_DIAL_STUCK           4   /* then a pending dial yields to theirs */
 
 #define PT_UDP_MTU_SAFE         1400 /* max fast message payload */
 #define PT_DEBUG_PORT           7356 /* default debug broadcast port */
@@ -58,70 +63,28 @@
 #define PT_DEFAULT_MAX_PEERS    32
 #define PT_DEFAULT_TCP_RECV     8192
 #define PT_DEFAULT_TCP_SEND     4096
-#define PT_DEFAULT_UDP_BUF      512
-#define PT_DEFAULT_REASSEMBLY   65536
+#define PT_DEFAULT_BACKLOG      65536 /* sizes the send queue */
 
-/* Global overhead for memory sizing */
-#define PT_GLOBAL_OVERHEAD      1024
-#define PT_PEER_METADATA        128
+/* Per-peer queue of framed reliable bytes the transport has not taken yet.
+   Holds at least one message of PT_MAX_MESSAGE_SIZE with its chunk
+   headers, so the backlog passed here must not be smaller than that. */
+#define PT_TXQ_SIZE(backlog)    ((backlog) + (backlog) / 8 + 1024)
+#define PT_MAC_MAX_PEERS        7     /* 8 players */
+#define PT_MAX_IFACES           8     /* POSIX: local interfaces tracked */
 
-/* Seconds elapsed since `then`, or 0 if the clock has stepped backwards.
-   POSIX time() is wall-clock: an NTP/manual step back would otherwise make
-   every unsigned `now - then` wrap to ~4e9 and time out every peer.
-   (CLOCK_MONOTONIC is not available on the 10.4-10.7 Mac OS X targets.) */
+/* Seconds elapsed since `then`, or 0 if `then` is ahead of `now`.  The
+   platform clock only goes forward, but classic Mac's TickCount()/60 wraps,
+   and unsigned subtraction would then time out every peer. */
 #define PT_ELAPSED(now, then) ((now) >= (then) ? (now) - (then) : 0UL)
 
-/* A stored timestamp ahead of `now` (clock stepped back, or classic Mac's
-   TickCount()/60 wrapped) reads as 0 elapsed above and would freeze its
+/* A stored timestamp ahead of `now` (classic Mac's TickCount()/60
+   wrapped) reads as 0 elapsed above and would freeze its
    timer for the whole step.  Each sweep passes its stamps through this so
    the stall lasts at most one interval.  Never returns 0 for a stamp that
    was non-zero, since 0 means "unset" to the sweeps. */
 unsigned long pt_clamp_stamp(unsigned long then, unsigned long now);
 int pt_interval_due(unsigned long *next, unsigned long now,
                     unsigned long interval);
-
-/* ------------------------------------------------------------------ */
-/* Byte-order helpers                                                  */
-/* ------------------------------------------------------------------ */
-
-/* Network byte order is big-endian. 68k is natively big-endian. */
-
-#if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
-/* 68k/PPC: already big-endian, no conversion needed */
-#define pt_htons(x) (x)
-#define pt_ntohs(x) (x)
-#else
-/* POSIX: use system htons/ntohs */
-#include <arpa/inet.h>
-#define pt_htons(x) htons(x)
-#define pt_ntohs(x) ntohs(x)
-#endif
-
-/* ------------------------------------------------------------------ */
-/* ISR-safe memcpy (byte copy, no Toolbox)                             */
-/* Standard memcpy may call Toolbox routines on Classic Mac, which are  */
-/* unsafe at interrupt time (MacTCP ASR, OT notifiers).  Currently     */
-/* unused because all backends use the "set flag, process later"       */
-/* pattern — no data copying happens at interrupt time.  Kept as a     */
-/* safety utility for future interrupt handlers that need to capture   */
-/* data (e.g. copying packet payload in an ASR before it's recycled).  */
-/* See .claude/rules/isr-safety.md for full interrupt safety rules.    */
-/* ------------------------------------------------------------------ */
-
-#if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
-/* static inline: kept as a documented future-ISR utility (see comment above)
-   without a -Wunused-function warning while no handler calls it yet. Safe in
-   -std=c89 here because the build never passes -pedantic (clog needs C99
-   variadic macros), so the "inline is C99" pedantic warning cannot fire. */
-static inline void pt_memcpy_isr(void *dst, const void *src, size_t n)
-{
-    unsigned char *d = (unsigned char *)dst;
-    const unsigned char *s = (const unsigned char *)src;
-    while (n-- > 0) {
-        *d++ = *s++;
-    }
-}
-#endif
 
 /* ------------------------------------------------------------------ */
 /* Forward declarations                                                */
@@ -168,7 +131,10 @@ typedef struct PT_PlatformOps {
     PT_Status (*tcp_listen)(struct PT_Context_Internal *ctx);
     PT_Status (*tcp_connect)(struct PT_Context_Internal *ctx,
                              struct PT_Peer_Internal *peer);
-    PT_Status (*tcp_send)(struct PT_Context_Internal *ctx,
+    /* Hand the transport more of a peer's byte stream.  Never blocks.
+       Returns how many bytes it took (0..len; it owns those now) or -1 if
+       the connection is broken.  Core keeps the rest and offers it again. */
+    long      (*tcp_send)(struct PT_Context_Internal *ctx,
                           struct PT_Peer_Internal *peer,
                           const void *data, size_t len);
     void      (*tcp_disconnect)(struct PT_Context_Internal *ctx,
@@ -191,8 +157,7 @@ typedef struct PT_PlatformPeer {
 #elif defined(PT_PLATFORM_MACTCP)
     void *tcp_stream;     /* pointer to TCPStreamSlot, NULL if not connected */
 #elif defined(PT_PLATFORM_OT)
-    void *endpoint;       /* EndpointRef */
-    unsigned long events; /* volatile event flags */
+    void *endpoint;       /* OTEndpointSlot, NULL if not connected */
 #endif
     int dummy; /* ensure non-empty struct on all platforms */
 } PT_PlatformPeer;
@@ -230,6 +195,7 @@ typedef struct PT_Peer_Internal {
     unsigned long last_tcp_activity;/* for TCP inactivity timeout */
     unsigned long last_tcp_send;    /* for keepalive scheduling */
     unsigned long connect_start;    /* when tcp_connect was initiated */
+    unsigned long mesh_wait;        /* auto-mesh: waiting for their dial */
     int           in_use;
     int           inbound;          /* 1 = we accepted it, 0 = we dialed */
 
@@ -241,15 +207,23 @@ typedef struct PT_Peer_Internal {
     unsigned char *tcp_send_buf;
     size_t         tcp_send_size;
 
-    unsigned char *udp_buf;
-    size_t         udp_buf_size;
+
+    /* Outbound reliable queue (ring).  tx_failed: the link can no longer
+       keep its delivery promise; PT_Poll disconnects the peer. */
+    unsigned char *txq;
+    size_t         txq_size;
+    size_t         txq_head;
+    size_t         txq_len;
+    int            tx_failed;
+    const void    *txq_holder;  /* the PT_Parting reading the queue (or send
+                                   buffer) in the background; do not reuse */
+    int            dial_held;   /* PT_Connect waits for that close */
 
     unsigned char *reassembly_buf;
     size_t         reassembly_buf_size;
     unsigned char  reassembly_type;
     unsigned short reassembly_received;
     unsigned short reassembly_total;
-    unsigned long  reassembly_timer;
     size_t         reassembly_stride; /* payload size of first chunk */
 
     /* Platform-specific per-peer state */
@@ -263,6 +237,12 @@ typedef struct PT_Peer_Internal {
 typedef struct PT_Context_Internal {
     char          name[PT_NAME_MAX + 1];
     unsigned long local_ip;         /* network byte order */
+
+    /* Every address of this host and its netmask (POSIX fills these;
+       empty on Classic, where local_ip is the only one). */
+    unsigned long own_ip[PT_MAX_IFACES];
+    unsigned long own_mask[PT_MAX_IFACES];
+    int           own_count;
 
     /* Platform abstraction */
     PT_PlatformOps *platform_ops;
@@ -286,6 +266,8 @@ typedef struct PT_Context_Internal {
 
     /* Auto-mesh state (opt-in full-mesh topology maintenance) */
     int           auto_mesh;           /* dial discovered peers automatically? */
+    int           api_depth;           /* PT calls running callbacks */
+    int           shutdown_pending;    /* PT_Shutdown from a callback */
     unsigned long mesh_dial_timer;     /* next auto-mesh dial sweep time */
     unsigned char discovery_pkt[PT_DISCOVERY_MAX]; /* pre-built packet */
     size_t        discovery_pkt_len;               /* cached length */
@@ -301,6 +283,13 @@ typedef struct PT_Context_Internal {
        68k stack overflow on Mac SE with ~8KB stack) */
     unsigned char udp_send_buf[PT_UDP_MTU_SAFE + PT_UDP_HEADER_SIZE];
 
+    /* Inbound PT_FAST payloads are handed to callbacks from here: they sit
+       at an odd offset in the datagram, which faults a 68000. */
+    union {
+        long          align;
+        unsigned char b[PT_UDP_MTU_SAFE];
+    } udp_rx;
+
     /* Debug broadcast (Option C: network pipe, no clog coupling) */
     unsigned short debug_port;       /* 0 = disabled */
     char           debug_prefix[52]; /* "[name@255.255.255.255] " + NUL */
@@ -312,11 +301,26 @@ typedef struct PT_Context_Internal {
 /* ------------------------------------------------------------------ */
 
 /* pt_memory.c */
-int    pt_memory_allocate(PT_Context_Internal *ctx,
-                          int max_peers, size_t tcp_recv,
-                          size_t tcp_send, size_t udp_buf,
-                          size_t reassembly);
+int    pt_memory_allocate(PT_Context_Internal *ctx);
 void   pt_memory_free(PT_Context_Internal *ctx);
+
+/* The platform layer (pt_posix.c, or pt_mac_system.c for both Mac
+   backends): what differs by system and is needed besides moving bytes. */
+typedef struct {
+    int    max_peers;
+    size_t tcp_recv;    /* receive buffer per peer */
+    size_t tcp_send;    /* largest run of the stream framed at once */
+    size_t send_buf;    /* bytes per peer the backend sends from; 0 = none */
+    size_t backlog;     /* sizes the send queue */
+} PT_Sizes;
+
+void   pt_platform_prepare(void);          /* before the first allocation */
+void   pt_platform_sizes(PT_Sizes *s);     /* in: defaults */
+void  *pt_sys_alloc(size_t n);             /* zeroed; PT_Init only */
+void   pt_sys_free(void *p);
+unsigned long pt_platform_time(void);      /* seconds, never 0 or set back */
+void   pt_platform_log_info(void);
+void   pt_platform_peer_clear(PT_PlatformPeer *p);
 
 /* pt_discovery.c */
 void      pt_discovery_build_packet(PT_Context_Internal *ctx);
@@ -328,6 +332,30 @@ void      pt_discovery_receive(PT_Context_Internal *ctx,
 void      pt_discovery_check_timeouts(PT_Context_Internal *ctx);
 
 /* pt_messaging.c */
+void      pt_txq_flush(PT_Context_Internal *ctx, PT_Peer_Internal *peer);
+
+/* What a connection closed by us still has to send.  A backend that closes
+   in the background takes this at tcp_disconnect, before core resets the
+   peer, reads the remaining bytes from the queue's own memory, and releases
+   it once nothing reads that memory any more. */
+typedef struct {
+    PT_Peer_Internal *peer;
+    size_t         head, left;
+    unsigned long  since;       /* when the close began */
+} PT_Parting;
+
+void      pt_parting_begin(PT_Parting *p, const PT_Context_Internal *ctx,
+                           PT_Peer_Internal *peer);
+void      pt_parting_release(const PT_Parting *p);
+/* Next contiguous run still to send; 0 when there is none. */
+size_t    pt_parting_next(const PT_Parting *p, const unsigned char **buf);
+void      pt_parting_took(PT_Parting *p, size_t n);
+/* 1 if the close must be cut short: it has had PT_TCP_TIMEOUT seconds, or
+   the queue memory it still reads went to a newer connection. */
+int       pt_parting_over(const PT_Parting *p,
+                          const PT_Context_Internal *ctx);
+void      pt_messaging_send_goodbye(PT_Context_Internal *ctx,
+                                    PT_Peer_Internal *peer);
 void      pt_messaging_send_keepalive(PT_Context_Internal *ctx,
                                       PT_Peer_Internal *peer);
 void      pt_messaging_process_tcp_data(PT_Context_Internal *ctx,
@@ -335,11 +363,13 @@ void      pt_messaging_process_tcp_data(PT_Context_Internal *ctx,
 void      pt_messaging_process_udp_data(PT_Context_Internal *ctx,
                                         const void *data, size_t len,
                                         unsigned long source_ip);
-void      pt_messaging_check_reassembly_timeouts(PT_Context_Internal *ctx);
 
 /* pt_core.c */
 void      pt_format_ip(unsigned long ip, char *buf);
 int       pt_ip_cmp(unsigned long a, unsigned long b);
+/* The local address a peer at peer_ip sees us as. */
+unsigned long pt_local_ip_for(const PT_Context_Internal *ctx,
+                              unsigned long peer_ip);
 void      pt_fire_error(PT_Context_Internal *ctx,
                         PT_Peer_Internal *peer,
                         PT_Status err, const char *desc);
@@ -380,10 +410,13 @@ void      pt_drain_disconnect(PT_Context_Internal *ctx,
 /* Platform init functions */
 #if defined(PT_PLATFORM_POSIX)
 PT_PlatformOps *posix_get_ops(void);
+#define PT_PLATFORM_OPS() posix_get_ops()
 #elif defined(PT_PLATFORM_MACTCP)
 PT_PlatformOps *mactcp_get_ops(void);
+#define PT_PLATFORM_OPS() mactcp_get_ops()
 #elif defined(PT_PLATFORM_OT)
 PT_PlatformOps *ot_get_ops(void);
+#define PT_PLATFORM_OPS() ot_get_ops()
 #endif
 
 #endif /* PT_INTERNAL_H */

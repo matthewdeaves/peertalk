@@ -4,74 +4,7 @@
 
 #include "pt_internal.h"
 
-#include <stdlib.h> /* malloc, free */
 #include <string.h>
-
-#ifdef PT_PLATFORM_POSIX
-#include <time.h>       /* time() */
-#include <sys/utsname.h> /* uname() */
-#endif
-
-#if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
-#include <Events.h>
-#include <Memory.h>
-#include <Gestalt.h>
-#endif
-
-/* ------------------------------------------------------------------ */
-/* Time                                                                */
-/* ------------------------------------------------------------------ */
-
-static unsigned long pt_get_time(void)
-{
-#if defined(PT_PLATFORM_POSIX)
-    return (unsigned long)time(NULL);
-#elif defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
-    /* TickCount() returns ticks at ~60Hz, safe at main loop time */
-    return (unsigned long)(TickCount() / 60);
-#else
-    return 0;
-#endif
-}
-
-/* ------------------------------------------------------------------ */
-/* Platform identification (R24)                                       */
-/* ------------------------------------------------------------------ */
-
-static void pt_log_platform_info(void)
-{
-#if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
-    /* Gestalt with predefined selectors is Table B-3 safe */
-    long machine_type = 0;
-    long proc_type = 0;
-    long sys_ver = 0;
-
-    if (Gestalt(gestaltMachineType, &machine_type) != noErr)
-        machine_type = -1;
-    if (Gestalt(gestaltProcessorType, &proc_type) != noErr)
-        proc_type = -1;
-    if (Gestalt(gestaltSystemVersion, &sys_ver) != noErr)
-        sys_ver = 0;
-
-    CLOG_INFO("Platform: machine=%ld, cpu=%ld, system=%lx",
-              machine_type, proc_type, sys_ver);
-#if defined(PT_PLATFORM_MACTCP)
-    CLOG_INFO("Backend: MacTCP");
-#else
-    CLOG_INFO("Backend: Open Transport");
-#endif
-
-#elif defined(PT_PLATFORM_POSIX)
-    {
-        struct utsname u;
-        if (uname(&u) == 0) {
-            CLOG_INFO("Platform: %s %s %s", u.sysname, u.release,
-                      u.machine);
-        }
-        CLOG_INFO("Backend: POSIX");
-    }
-#endif
-}
 
 /* ------------------------------------------------------------------ */
 /* IP formatting                                                       */
@@ -100,6 +33,19 @@ int pt_ip_cmp(unsigned long a, unsigned long b)
         if (pa[i] != pb[i]) return pa[i] < pb[i] ? -1 : 1;
     }
     return 0;
+}
+
+unsigned long pt_local_ip_for(const PT_Context_Internal *ctx,
+                              unsigned long peer_ip)
+{
+    int i;
+    for (i = 0; i < ctx->own_count; i++) {
+        if (ctx->own_mask[i] != 0 &&
+            ((ctx->own_ip[i] ^ peer_ip) & ctx->own_mask[i]) == 0) {
+            return ctx->own_ip[i];
+        }
+    }
+    return ctx->local_ip;
 }
 
 void pt_format_ip(unsigned long ip, char *buf)
@@ -166,6 +112,9 @@ void pt_peer_reset_rx(PT_Peer_Internal *peer)
     peer->tcp_recv_len = 0;
     peer->reassembly_total = 0;
     peer->reassembly_received = 0;
+    peer->txq_head = 0;
+    peer->txq_len = 0;
+    peer->tx_failed = 0;
 }
 
 /* Cancel a dial in flight: release the half-open transport and clear the
@@ -201,19 +150,13 @@ PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx)
             ctx->peers[i].last_tcp_activity = 0;
             ctx->peers[i].last_tcp_send = 0;
             ctx->peers[i].connect_start = 0;
+            ctx->peers[i].mesh_wait = 0;
+            ctx->peers[i].dial_held = 0;
             ctx->peers[i].inbound = 0;
             ctx->peers[i].in_use = 1;
             pt_peer_reset_rx(&ctx->peers[i]);
             ctx->peers[i].reassembly_type = 0;
-            ctx->peers[i].reassembly_timer = 0;
-#if defined(PT_PLATFORM_POSIX)
-            ctx->peers[i].platform_peer.tcp_fd = -1;
-#elif defined(PT_PLATFORM_MACTCP)
-            ctx->peers[i].platform_peer.tcp_stream = NULL;
-#elif defined(PT_PLATFORM_OT)
-            ctx->peers[i].platform_peer.endpoint = NULL;
-            ctx->peers[i].platform_peer.events = 0;
-#endif
+            pt_platform_peer_clear(&ctx->peers[i].platform_peer);
             return &ctx->peers[i];
         }
     }
@@ -225,11 +168,11 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
                                                 const PT_PlatformPeer *ppeer)
 {
     PT_Peer_Internal *peer;
-    int swap = 0;   /* replacing a live transport -- do not re-fire callbacks */
 
     peer = pt_find_peer_by_ip(ctx, peer_ip);
 
-    /* T020: peer already connected. */
+    /* T020: peer already connected.  Two cases replace the link, and both
+       report it: whatever was queued on the old one is lost. */
     if (peer && peer->state == PT_PEER_CONNECTED) {
         /* Deterministic simultaneous-connect rule: the connection dialed
            BY THE LOWER-IP PEER wins.  The connect_start tiebreaker below
@@ -240,28 +183,40 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
            ours -- so blindly rejecting here leaves each side holding a
            DIFFERENT connection and BOTH abort (~200ms later, reason 2),
            looping forever on slow links.  Adopt the incoming instead. */
-        if (!peer->inbound && pt_ip_cmp(ctx->local_ip, peer_ip) > 0) {
+        if (!peer->inbound &&
+            pt_ip_cmp(pt_local_ip_for(ctx, peer_ip), peer_ip) > 0) {
             CLOG_INFO("Tiebreaker: replacing our outbound with incoming "
                       "(lower IP wins)");
-            ctx->platform_ops->tcp_disconnect(ctx, peer);
-            swap = 1;
+        } else if (peer->last_tcp_activity > 0 &&
+                   PT_ELAPSED(ctx->current_time, peer->last_tcp_activity) >
+                   PT_KEEPALIVE_INTERVAL + 1) {
+            /* A live peer sends at least a keepalive per interval: this one
+               restarted and the old connection is a corpse. */
+            CLOG_INFO("%s reconnected, dropping the old link", peer->name);
         } else {
             CLOG_INFO("Rejecting duplicate incoming from %s "
                       "(already connected)", peer->name);
             return NULL;
         }
+        pt_handle_peer_disconnect(ctx, peer, PT_DISCONNECT_ERROR);
     }
 
     /* T021/T022: IP tiebreaker -- our outbound still in progress */
-    if (!swap && peer && peer->connect_start > 0) {
-        if (pt_ip_cmp(ctx->local_ip, peer_ip) == 0) {
+    if (peer && peer->connect_start > 0) {
+        if (pt_ip_cmp(pt_local_ip_for(ctx, peer_ip), peer_ip) == 0) {
             /* T022: Same IP (loopback) -- accept incoming */
             CLOG_INFO("Same-IP peer, accepting incoming");
             pt_abort_dial(ctx, peer);
-        } else if (pt_ip_cmp(ctx->local_ip, peer_ip) > 0) {
+        } else if (pt_ip_cmp(pt_local_ip_for(ctx, peer_ip), peer_ip) > 0) {
             /* We should NOT initiate (higher IP) -- cancel outgoing,
                accept incoming */
             CLOG_INFO("Tiebreaker: cancelling outgoing, accepting incoming");
+            pt_abort_dial(ctx, peer);
+        } else if (PT_ELAPSED(ctx->current_time, peer->connect_start) >=
+                   PT_DIAL_STUCK) {
+            /* On a LAN a dial this old is not getting through (their end
+               blocks it), and theirs has. */
+            CLOG_INFO("Our dial is stuck, accepting incoming");
             pt_abort_dial(ctx, peer);
         } else {
             /* We ARE the initiator (lower IP) -- reject incoming,
@@ -292,28 +247,25 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
         ctx->peer_count++;
     }
 
-    /* Accept (or, on a swap, adopt) the connection.  Reset the receive
-       and reassembly state so an adopted transport starts as clean as a
-       freshly allocated one -- no bytes from the replaced connection can
-       bleed into the new one. */
+    /* Accept the connection, with clean receive and reassembly state so no
+       bytes from a replaced connection bleed into it. */
     peer->platform_peer = *ppeer;
     peer->state = PT_PEER_CONNECTED;
+    peer->txq_holder = NULL;    /* the new link takes the queue over */
+    peer->dial_held = 0;
     peer->inbound = 1;
+    /* so a caller that never announces still times out after it drops */
+    peer->last_seen = ctx->current_time;
     peer->last_tcp_activity = ctx->current_time;
     peer->last_tcp_send = ctx->current_time;
+    peer->mesh_wait = 0;
     pt_peer_reset_rx(peer);
     peer->connect_start = 0;
 
-    if (swap) {
-        /* Transport swapped underneath an already-connected peer; the app
-           already saw on_connected, so stay silent. */
-        CLOG_INFO("Incoming TCP connection adopted (replaced our outbound)");
-    } else {
-        CLOG_INFO("Incoming TCP connection accepted");
-        if (ctx->callbacks.on_connected) {
-            ctx->callbacks.on_connected((PT_Peer *)peer,
-                                        ctx->callbacks.on_connected_data);
-        }
+    CLOG_INFO("Incoming TCP connection accepted");
+    if (ctx->callbacks.on_connected) {
+        ctx->callbacks.on_connected((PT_Peer *)peer,
+                                    ctx->callbacks.on_connected_data);
     }
     return peer;
 }
@@ -329,6 +281,9 @@ void pt_handle_peer_disconnect(PT_Context_Internal *ctx,
     peer->state = PT_PEER_DISCONNECTED;
     pt_peer_reset_rx(peer);
     peer->connect_start = 0;
+    /* discovery may have been stopped for a while: give the peer the full
+       time to be redialled before it counts as lost */
+    peer->last_seen = ctx->current_time;
 
     CLOG_INFO("Peer %s disconnected (reason: %d)",
               peer->name, (int)reason);
@@ -350,6 +305,7 @@ static void pt_release_transport(PT_Context_Internal *ctx,
     } else if (peer->connect_start > 0) {
         pt_abort_dial(ctx, peer);
     }
+    peer->dial_held = 0;
 }
 
 /* Fire on_peer_lost and free the slot.  A callback (on_disconnected during
@@ -441,21 +397,6 @@ static void pt_apply_platform_event(PT_Context_Internal *ctx,
 }
 
 /* ------------------------------------------------------------------ */
-/* Internal: send goodbye frame to a connected peer                    */
-/* ------------------------------------------------------------------ */
-
-static void send_goodbye(PT_Context_Internal *ctx,
-                          PT_Peer_Internal *peer)
-{
-    unsigned char goodbye[PT_TCP_HEADER_SIZE];
-    goodbye[0] = 0;
-    goodbye[1] = 0;
-    goodbye[2] = PT_MSG_TYPE_GOODBYE;
-    goodbye[3] = 0;
-    ctx->platform_ops->tcp_send(ctx, peer, goodbye, PT_TCP_HEADER_SIZE);
-}
-
-/* ------------------------------------------------------------------ */
 /* Public API: Lifecycle                                               */
 /* ------------------------------------------------------------------ */
 
@@ -469,29 +410,14 @@ PT_Status PT_Init(PT_Context **out_ctx, const char *name)
 
     namelen = strlen(name);
     if (namelen > PT_NAME_MAX) return PT_ERR_INVALID_ARG;
+    if (namelen == 0) {
+        name = PT_DEFAULT_NAME;
+        namelen = strlen(name);
+    }
 
-#if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
-#if !TARGET_API_MAC_CARBON
-    /* Extend heap BEFORE any allocation (R17).
-     * Must be the first Memory Manager call in the application.
-     * Without this, the heap stays at SIZE resource minimum and
-     * NewPtrClear below will fail or leave no room for buffers.
-     * Carbon (OS X): the classic application heap model doesn't apply and
-     * MaxApplZone/MoreMasters aren't provided -- the OS X allocator backs
-     * NewPtrClear directly. */
-    MaxApplZone();
-    MoreMasters();
-    MoreMasters();
-    MoreMasters();
-    MoreMasters();
-#endif
+    pt_platform_prepare();
 
-    ctx = (PT_Context_Internal *)NewPtrClear(
-        (Size)sizeof(PT_Context_Internal));
-#else
-    ctx = (PT_Context_Internal *)malloc(sizeof(PT_Context_Internal));
-    if (ctx) memset(ctx, 0, sizeof(PT_Context_Internal));
-#endif
+    ctx = (PT_Context_Internal *)pt_sys_alloc(sizeof(PT_Context_Internal));
     if (!ctx) return PT_ERR_INIT;
 
     memcpy(ctx->name, name, namelen + 1);
@@ -505,42 +431,24 @@ PT_Status PT_Init(PT_Context **out_ctx, const char *name)
         }
     }
 
-    /* Allocate memory (Classic Mac overrides sizes via FreeMem) */
-    if (pt_memory_allocate(ctx, PT_DEFAULT_MAX_PEERS,
-                           PT_DEFAULT_TCP_RECV, PT_DEFAULT_TCP_SEND,
-                           PT_DEFAULT_UDP_BUF,
-                           PT_DEFAULT_REASSEMBLY) != 0) {
-#if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
-        DisposePtr((Ptr)ctx);
-#else
-        free(ctx);
-#endif
+    /* The platform may size these from the memory it has. */
+    if (pt_memory_allocate(ctx) != 0) {
+        pt_sys_free(ctx);
         return PT_ERR_INIT;
     }
 
-    /* Get platform ops */
-#if defined(PT_PLATFORM_POSIX)
-    ctx->platform_ops = posix_get_ops();
-#elif defined(PT_PLATFORM_MACTCP)
-    ctx->platform_ops = mactcp_get_ops();
-#elif defined(PT_PLATFORM_OT)
-    ctx->platform_ops = ot_get_ops();
-#endif
+    ctx->platform_ops = PT_PLATFORM_OPS();
 
     status = ctx->platform_ops->init(ctx);
     if (status != PT_OK) {
         pt_memory_free(ctx);
-#if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
-        DisposePtr((Ptr)ctx);
-#else
-        free(ctx);
-#endif
+        pt_sys_free(ctx);
         return status;
     }
 
-    ctx->current_time = pt_get_time();
+    ctx->current_time = pt_platform_time();
 
-    pt_log_platform_info();
+    pt_platform_log_info();
     CLOG_INFO("PeerTalk initialized: name='%s', max_peers=%d",
               ctx->name, ctx->max_peers);
 
@@ -548,12 +456,39 @@ PT_Status PT_Init(PT_Context **out_ctx, const char *name)
     return PT_OK;
 }
 
+/* PT_Poll, PT_Disconnect and PT_DisconnectAll run app callbacks, and a
+   callback may call PT_Shutdown.  Each brackets its work with these, and
+   the teardown waits until the outermost one returns. */
+static void pt_shutdown_now(PT_Context_Internal *ctx);
+
+static void pt_api_enter(PT_Context_Internal *ctx)
+{
+    ctx->api_depth++;
+}
+
+static void pt_api_leave(PT_Context_Internal *ctx)
+{
+    if (--ctx->api_depth == 0 && ctx->shutdown_pending) pt_shutdown_now(ctx);
+}
+
 void PT_Shutdown(PT_Context *pub_ctx)
 {
     PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
-    int i;
 
     if (!ctx) return;
+
+    if (ctx->api_depth > 0) {
+        /* no more callbacks: the app is finished with us */
+        memset(&ctx->callbacks, 0, sizeof(ctx->callbacks));
+        ctx->shutdown_pending = 1;
+        return;
+    }
+    pt_shutdown_now(ctx);
+}
+
+static void pt_shutdown_now(PT_Context_Internal *ctx)
+{
+    int i;
 
     /* Broadcast leave on the discovery channel so lobby peers
      * remove us immediately instead of waiting for the 15s timeout.
@@ -563,33 +498,16 @@ void PT_Shutdown(PT_Context *pub_ctx)
     /* FR-012: Clear all callbacks before teardown so no callbacks
        fire during shutdown (T024) */
     memset(&ctx->callbacks, 0, sizeof(ctx->callbacks));
+    /* and stop the debug channel: a log sink calling PT_DebugSend must not
+       send through streams the backend has released */
+    ctx->debug_port = 0;
 
-    /* Disconnect all connected peers.  Do NOT send goodbye frames here:
-     * on MacTCP the send (mactcp_tcp_send) is SYNCHRONOUS with a 60s ULP
-     * timeout, so a goodbye to a dead or simultaneously-quitting peer would
-     * hang the whole machine for up to a minute.  tcp_disconnect therefore
-     * closes gracelessly on every backend (OT: OTSndDisconnect / MacTCP:
-     * TCPAbort -> RST; POSIX: close() -> FIN) with no goodbye in flight.
-     *
-     * Consequence (by design, uniform across all three platforms): a peer
-     * still connected when we shut down observes on_disconnected with reason
-     * PT_DISCONNECT_ERROR, NOT PT_QUIT -- PT_QUIT requires a buffered goodbye
-     * frame, which only PT_Disconnect / PT_DisconnectAll send (mid-run, when
-     * the peer is known live).  The CLEAN-QUIT signal at shutdown is instead
-     * the UDP leave broadcast above (PT_DISCOVERY_FLAG_LEAVE): it fires the
-     * partner's on_peer_lost.  On the partner, handling our RST sets its slot
-     * for us to DISCONNECTED but leaves in_use set (pt_handle_peer_disconnect),
-     * so its leave handler still finds us whichever of the RST and the leave
-     * arrives first: on_peer_lost fires either way.  What DOES depend on the
-     * order is the TCP side.  If the leave beats the TCP close, the partner
-     * tears the connection down itself (pt_release_transport) with reason
-     * ERROR, and any TCP data it has not yet read (including a goodbye) is
-     * discarded -- so there it sees ERROR, not QUIT, and may lose in-flight
-     * messages.  Documented, not redesigned.  Reporting a graceless close as
-     * ERROR is truthful; delivering QUIT here would need either a per-platform
-     * orderly release (OT-only -> breaks Principle VI cross-platform parity)
-     * or a safe MacTCP goodbye (reintroduces the 60s freeze).  See the memory
-     * note ot-shutdown-goodbye-abortive-close for the full analysis. */
+    /* Disconnect all connected peers without a TCP goodbye: nothing polls
+     * after this, so a send could not be completed, and waiting for one would
+     * hang the machine.  Every backend closes abruptly (OT OTSndDisconnect,
+     * MacTCP TCPAbort, POSIX close()).  The leave broadcast above is what
+     * makes the partner report PT_QUIT; it releases the connection on hearing
+     * it and may discard TCP data it had not read. */
     for (i = 0; i < ctx->max_peers; i++) {
         if (ctx->peers[i].in_use &&
             ctx->peers[i].state == PT_PEER_CONNECTED) {
@@ -602,16 +520,38 @@ void PT_Shutdown(PT_Context *pub_ctx)
 
     CLOG_INFO("PeerTalk shutdown complete");
 
-#if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
-    DisposePtr((Ptr)ctx);
-#else
-    free(ctx);
-#endif
+    pt_sys_free(ctx);
 }
 
 /* ------------------------------------------------------------------ */
 /* Public API: Discovery                                               */
 /* ------------------------------------------------------------------ */
+
+/* True if any peer is connected or being dialled. */
+static int pt_has_live_transport(const PT_Context_Internal *ctx)
+{
+    int i;
+    for (i = 0; i < ctx->max_peers; i++) {
+        if (ctx->peers[i].in_use &&
+            (ctx->peers[i].state == PT_PEER_CONNECTED ||
+             ctx->peers[i].connect_start > 0)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Returns the first failure. */
+static PT_Status pt_listen_all(PT_Context_Internal *ctx)
+{
+    PT_Status disc, msg, tcp;
+
+    disc = ctx->platform_ops->udp_listen(ctx, PT_DISCOVERY_PORT);
+    msg = ctx->platform_ops->udp_listen(ctx, PT_UDP_MSG_PORT);
+    tcp = ctx->platform_ops->tcp_listen(ctx);
+    if (disc != PT_OK) return disc;
+    return msg != PT_OK ? msg : tcp;
+}
 
 PT_Status PT_StartDiscovery(PT_Context *pub_ctx)
 {
@@ -627,7 +567,8 @@ PT_Status PT_StartDiscovery(PT_Context *pub_ctx)
      * Ref: MacTCP Programmer's Guide (1989) line 1853:
      * "UDP Release must be called to release memory held by the driver.
      *  Failure to do so may produce unpredictable results." */
-    if (ctx->discovery_listening && ctx->platform_ops->cleanup_streams) {
+    if (ctx->discovery_listening && ctx->platform_ops->cleanup_streams &&
+        !pt_has_live_transport(ctx)) {
         ctx->platform_ops->cleanup_streams(ctx);
     }
 
@@ -635,13 +576,10 @@ PT_Status PT_StartDiscovery(PT_Context *pub_ctx)
     ctx->discovery_listening = 1;
     ctx->discovery_timer = 0;
 
-    status = ctx->platform_ops->udp_listen(ctx, PT_DISCOVERY_PORT);
-    if (status != PT_OK) return status;
-
-    status = ctx->platform_ops->udp_listen(ctx, PT_UDP_MSG_PORT);
-    if (status != PT_OK) return status;
-
-    status = ctx->platform_ops->tcp_listen(ctx);
+    /* Ask for all three whatever fails: a backend heals only what it has
+       been asked for, and a peer announced without a listener is one nobody
+       can call. */
+    status = pt_listen_all(ctx);
     if (status != PT_OK) return status;
 
     CLOG_INFO("Discovery started");
@@ -661,18 +599,9 @@ void PT_StopDiscovery(PT_Context *pub_ctx)
 /* Public API: Connections                                             */
 /* ------------------------------------------------------------------ */
 
-PT_Status PT_Connect(PT_Context *pub_ctx, PT_Peer *pub_peer)
+static PT_Status pt_dial(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
 {
-    PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
-    PT_Peer_Internal *peer = (PT_Peer_Internal *)pub_peer;
     PT_Status status;
-
-    if (!ctx || !peer) return PT_ERR_INVALID_ARG;
-
-    if (peer->state != PT_PEER_DISCOVERED &&
-        peer->state != PT_PEER_DISCONNECTED) {
-        return PT_ERR_NOT_CONNECTED;
-    }
 
     pt_peer_reset_rx(peer);
 
@@ -686,6 +615,29 @@ PT_Status PT_Connect(PT_Context *pub_ctx, PT_Peer *pub_peer)
     return PT_OK;
 }
 
+PT_Status PT_Connect(PT_Context *pub_ctx, PT_Peer *pub_peer)
+{
+    PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
+    PT_Peer_Internal *peer = (PT_Peer_Internal *)pub_peer;
+
+    if (!ctx || !peer || !peer->in_use) return PT_ERR_INVALID_ARG;
+
+    if (peer->state != PT_PEER_DISCOVERED &&
+        peer->state != PT_PEER_DISCONNECTED) {
+        return PT_ERR_NOT_CONNECTED;
+    }
+
+    if (peer->connect_start > 0 || peer->dial_held) {
+        return PT_OK;   /* already dialling */
+    }
+    /* a new link reuses the queue the old one is still draining */
+    if (peer->txq_holder) {
+        peer->dial_held = 1;
+        return PT_OK;
+    }
+    return pt_dial(ctx, peer);
+}
+
 void PT_Disconnect(PT_Context *pub_ctx, PT_Peer *pub_peer)
 {
     PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
@@ -694,9 +646,10 @@ void PT_Disconnect(PT_Context *pub_ctx, PT_Peer *pub_peer)
     if (!ctx || !peer) return;
     if (peer->state != PT_PEER_CONNECTED) return;
 
-    send_goodbye(ctx, peer);
-
+    pt_api_enter(ctx);
+    pt_messaging_send_goodbye(ctx, peer);
     pt_handle_peer_disconnect(ctx, peer, PT_QUIT);
+    pt_api_leave(ctx);
 }
 
 void PT_DisconnectAll(PT_Context *pub_ctx)
@@ -707,10 +660,11 @@ void PT_DisconnectAll(PT_Context *pub_ctx)
 
     if (!ctx) return;
 
+    pt_api_enter(ctx);
     for (i = 0; i < ctx->max_peers; i++) {
         if (ctx->peers[i].in_use &&
             ctx->peers[i].state == PT_PEER_CONNECTED) {
-            send_goodbye(ctx, &ctx->peers[i]);
+            pt_messaging_send_goodbye(ctx, &ctx->peers[i]);
             pt_handle_peer_disconnect(ctx, &ctx->peers[i], PT_QUIT);
             count++;
         }
@@ -719,10 +673,11 @@ void PT_DisconnectAll(PT_Context *pub_ctx)
     if (count > 0) {
         CLOG_INFO("Disconnected all peers (%d)", count);
     }
+    pt_api_leave(ctx);
 }
 
 /* ------------------------------------------------------------------ */
-/* Public API: Messaging (stubs -- implemented in pt_messaging.c)      */
+/* Public API: Messaging                                               */
 /* ------------------------------------------------------------------ */
 
 void PT_RegisterMessage(PT_Context *pub_ctx, unsigned char type,
@@ -764,8 +719,7 @@ int pt_interval_due(unsigned long *next, unsigned long now,
 
 /* Per-peer connect/keepalive/inactivity sweep.  Split out of PT_Poll so
    the core-logic unit tests can drive it directly by setting
-   ctx->current_time -- matching pt_discovery_check_timeouts() and
-   pt_messaging_check_reassembly_timeouts(), the sibling sweeps. */
+   ctx->current_time, as with pt_discovery_check_timeouts(). */
 void pt_check_peer_timeouts(PT_Context_Internal *ctx)
 {
     int i;
@@ -808,14 +762,25 @@ void pt_check_peer_timeouts(PT_Context_Internal *ctx)
     }
 }
 
+/* 1 once the higher IP has waited long enough for the lower one's dial: it
+   may be unable to reach us (our firewall), though we can reach it. */
+static int pt_mesh_waited(PT_Context_Internal *ctx, PT_Peer_Internal *p)
+{
+    if (pt_ip_cmp(pt_local_ip_for(ctx, p->ip_addr), p->ip_addr) == 0) return 0;
+    p->mesh_wait = pt_clamp_stamp(p->mesh_wait, ctx->current_time);
+    if (p->mesh_wait == 0) {
+        p->mesh_wait = ctx->current_time ? ctx->current_time : 1;
+    }
+    return PT_ELAPSED(ctx->current_time, p->mesh_wait) >= PT_MESH_FALLBACK;
+}
+
 /* Auto-mesh dial sweep.  When enabled, keep a connection open to every
-   discovered peer this node should dial.  Gated on a retry timer so a
-   peer whose dial fails instantly (connection refused) is not re-dialed
-   every poll -- PT_CONNECT_TIMEOUT / connect_start throttles an in-flight
-   dial, and this timer throttles the retry after it clears.  Each pair is
-   dialed from one side only (PT_ShouldInitiate: byte-wise local < peer), so
-   two peers never dial each other at once: the simultaneous-connect race
-   is impossible by construction and the mesh self-heals after any drop. */
+   discovered peer.  Gated on a retry timer so a peer whose dial fails
+   instantly (connection refused) is not re-dialed every poll --
+   PT_CONNECT_TIMEOUT / connect_start throttles an in-flight dial, and this
+   timer throttles the retry after it clears.  The lower IP dials
+   (PT_ShouldInitiate), so a pair does not race; the higher one dials only
+   after PT_MESH_FALLBACK without a link. */
 void pt_mesh_dial_sweep(PT_Context_Internal *ctx)
 {
     int i;
@@ -827,14 +792,48 @@ void pt_mesh_dial_sweep(PT_Context_Internal *ctx)
     for (i = 0; i < ctx->max_peers; i++) {
         PT_Peer_Internal *p = &ctx->peers[i];
         if (!p->in_use) continue;
-        /* Only idle, dialable peers we are the designated initiator for.
-           connect_start == 0 means no dial is in flight for this peer. */
-        if (p->connect_start != 0) continue;
-        if (p->state != PT_PEER_DISCOVERED &&
-            p->state != PT_PEER_DISCONNECTED) continue;
-        if (!PT_ShouldInitiate((const PT_Context *)ctx,
-                               (const PT_Peer *)p)) continue; /* higher listens */
+        /* Only idle, dialable peers.  connect_start == 0 means no dial is
+           in flight for this peer. */
+        if (p->connect_start != 0 || (p->state != PT_PEER_DISCOVERED &&
+                                      p->state != PT_PEER_DISCONNECTED)) {
+            continue;
+        }
+        if (!PT_ShouldInitiate((const PT_Context *)ctx, (const PT_Peer *)p) &&
+            !pt_mesh_waited(ctx, p)) continue;
+        p->mesh_wait = 0;
         PT_Connect((PT_Context *)ctx, (PT_Peer *)p);
+    }
+}
+
+/* Make the dials PT_Connect held back, now their queues are free. */
+static void pt_dial_held(PT_Context_Internal *ctx)
+{
+    int i;
+    for (i = 0; i < ctx->max_peers; i++) {
+        PT_Peer_Internal *p = &ctx->peers[i];
+        if (!p->in_use || !p->dial_held || p->txq_holder) continue;
+        p->dial_held = 0;
+        if (pt_dial(ctx, p) != PT_OK) {
+            pt_fail_dial(ctx, p, "Connection failed");
+        }
+    }
+}
+
+/* Push queued bytes, and report peers whose link could not keep them.
+   Done here, not in PT_Send, so no callback runs inside a send. */
+static void pt_flush_peers(PT_Context_Internal *ctx)
+{
+    int i;
+    for (i = 0; i < ctx->max_peers; i++) {
+        PT_Peer_Internal *p = &ctx->peers[i];
+        if (!p->in_use || p->state != PT_PEER_CONNECTED) continue;
+        /* a send that fails now is acted on next poll, after UDP has been
+           read: the peer may have said it was leaving */
+        if (p->tx_failed) {
+            pt_handle_peer_disconnect(ctx, p, PT_DISCONNECT_ERROR);
+        } else {
+            pt_txq_flush(ctx, p);
+        }
     }
 }
 
@@ -844,7 +843,8 @@ void PT_Poll(PT_Context *pub_ctx)
 
     if (!ctx) return;
 
-    ctx->current_time = pt_get_time();
+    pt_api_enter(ctx);
+    ctx->current_time = pt_platform_time();
 
     /* Discovery broadcast timer */
     if (ctx->discovery_active &&
@@ -864,15 +864,18 @@ void PT_Poll(PT_Context *pub_ctx)
         }
     }
 
-    /* Timeout sweeps: discovery, per-peer connect/keepalive/inactivity,
-       reassembly.  All three are extracted so the core-logic unit tests
-       can drive each directly with a hand-set ctx->current_time. */
+    /* Timeout sweeps: discovery and per-peer connect/keepalive/inactivity,
+       extracted so the core-logic unit tests can drive each directly with a
+       hand-set ctx->current_time.  A partial message has no timeout of its
+       own: it lives as long as the link does. */
     pt_discovery_check_timeouts(ctx);
+    pt_flush_peers(ctx);
     pt_check_peer_timeouts(ctx);
-    pt_messaging_check_reassembly_timeouts(ctx);
+    pt_dial_held(ctx);
 
     /* Maintain the full mesh (no-op unless PT_EnableAutoMesh was called). */
     pt_mesh_dial_sweep(ctx);
+    pt_api_leave(ctx);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1009,6 +1012,10 @@ PT_Status PT_SetName(PT_Context *pub_ctx, const char *name)
     if (!ctx || !name) return PT_ERR_INVALID_ARG;
     namelen = strlen(name);
     if (namelen > PT_NAME_MAX) return PT_ERR_INVALID_ARG;
+    if (namelen == 0) {
+        name = PT_DEFAULT_NAME;
+        namelen = strlen(name);
+    }
     memcpy(ctx->name, name, namelen + 1);
     pt_discovery_build_packet(ctx);
 
@@ -1034,7 +1041,8 @@ int PT_ShouldInitiate(const PT_Context *pub_ctx, const PT_Peer *pub_peer)
        "lower-IP-dialed connection wins" rule (pt_handle_incoming_connection),
        so gating every PT_Connect on this means a pair is never dialed from
        both sides at once -- the simultaneous-connect race cannot arise. */
-    return pt_ip_cmp(ctx->local_ip, peer->ip_addr) < 0;
+    return pt_ip_cmp(pt_local_ip_for(ctx, peer->ip_addr),
+                     peer->ip_addr) < 0;
 }
 
 void PT_EnableAutoMesh(PT_Context *pub_ctx, int enable)
@@ -1052,20 +1060,31 @@ int PT_GetPeerRank(const PT_Context *pub_ctx, const PT_Peer *pub_peer)
     const PT_Context_Internal *ctx = (const PT_Context_Internal *)pub_ctx;
     const PT_Peer_Internal *peer = (const PT_Peer_Internal *)pub_peer;
     unsigned long target_ip;
+    unsigned long self_ip;
     int rank = 0;
     int i;
 
     if (!ctx) return -1;
 
+    /* The address the others know us by: the one on their subnet. */
+    self_ip = ctx->local_ip;
+    for (i = 0; i < ctx->max_peers; i++) {
+        if (ctx->peers[i].in_use &&
+            ctx->peers[i].state == PT_PEER_CONNECTED) {
+            self_ip = pt_local_ip_for(ctx, ctx->peers[i].ip_addr);
+            break;
+        }
+    }
+
     if (peer) {
         if (peer->state != PT_PEER_CONNECTED) return -1;
         target_ip = peer->ip_addr;
     } else {
-        target_ip = ctx->local_ip;
+        target_ip = self_ip;
     }
 
     /* Count connected peers + self with IP below target */
-    if (pt_ip_cmp(ctx->local_ip, target_ip) < 0) rank++;
+    if (pt_ip_cmp(self_ip, target_ip) < 0) rank++;
 
     for (i = 0; i < ctx->max_peers; i++) {
         if (!ctx->peers[i].in_use) continue;

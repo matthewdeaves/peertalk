@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 #
 # Static-analysis gate for the PeerTalk SDK (POSIX build of core + backend).
-# Extends tools/cppcheck.sh with clang-tidy, scan-build and an ASan/UBSan run
-# of tests/test_seam.c.  Standard tools only (Constitution XI); every stage
+# Extends tools/cppcheck.sh with clang-tidy, scan-build, an ASan/UBSan run
+# of tests/test_seam.c and tools/code_health.py (needs lizard 1.24.3).  Standard tools only (Constitution XI); every stage
 # exits non-zero on a finding so it can gate a release.
 #
 # Usage:  CLOG_DIR=~/clog tools/static-analysis.sh [stage...]
-#         stages: cppcheck tidy scan sanitize   (default: all)
+#         stages: layers c89 health cppcheck tidy scan sanitize classic (default: all)
 # Env:    CLOG_DIR  clog checkout (default ~/clog)
 #         LLVM_BIN  dir with clang-tidy/scan-build (default: PATH, then
 #                   /opt/homebrew/opt/llvm/bin)
@@ -24,7 +24,7 @@ tool() { if [ -n "$llvm" ] && [ -x "$llvm/$1" ]; then echo "$llvm/$1"; else comm
 
 [ -d "$clog/include" ] || { echo "clog headers not found at $clog (set CLOG_DIR)" >&2; exit 1; }
 mkdir -p "$out"
-stages=("$@"); [ ${#stages[@]} -eq 0 ] && stages=(cppcheck tidy scan sanitize)
+stages=("$@"); [ ${#stages[@]} -eq 0 ] && stages=(layers c89 health cppcheck tidy scan sanitize classic)
 rc=0
 fail() { echo "FAIL: $1" >&2; rc=1; }
 
@@ -35,6 +35,27 @@ cd "$repo"
 
 for stage in "${stages[@]}"; do
 case "$stage" in
+layers)
+    echo "== include and call layering =="
+    sh "$repo/tools/check-layers.sh" && echo "ok" || fail layers ;;
+
+c89)
+    echo "== C89 declarations, SDK sources =="
+    for f in "${SDK[@]}"; do
+        "${CC:-cc}" -std=gnu89 -Wall -Wdeclaration-after-statement -Werror \
+            -fsyntax-only "${INC[@]}" "$f" || fail "c89 $f"
+    done ;;
+
+health)
+    echo "== complexity, length, duplication and dead code =="
+    python3 "$repo/tools/code_health.py" || fail health ;;
+
+classic)
+    echo "== MacTCP and OT backends against fake transports, ASan+UBSan =="
+    CLOG_DIR="$clog" "$repo/tests/classic/run.sh" -fsanitize=address,undefined \
+        -fno-sanitize-recover=undefined > "$out/classic.txt" 2>&1 \
+        && echo "ok" || { grep -E 'FAIL|error|runtime' "$out/classic.txt" | head -30; fail classic; } ;;
+
 cppcheck)
     echo "== cppcheck (existing project script) =="
     CLOG_DIR="$clog" "$repo/tools/cppcheck.sh" > "$out/cppcheck.txt" 2>&1 \
@@ -65,16 +86,26 @@ cd "$repo"
 for f in ${SDK[*]}; do \$CC -std=c89 ${INC[*]} -c \$f -o "$out/sb_\$(basename \$f).o"; done
 INNER
     rm -rf "$out/scan-build"
+    # An analyzer that lacks one of these checks analyses nothing and still
+    # reports no bugs: ask only for those it knows, and fail on its own errors.
+    cl="$(tool clang)" || { echo "clang missing" >&2; fail scan; continue; }
+    known="$("$cl" -cc1 -analyzer-checker-help -analyzer-checker-help-alpha 2>/dev/null)
+$("$cl" -cc1 -analyzer-checker-help-developer 2>/dev/null)"
     en=(); for c in alpha.unix.cstring.OutOfBounds alpha.unix.cstring.BufferOverlap \
         alpha.core.TestAfterDivZero optin.taint.GenericTaint optin.taint.TaintedAlloc \
-        optin.taint.TaintedDiv security.insecureAPI.strcpy \
+        optin.taint.TaintedDiv \
+        alpha.security.taint.GenericTaint alpha.security.taint.TaintPropagation \
+        security.insecureAPI.strcpy \
         security.insecureAPI.DeprecatedOrUnsafeBufferHandling \
-        security.insecureAPI.UncheckedReturn; do en+=(-enable-checker "$c"); done
+        security.insecureAPI.UncheckedReturn; do
+        case "$known" in *" $c "*|*" $c"$'\n'*) en+=(-enable-checker "$c");; *) echo "   (no $c here)";; esac
+    done
     # NOT enabled on purpose: alpha.core.PointerArithm / CastToStruct fire on the
     # intentional single-arena carve in pt_memory.c (false positive).
     "$sb" ${llvm:+--use-analyzer="$llvm/clang"} "${en[@]}" --status-bugs \
         -o "$out/scan-build" bash "$out/sb_inner.sh" > "$out/scan-build.log" 2>&1 \
-        && echo "ok" || { grep -E 'warning:' "$out/scan-build.log" | head -30; fail scan-build; } ;;
+        && ! grep -qE '^error:|encountered problems' "$out/scan-build.log" \
+        && echo "ok" || { grep -E 'warning:|^error:' "$out/scan-build.log" | sort | uniq -c | head -40; fail scan-build; } ;;
 
 sanitize)
     echo "== test_seam under ASan+UBSan =="
@@ -83,6 +114,7 @@ sanitize)
     [ -n "$clog_src" ] || { echo "no clog source under $clog/src" >&2; fail sanitize; continue; }
     "$cc" -std=c11 -g -O1 -fno-omit-frame-pointer \
         -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+        -include tests/seam_ports.h \
         "${INC[@]}" -I tests "${SDK[@]}" "$clog_src" tests/test_seam.c \
         -o "$out/test_seam_san" > "$out/sanitize-build.txt" 2>&1 \
         || { cat "$out/sanitize-build.txt"; fail "sanitize build"; continue; }

@@ -7,7 +7,7 @@
 ```mermaid
 graph TB
     Dev["App Developer<br/><i>Games and chat apps</i>"]
-    SDK["<b>PeerTalk SDK</b><br/>C89 LAN peer-to-peer networking<br/>29 functions, 4,720 LOC"]
+    SDK["<b>PeerTalk SDK</b><br/>C89 LAN peer-to-peer networking<br/>C89, one public header"]
     LAN["LAN<br/><i>Ethernet</i>"]
     Clog["clog<br/><i>Logging library</i>"]
 
@@ -27,12 +27,12 @@ graph TB
 graph TB
     Dev["App Developer"]
 
-    subgraph SDK ["PeerTalk SDK — 4,720 LOC"]
-        API["<b>peertalk.h</b><br/>29 functions<br/><i>C89, 179 LOC</i>"]
-        Core["<b>Core Layer</b><br/>Discovery, messaging, memory, debug<br/><i>C89, 1,892 LOC</i>"]
-        POSIX["<b>POSIX Backend</b><br/>BSD sockets + select()<br/><i>C89, 552 LOC</i>"]
-        MacTCP["<b>MacTCP Backend</b><br/>Async PBs + ASR flags<br/><i>C89, 1,051 LOC</i>"]
-        OT["<b>OT Backend</b><br/>Endpoints + notifiers<br/><i>C89, 1,046 LOC</i>"]
+    subgraph SDK ["PeerTalk SDK"]
+        API["<b>peertalk.h</b><br/>31 functions<br/><i>C89</i>"]
+        Core["<b>Core Layer</b><br/>Discovery, messaging, memory, debug<br/><i>C89</i>"]
+        POSIX["<b>POSIX Backend</b><br/>BSD sockets + select()<br/><i>C89</i>"]
+        MacTCP["<b>MacTCP Backend</b><br/>Async PBs + ASR flags<br/><i>C89</i>"]
+        OT["<b>OT Backend</b><br/>Endpoints + notifiers<br/><i>C89</i>"]
     end
 
     Dev --> API
@@ -53,12 +53,12 @@ graph TB
 
 ```mermaid
 graph LR
-    subgraph Core ["Core Layer — 1,892 LOC"]
-        ptcore["<b>pt_core.c</b><br/>848 LOC<br/><i>Lifecycle, peers, callbacks, debug</i>"]
-        disc["<b>pt_discovery.c</b><br/>156 LOC<br/><i>UDP broadcast discovery</i>"]
-        msg["<b>pt_messaging.c</b><br/>380 LOC<br/><i>Framing, chunking, routing</i>"]
-        mem["<b>pt_memory.c</b><br/>203 LOC<br/><i>Single-block allocator</i>"]
-        internal["<b>pt_internal.h</b><br/>305 LOC<br/><i>Types, constants, vtable</i>"]
+    subgraph Core ["Core Layer"]
+        ptcore["<b>pt_core.c</b><br/><i>Lifecycle, peers, callbacks, debug</i>"]
+        disc["<b>pt_discovery.c</b><br/><i>UDP broadcast discovery</i>"]
+        msg["<b>pt_messaging.c</b><br/><i>Framing, chunking, routing</i>"]
+        mem["<b>pt_memory.c</b><br/><i>Single-block allocator</i>"]
+        internal["<b>pt_internal.h</b><br/><i>Types, constants, vtable</i>"]
     end
 
     ptcore --> disc
@@ -76,22 +76,26 @@ graph LR
 
 ## Platform Backends
 
+Besides moving bytes, each platform supplies the heap, buffer sizing and
+clock: `pt_posix.c`, and `mac/pt_mac_system.c` shared by MacTCP and Open
+Transport. The core has no platform branches (`tools/check-layers.sh`).
+
 ```mermaid
 graph TB
-    subgraph POSIX ["POSIX — 548 LOC"]
+    subgraph POSIX ["POSIX"]
         p1["Sockets<br/><i>UDP :7353/:7355, TCP :7354</i>"]
         p2["select() loop<br/><i>Non-blocking poll</i>"]
         p3["Connections<br/><i>Connect/accept per peer</i>"]
     end
 
-    subgraph MacTCP ["MacTCP — 995 LOC"]
-        m1["TCP Streams<br/><i>32 async, 8KB buffers</i>"]
+    subgraph MacTCP ["MacTCP"]
+        m1["TCP Streams<br/><i>8 async, two sends in flight</i>"]
         m2["ASR Callbacks<br/><i>Interrupt-safe flags</i>"]
         m3["UDP Streams<br/><i>Async read + return</i>"]
     end
 
-    subgraph OT ["Open Transport — 1,001 LOC"]
-        o1["TCP Endpoints<br/><i>32 eps + tilisten</i>"]
+    subgraph OT ["Open Transport"]
+        o1["TCP Endpoints<br/><i>8 eps + tilisten</i>"]
         o2["Notifiers<br/><i>OTAtomic* flags</i>"]
         o3["UDP Endpoints<br/><i>OTRcvUData drain</i>"]
     end
@@ -164,14 +168,14 @@ graph LR
 
 ```mermaid
 graph LR
-    subgraph tests ["7 Test Apps — 2,040 LOC"]
-        t1["<b>test_lifecycle</b><br/>210 LOC<br/><i>Connect/disconnect cycles</i>"]
-        t2["<b>test_fast</b><br/>308 LOC<br/><i>60Hz UDP — Bomberman</i>"]
-        t3["<b>test_reliable</b><br/>307 LOC<br/><i>TCP moves — Chess</i>"]
-        t4["<b>test_chat</b><br/>259 LOC<br/><i>Bidirectional TCP chat</i>"]
-        t5["<b>test_multi</b><br/>294 LOC<br/><i>2-4 peer broadcast</i>"]
-        t6["<b>test_init_only</b><br/>186 LOC<br/><i>Init + error paths</i>"]
-        t7["<b>test_clog_minimal</b><br/>43 LOC<br/><i>Logging only</i>"]
+    subgraph tests ["Test Apps"]
+        t1["<b>test_lifecycle</b><br/><i>Connect/disconnect cycles</i>"]
+        t2["<b>test_fast</b><br/><i>60Hz UDP — Bomberman</i>"]
+        t3["<b>test_reliable</b><br/><i>TCP moves — Chess</i>"]
+        t4["<b>test_chat</b><br/><i>Bidirectional TCP chat</i>"]
+        t5["<b>test_multi</b><br/><i>2-4 peer broadcast</i>"]
+        t6["<b>test_init_only</b><br/><i>Init + error paths</i>"]
+        t7["<b>test_clog_minimal</b><br/><i>Logging only</i>"]
     end
 
     style t1 fill:#438dd5,stroke:#2e6295,color:#fff
@@ -220,11 +224,17 @@ connected to every other) does not want to manage that by hand. Calling
 `PT_EnableAutoMesh(ctx, 1)` once makes PeerTalk maintain the mesh itself: each
 `PT_Poll`, a throttled sweep (`pt_mesh_dial_sweep`, 2 s retry interval) dials
 every discovered peer this node is the designated initiator for — the one with
-the lower IP (`PT_ShouldInitiate`, `local_ip < peer_ip`). Because each pair is
-therefore dialed from **exactly one side**, two peers never dial each other at
-once: the simultaneous-connect race cannot arise by construction (the
-tiebreaker above remains only as a safety net), and a dropped link is
-re-dialed automatically, so the mesh self-heals. It is opt-in and composes with
+the lower IP (`PT_ShouldInitiate`, `local_ip < peer_ip`). Each pair is
+therefore dialed from **one side** at first, so two peers do not normally dial
+each other at once (the tiebreaker above settles it when they do), and a
+dropped link is re-dialed automatically, so the mesh self-heals. If no link
+has come after 10 s, the higher IP dials too (the lower one may be unable to
+reach it), and a dial that has been pending for 4 s then gives way to the
+incoming one.
+In that case an app may see `on_error` for a dial it did not ask for, and, if
+both dials get through, a link reported `on_disconnected`
+(`PT_DISCONNECT_ERROR`) and at once `on_connected` again for the same peer;
+what was queued on the first link is lost. It is opt-in and composes with
 the primitive — an app wanting a star/host topology leaves it off and calls
 `PT_Connect` itself. This is the topology layer any full-mesh LAN app needs:
 the SDK owns *who is connected to whom*; the app owns *when to act and who is
@@ -273,29 +283,25 @@ sequenceDiagram
 ```mermaid
 graph LR
     subgraph block ["Single Allocation Block"]
-        go["Global Overhead<br/><i>1,024 bytes</i>"]
         pa["Peers Array<br/><i>N x sizeof(Peer)</i>"]
         subgraph peer0 ["Per-Peer Buffers (x N)"]
             tr["tcp_recv<br/><i>4,100 - 8,192</i>"]
-            ts["tcp_send<br/><i>1,024 - 4,096</i>"]
-            ub["udp_buf<br/><i>512</i>"]
-            rb["reassembly<br/><i>4,096 - 65,536</i>"]
-            md["metadata<br/><i>128</i>"]
+            ts["tcp_send (MacTCP only)<br/><i>1,024 - 4,096</i>"]
+            rb["reassembly<br/><i>4,096</i>"]
+            tq["send queue<br/><i>5,632 - 74,752</i>"]
         end
     end
 
-    go --> pa --> peer0
+    pa --> peer0
 
-    style go fill:#1168bd,stroke:#0b4884,color:#fff
     style pa fill:#1168bd,stroke:#0b4884,color:#fff
     style tr fill:#438dd5,stroke:#2e6295,color:#fff
     style ts fill:#438dd5,stroke:#2e6295,color:#fff
-    style ub fill:#438dd5,stroke:#2e6295,color:#fff
     style rb fill:#438dd5,stroke:#2e6295,color:#fff
-    style md fill:#438dd5,stroke:#2e6295,color:#fff
+    style tq fill:#438dd5,stroke:#2e6295,color:#fff
 ```
 
-**Sizing**: On Classic Mac, `FreeMem() x 75%` determines the budget. Buffer sizes scale with available memory (3 tiers). Max 32 peers. Zero malloc after init.
+**Sizing**: On Classic Mac, `FreeMem() x 75%` determines the budget. Buffer sizes scale with available memory (3 tiers). Max 7 peers on Classic Mac. Each peer has a send queue (4 to 64 KB by tier, plus 1/8 plus 1 KB) holding reliable frames until the transport accepts them. Zero malloc after init.
 
 ## Chunking and Reassembly Sequence
 
@@ -324,7 +330,7 @@ sequenceDiagram
     N->>R: Frame arrives
     R->>R: received == total → deliver to callback
 
-    Note over R: 5s timeout if chunks stop arriving
+    Note over R: A partial message is dropped only with its connection
 ```
 
 ## Poll Cycle
@@ -341,10 +347,8 @@ graph TB
     dtact["Fire on_peer_lost"]
     ct{"Connect<br/>timeout? (15s)"}
     ctact["Abort, fire error"]
-    tt{"TCP inactive?<br/>(60s)"}
+    tt{"TCP inactive?<br/>(8s)"}
     ttact["Disconnect (TIMEOUT)"]
-    rt{"Reassembly<br/>timeout? (5s)"}
-    rtact["Reset reassembly"]
     done["Return"]
 
     poll --> time --> disc
@@ -355,10 +359,8 @@ graph TB
     dt -->|no| ct
     ct -->|yes| ctact --> tt
     ct -->|no| tt
-    tt -->|yes| ttact --> rt
-    tt -->|no| rt
-    rt -->|yes| rtact --> done
-    rt -->|no| done
+    tt -->|yes| ttact --> done
+    tt -->|no| done
 
     style poll fill:#1168bd,stroke:#0b4884,color:#fff
     style plat fill:#1168bd,stroke:#0b4884,color:#fff
@@ -382,5 +384,11 @@ If an application needs to reject a peer that claims another peer's identity, th
 
 ## Known issues
 
-- **Shutdown ordering.** `PT_Shutdown` broadcasts a UDP leave and closes TCP gracelessly. A partner that handles the leave before it has processed the TCP close releases the connection itself with reason `PT_DISCONNECT_ERROR` and discards TCP data it has not yet read, so it can lose in-flight messages and never sees `PT_QUIT`. `on_peer_lost` fires in either order. This is accepted behaviour; apps that need a clean "peer left" signal should use `on_peer_lost`.
-- **Open Transport partial send (unverified).** `ot_tcp_send` in `pt_ot.c` loops on `OTSnd`; if a first `OTSnd` accepts part of a frame and a later one returns `kOTFlowErr`, the function reports failure with the frame half-written, which would desynchronise the stream for the rest of that connection (the POSIX backend closes the connection on a partial send; OT does not). Not reproduced on hardware and not yet confirmed from the OT sources; treat it as a risk in the OT backend until tested.
+- **Shutdown ordering.** `PT_Shutdown` broadcasts a UDP leave and closes TCP abruptly. A partner normally reports the leave as `PT_QUIT`, whether its link then ends by reset, abort or close: every backend reads UDP before the connections, and MacTCP and Open Transport act only on an end seen before that read. The leave is one datagram; if it is lost the end is reported as `PT_DISCONNECT_ERROR`. It releases the connection on hearing the leave, so TCP data it has not yet read is lost. An app whose last messages must arrive calls `PT_DisconnectAll` and keeps polling before `PT_Shutdown`.
+- **Closing.** `PT_Disconnect` closes in the background on every backend: the stream, endpoint or socket is kept until the queued bytes and goodbye are sent and, on MacTCP and Open Transport, the peer has closed too (TCPClose, `OTSndOrderlyDisconnect`), for at most 8 s. Then it is reset. A new link with the same peer takes the queue over and ends the old one sooner (`PT_Connect` waits for it first), as does a shortage of slots on the Mac; Open Transport endpoints without orderly release are reset at once. A reset can cost the peer data it has not yet read.
+- **Discovery stopped on both sides.** After `PT_StopDiscovery` on both ends, a link cut for more than 15 s does not come back: neither side announces, so the peer records expire. It returns when one of them calls `PT_StartDiscovery` again.
+- **Cross builds and hardware.** The 1.14.0 MacTCP (68k) and Open Transport changes are tested against fake transports on the build host and on emulated Macs (System 6.0.8, Mac OS 9.2.2), not yet on real hardware. PPC MacTCP is built and tested against the fake transport only. A failed Open Transport accept has only been seen with the fake transport.
+
+## Layering
+
+`peertalk.h` exposes no clog type or macro. The core includes no MacTCP, Open Transport or socket header. Backends move bytes and report events; they build no discovery packets and set no message policy. They do hand received datagrams and accepted connections to the core's `pt_discovery_receive`, `pt_messaging_process_udp_data` and `pt_handle_incoming_connection`. `tools/check-layers.sh` checks this from the includes and call names. `tools/code_health.py` (the `health` stage of `tools/static-analysis.sh`, also run in CI) keeps functions within complexity, length and parameter limits and fails on dead or duplicated code.
