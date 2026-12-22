@@ -41,9 +41,12 @@ static unsigned long pt_get_time(void)
     return (unsigned long)((double)mach_absolute_time() * tb.numer /
                            tb.denom / 1e9) + 1;
 #elif defined(PT_PLATFORM_POSIX)
+    /* On failure keep the last reading: timers stand still, so nothing
+       times out on a clock that cannot be read. */
+    static time_t last;
     struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (unsigned long)ts.tv_sec + 1;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) last = ts.tv_sec;
+    return (unsigned long)last + 1;
 #elif defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
     /* TickCount() returns ticks at ~60Hz, safe at main loop time */
     return (unsigned long)(TickCount() / 60 + 1);
