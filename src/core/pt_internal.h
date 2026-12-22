@@ -50,6 +50,7 @@
 #define PT_DEFAULT_NAME      "peer"  /* used for an empty name */
 #define PT_DISCOVERY_TIMEOUT    15  /* seconds before peer lost */
 #define PT_TCP_TIMEOUT          8  /* seconds of TCP inactivity */
+#define PT_TCP_STALLED          20 /* the same, while UDP still arrives */
 #define PT_KEEPALIVE_INTERVAL   2  /* seconds between TCP keepalives */
 #define PT_CONNECT_TIMEOUT      15  /* seconds to establish TCP */
 #define PT_MESH_RETRY_INTERVAL  2   /* seconds between auto-mesh dial sweeps */
@@ -193,6 +194,7 @@ typedef struct PT_Peer_Internal {
     char          addr_str[16];     /* dotted-quad string */
     unsigned long last_seen;        /* timestamp (seconds) */
     unsigned long last_tcp_activity;/* for TCP inactivity timeout */
+    unsigned long last_udp;         /* last fast message from it */
     unsigned long last_tcp_send;    /* for keepalive scheduling */
     unsigned long connect_start;    /* when tcp_connect was initiated */
     unsigned long mesh_wait;        /* auto-mesh: waiting for their dial */

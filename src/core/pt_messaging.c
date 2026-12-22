@@ -480,6 +480,7 @@ void pt_messaging_process_udp_data(PT_Context_Internal *ctx,
     /* Find sender peer */
     peer = pt_find_peer_by_ip(ctx, source_ip);
     if (!peer || peer->state != PT_PEER_CONNECTED) return;
+    peer->last_udp = ctx->current_time;
 
     if (payload_len > sizeof(ctx->udp_rx.b)) return;
 
