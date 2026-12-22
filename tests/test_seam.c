@@ -2782,17 +2782,33 @@ static void test_posix_parting_unread_input(void)
     reset_all_peers();
 }
 
+/* Full to the last byte, so not even a goodbye fits.  A 4 KB write can
+   fail with room left, and the stack may move data along after a moment. */
+static void fill_socket(int fd)
+{
+    static unsigned char junk[4096];
+    size_t n;
+    int pass, took = 1;
+
+    for (pass = 0; pass < 50 && took; pass++) {
+        took = 0;
+        for (n = sizeof(junk); n > 0; n /= 2) {
+            while (write(fd, junk, n) > 0) took = 1;
+        }
+        usleep(2000);
+    }
+}
+
 /* The background close gives up after PT_TCP_TIMEOUT, or when the slot's
    queue memory is needed by a new link. */
 static void parting_gives_up(int by_time)
 {
-    static unsigned char junk[4096];
     int sv[2], i;
     FarEnd f;
     PT_Peer_Internal *p;
 
     if (tcp_pair(sv) != 0) { CHECK(0, "tcp pair"); return; }
-    while (write(sv[0], junk, sizeof(junk)) > 0) {}
+    fill_socket(sv[0]);
     p = connected_on(sv[0]);
     bye(p);
     poll_posix_round();
