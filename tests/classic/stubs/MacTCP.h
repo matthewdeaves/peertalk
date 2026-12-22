@@ -21,6 +21,10 @@ enum {  /* csCode */
 };
 enum { TCPClosing = 1, TCPULPTimeout, TCPTerminate, TCPDataArrival, TCPUrgent };
 
+/* The backend calls this where an ASR could interrupt its poll. */
+void fake_asr_window(void);
+#define PT_ASR_WINDOW() fake_asr_window()
+
 typedef struct { unsigned short length; Ptr ptr; } wdsEntry;
 
 typedef pascal void (*TCPNotifyUPP)(StreamPtr, unsigned short, Ptr,

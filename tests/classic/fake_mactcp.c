@@ -43,6 +43,16 @@ static Stream  s_tcp[NSTREAM];
 static UStream s_udp[4];
 static Dgram   s_q[NUDP];
 static int     s_nq;
+static void  (*s_window_hook)(void);
+
+void fake_asr_window(void)
+{
+    void (*fn)(void) = s_window_hook;
+    s_window_hook = NULL;
+    if (fn) fn();
+}
+
+void fake_at_asr_window(void (*fn)(void)) { s_window_hook = fn; }
 
 static void notify(Stream *s, unsigned short ev)
 {
@@ -189,6 +199,8 @@ static OSErr control(void *p, int async)
         pb->csParam.status.connectionState = (unsigned char)(s->connected ? 8 : 0);
         break;
     case TCPAbort:
+        /* "You are also given a terminate notification." */
+        if (s->connected || s->open_pb) notify(s, TCPTerminate);
         fail_pending(s);
         s->connected = 0;
         s->rxlen = 0;
@@ -266,6 +278,21 @@ void fake_stale_data_flag(int c) { notify(&s_tcp[c], TCPDataArrival); }
 void fake_close(int c, int orderly)
 {
     notify(&s_tcp[c], orderly ? TCPClosing : TCPTerminate);
+}
+
+/* A passive open fails and leaves a terminate event behind. */
+void fake_fail_listen(void)
+{
+    int i;
+    for (i = 0; i < NSTREAM; i++) {
+        Stream *s = &s_tcp[i];
+        if (s->used && s->open_pb && s->open_pb->csCode == TCPPassiveOpen) {
+            notify(s, TCPTerminate);
+            s->open_pb->ioResult = connectionTerminated;
+            s->open_pb = NULL;
+            return;
+        }
+    }
 }
 
 size_t fake_sent(int c, unsigned char *out, size_t cap)

@@ -262,6 +262,41 @@ static void t_dead_send(void)
     CHECK(fake_blocked == 0, "PT_Send did not block");
 }
 
+/* An ASR between the poll's read and clear of the event must not be lost. */
+static int g_conn_id;
+
+static void raise_data(void)
+{
+    unsigned char one[16];
+    fake_feed(g_conn_id, one, frame(one, MSG_R, "late", 4));
+}
+
+static void raise_close(void) { fake_close(g_conn_id, 1); }
+
+static void t_asr_race(void)
+{
+    start();
+    g_conn_id = accept_one(PEER_IP);
+    fake_at_asr_window(raise_data);
+    poll_n(4);
+    CHECK(g_msgs == 1 && fake_unread(g_conn_id) == 0,
+          "data announced inside the window is read");
+    fake_at_asr_window(raise_close);
+    poll_n(4);
+    CHECK(g_disc == 1, "close announced inside the window is seen");
+}
+
+/* A failed passive open must not hand its events to the next connection. */
+static void t_stale_terminate(void)
+{
+    start();
+    fake_fail_listen();
+    poll_n(2);
+    CHECK(accept_one(PEER_IP) >= 0, "listening again");
+    poll_n(3);
+    CHECK(g_conn == 1 && g_disc == 0, "the next connection stays up");
+}
+
 #endif
 
 /* Item 7: a burst of datagrams is drained, not one per poll. */
@@ -403,6 +438,8 @@ int main(int argc, char **argv)
 #else
         {"stale_flag", t_stale_flag},
         {"dead_send", t_dead_send},
+        {"asr_race", t_asr_race},
+        {"stale_terminate", t_stale_terminate},
 #endif
         {"send_then_disconnect", t_send_then_disconnect},
         {"refused_dial", t_refused_dial},

@@ -26,6 +26,8 @@ int    fake_udp_pending(int port);
 
 /* MacTCP only */
 void   fake_stale_data_flag(int c);          /* ASR says data, none there */
+void   fake_at_asr_window(void (*fn)(void)); /* run once inside the poll */
+void   fake_fail_listen(void);
 /* OT only */
 void   fake_udp_error(int port);             /* ICMP error: T_UDERR */
 void   fake_godata_during_flow_err(int c);   /* T_GODATA before OTSnd returns */

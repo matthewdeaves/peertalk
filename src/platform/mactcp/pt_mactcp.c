@@ -34,10 +34,10 @@
 #define STREAM_CONNECTED    3
 #define STREAM_CLOSING      4       /* no owner; sends still in flight */
 
-/* ASR flag bits */
-#define FLAG_DATA_AVAIL     0x01
-#define FLAG_REMOTE_CLOSE   0x02
-#define FLAG_TERMINATED     0x04
+/* Tests define this to run code where an ASR could interrupt the poll. */
+#ifndef PT_ASR_WINDOW
+#define PT_ASR_WINDOW()     ((void)0)
+#endif
 
 /* UDP_FLAG_DATA removed (T127): poll checks read_pending/ioResult,
    not flags. UDPDataArrival rarely fires when UDPRead outstanding. */
@@ -52,7 +52,12 @@ typedef struct {
     TCPiopb     open_pb;
     Ptr         buffer;
     wdsEntry    wds[SEND_PBS][2];
-    volatile unsigned char flags;
+    /* ASR events, one byte each.  The ASR only stores 1; the main loop
+       clears a byte before acting on it.  No read-modify-write is shared,
+       so no interrupt masking is needed on either CPU. */
+    volatile unsigned char ev_data;
+    volatile unsigned char ev_closing;
+    volatile unsigned char ev_terminated;
     int         state;
     unsigned char send_busy[SEND_PBS];
     unsigned char send_failed;
@@ -111,13 +116,13 @@ static pascal void tcp_asr(StreamPtr stream, unsigned short event,
 
     switch (event) {
     case TCPDataArrival:
-        ts->flags |= FLAG_DATA_AVAIL;
+        ts->ev_data = 1;
         break;
     case TCPClosing:
-        ts->flags |= FLAG_REMOTE_CLOSE;
+        ts->ev_closing = 1;
         break;
     case TCPTerminate:
-        ts->flags |= FLAG_TERMINATED;
+        ts->ev_terminated = 1;
         break;
     }
 }
@@ -129,41 +134,6 @@ static pascal void udp_asr(StreamPtr stream, unsigned short event,
        directly. UDPDataArrival rarely fires when UDPRead outstanding. */
     (void)stream; (void)event; (void)userDataPtr; (void)icmpMsg;
 }
-
-/* ------------------------------------------------------------------ */
-/* Interrupt control                                                   */
-/* ------------------------------------------------------------------ */
-
-#ifdef __m68k__
-/* 68k: disable interrupts via SR manipulation (supervisor mode).
-   MacTCP ASRs fire at hardware interrupt level and can preempt the
-   main loop between flag read and clear. */
-static short pt_disable_interrupts(void)
-{
-    short old_sr;
-    __asm__ __volatile__(
-        "move.w %%sr, %0\n\t"
-        "ori.w #0x0700, %%sr"
-        : "=d"(old_sr) : : "cc", "memory"
-    );
-    return old_sr;
-}
-
-static void pt_restore_interrupts(short old_sr)
-{
-    __asm__ __volatile__(
-        "move.w %0, %%sr"
-        : : "d"(old_sr) : "cc", "memory"
-    );
-}
-#else
-/* PPC: single-byte read and write are atomic on PPC. MacTCP on PPC
-   uses the same ASR model but completion routines run at deferred
-   task time, not hardware interrupt time. The snapshot-and-clear
-   is effectively safe without SR manipulation. */
-static short pt_disable_interrupts(void) { return 0; }
-static void pt_restore_interrupts(short old_sr) { (void)old_sr; }
-#endif
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
@@ -247,6 +217,15 @@ static StreamPtr create_udp_stream(short driverRef, Ptr buffer,
     return pb.udpStream;
 }
 
+/* Forget the previous connection's events.  Called before a stream gets a
+   new open, so anything a late ASR left behind cannot reach the next one. */
+static void clear_events(TCPStreamSlot *ts)
+{
+    ts->ev_data = 0;
+    ts->ev_closing = 0;
+    ts->ev_terminated = 0;
+}
+
 static void reset_send_state(TCPStreamSlot *ts)
 {
     int i;
@@ -293,7 +272,7 @@ static void abort_stream(int idx)
 
     /* TCPAbort terminates outstanding sends, so their blocks are ours. */
     reset_send_state(ts);
-    ts->flags = 0;
+    clear_events(ts);   /* after TCPAbort: it raises its own TCPTerminate */
     ts->state = STREAM_FREE;
     ts->owner = NULL;
 }
@@ -333,6 +312,7 @@ static void issue_passive_open(int idx, short driverRef,
     ts->open_pb.csParam.open.commandTimeoutValue = 0;
     ts->open_pb.ioCompletion = NULL;
 
+    clear_events(ts);
     PBControlAsync((ParmBlkPtr)&ts->open_pb);
     ts->state = STREAM_LISTENING;
     g_mactcp.listener_count++;
@@ -555,7 +535,7 @@ static void mactcp_cleanup_streams(PT_Context_Internal *ctx)
                                            g_mactcp.tcp_upp, (Ptr)ts);
             ts->state = STREAM_FREE;
             ts->owner = NULL;
-            ts->flags = 0;
+            clear_events(ts);
             reset_send_state(ts);
         }
     }
@@ -769,6 +749,7 @@ static PT_Status mactcp_tcp_connect(PT_Context_Internal *ctx,
     ts->open_pb.csParam.open.validityFlags = 0xC0;
     ts->open_pb.ioCompletion = NULL;
 
+    clear_events(ts);
     PBControlAsync((ParmBlkPtr)&ts->open_pb);
     ts->state = STREAM_CONNECTING;
 
@@ -860,17 +841,9 @@ static void mactcp_tcp_disconnect(PT_Context_Internal *ctx,
         !ts->send_failed) {
         ts->state = STREAM_CLOSING;
         ts->owner = NULL;
-        ts->flags = 0;
         return;
     }
     abort_stream((int)(ts - g_mactcp.tcp_streams));
-}
-
-static void set_stream_flags(TCPStreamSlot *ts, unsigned char bits)
-{
-    short saved_sr = pt_disable_interrupts();
-    ts->flags |= bits;
-    pt_restore_interrupts(saved_sr);
 }
 
 static unsigned short unread_bytes(const TCPStreamSlot *ts)
@@ -1007,6 +980,7 @@ static int mactcp_next_event(PT_Context_Internal *ctx, PT_Event *out)
             } else {
                 g_mactcp.listener_count--;
                 ts->state = STREAM_FREE;
+                clear_events(ts);
             }
             continue; /* accept is handled inline; keep scanning */
         }
@@ -1041,7 +1015,7 @@ static int mactcp_next_event(PT_Context_Internal *ctx, PT_Event *out)
         /* ---- Closed by us, sends still going out ---- */
         if (ts->state == STREAM_CLOSING) {
             if (reap_sends(ts) == 0 || ts->send_failed ||
-                (ts->flags & FLAG_TERMINATED)) {
+                ts->ev_terminated) {
                 abort_stream(i);
             }
             continue;
@@ -1052,21 +1026,23 @@ static int mactcp_next_event(PT_Context_Internal *ctx, PT_Event *out)
 
         reap_sends(ts);
 
-        /* Atomic snapshot+clear of ASR flags (R27): the ASR fires at
-           hardware interrupt level and can preempt between read and
-           clear. */
+        /* An ASR may run at any point here.  A byte is cleared only if it
+           was seen set, and always before the work it asks for, so an
+           event arriving later is either covered by that work or still
+           set next round. */
         {
-            unsigned char local_flags;
+            int data = ts->ev_data;
+            int closing = ts->ev_closing;
+            int terminated = ts->ev_terminated;
             int left;
             size_t got;
-            short saved_sr = pt_disable_interrupts();
-            local_flags = ts->flags;
-            ts->flags = 0;
-            pt_restore_interrupts(saved_sr);
 
-            if (ts->send_failed) local_flags |= FLAG_TERMINATED;
+            PT_ASR_WINDOW();
+            if (data) ts->ev_data = 0;
+            if (closing) ts->ev_closing = 0;
+            if (terminated) ts->ev_terminated = 0;
 
-            if (local_flags & (FLAG_REMOTE_CLOSE | FLAG_TERMINATED)) {
+            if (closing || terminated || ts->send_failed) {
                 /* Drain the final bytes (incl. a buffered goodbye) so
                    core's pt_drain_disconnect can choose QUIT vs ERROR.
                    If they do not all fit, deliver DATA first and close on
@@ -1075,12 +1051,13 @@ static int mactcp_next_event(PT_Context_Internal *ctx, PT_Event *out)
                 g_mactcp.ev_cursor = i + 1;
                 out->peer = ts->owner;
                 if (left && got > 0) {
-                    set_stream_flags(ts, local_flags);
+                    if (closing) ts->ev_closing = 1;
+                    else ts->ev_terminated = 1;
                     out->type = PT_EVT_DATA;
                     return 1;
                 }
                 CLOG_INFO("TCP close stream=%d flags=%s peer=%s", i,
-                          (local_flags & FLAG_TERMINATED) ? "TERMINATED"
+                          (terminated || ts->send_failed) ? "TERMINATED"
                                                           : "REMOTE_CLOSE",
                           (ts->owner && ts->owner->name[0]) ? ts->owner->name
                                                             : "(unnamed)");
@@ -1088,9 +1065,9 @@ static int mactcp_next_event(PT_Context_Internal *ctx, PT_Event *out)
                 return 1;
             }
 
-            if (local_flags & FLAG_DATA_AVAIL) {
+            if (data) {
                 got = mactcp_recv_into_peer(ts, ts->owner, &left);
-                if (left) set_stream_flags(ts, FLAG_DATA_AVAIL);
+                if (left) ts->ev_data = 1;
                 if (got > 0) {
                     g_mactcp.ev_cursor = i + 1;
                     out->type = PT_EVT_DATA;
