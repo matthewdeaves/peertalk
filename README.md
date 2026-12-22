@@ -209,8 +209,32 @@ over a minute, so it is a gate to run locally before a release, not part of CI.
 - On MacTCP the UDP buffers are in the system heap. If the app quits while
   the driver still holds a UDP write (a few seconds are allowed for it), that
   stream and about 13 KB are left behind until restart, not freed under it.
+  Should the system heap be full they come from the application heap, and
+  quitting then waits for the write however long it takes.
+- A peer that announced it was leaving (`PT_Shutdown` on its side) is reported
+  as `PT_QUIT`. Data still unread from it is lost.
 - A peer that goes silent is disconnected after 8 s. Call `PT_Poll` at least
   every few seconds, or the other side drops you.
+
+## Memory on Classic Mac
+
+PeerTalk allocates everything in `PT_Init` and nothing afterwards. It sizes
+itself from `FreeMem()` at that moment: it may take up to 75% of it (the
+`PeerTalk may take up to` log line, a ceiling), but takes far less on any but
+the smallest heaps. The `Mac sizing` log line estimates what it took. For 7
+peers, roughly:
+
+| Free heap at `PT_Init` | MacTCP | Open Transport |
+|---|---|---|
+| under 2 MB | 180 KB | 110 KB |
+| 2 to 8 MB (a 4 MB SE) | 290 KB | 210 KB |
+| 8 MB or more | 720 KB | 620 KB |
+
+With very little free memory it also lowers the number of peers. The stack
+takes some memory of its own on top (Open Transport per endpoint).
+
+Allocate the memory your app must have before calling `PT_Init`, so that
+PeerTalk sizes itself from what is left.
 
 ## Hardware Testing
 

@@ -45,7 +45,7 @@ void pt_platform_sizes(PT_Sizes *s)
     long budget;
     size_t per_peer;
 
-    CLOG_INFO("FreeMem() = %ld, using %ld for PeerTalk", free_mem, avail);
+    CLOG_INFO("FreeMem() = %ld; PeerTalk may take up to %ld", free_mem, avail);
 
     /* tcp_recv must hold a whole chunk frame from a POSIX sender (4096) and
        the next header (R21). */
@@ -77,8 +77,12 @@ void pt_platform_sizes(PT_Sizes *s)
     if (s->max_peers < 2) s->max_peers = 2;
     if (s->max_peers > PT_MAC_MAX_PEERS) s->max_peers = PT_MAC_MAX_PEERS;
 
-    CLOG_INFO("Mac sizing: %d peers, tcp_recv=%lu, tcp_send=%lu, backlog=%lu",
-              s->max_peers, (unsigned long)s->tcp_recv,
+    CLOG_INFO("Mac sizing: %d peers, about %lu bytes, tcp_recv=%lu, "
+              "tcp_send=%lu, backlog=%lu", s->max_peers,
+              (unsigned long)((size_t)s->max_peers *
+                              (per_peer - PT_MAC_PEER_HEADROOM) +
+                              PT_STACK_FIXED),
+              (unsigned long)s->tcp_recv,
               (unsigned long)s->tcp_send, (unsigned long)s->backlog);
 }
 
