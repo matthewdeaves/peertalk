@@ -43,6 +43,7 @@ static Dgram         s_q[NUDP];
 static int           s_nq;
 static int           s_no_orderly, s_fail_accept, s_fail_bind, s_opens;
 static EndpointRef   s_listener;
+static InetHost      s_early_call;
 static int           s_sync_fail, s_cookie_listener;
 static long          s_stuck;   /* sequence of a call neither taken nor refused */
 static int           s_cfg_tcp, s_cfg_udp, s_cfg_listen;
@@ -50,6 +51,24 @@ static int           s_cfg_tcp, s_cfg_udp, s_cfg_listen;
 static void notify(EndpointRef ep, OTEventCode code)
 {
     if (ep->notify) ep->notify(ep->ctx, code, 0, NULL);
+}
+
+/* What was already waiting for a port is announced as it is bound, once: a
+   notifier not yet installed misses it, and XTI does not repeat it. */
+static void arrive_at_bind(EndpointRef ep)
+{
+    int i;
+    if (ep->listener_qlen && s_early_call) {
+        ep->listen_ip[ep->nlisten++] = s_early_call;
+        s_early_call = 0;
+        notify(ep, T_LISTEN);
+    }
+    for (i = 0; ep->udp && i < s_nq; i++) {
+        if (s_q[i].port != ep->port) continue;
+        ep->armed = 1;
+        notify(ep, T_DATA);
+        break;
+    }
 }
 
 static int s_ot_open;
@@ -106,6 +125,7 @@ OSStatus OTBind(EndpointRef ep, TBind *req, TBind *ret)
     ep->unbound = 0;
     ep->port = a->fPort;
     ep->listener_qlen = (int)req->qlen;
+    arrive_at_bind(ep);
     return kOTNoError;
 }
 OSStatus OTUnbind(EndpointRef ep)
@@ -403,6 +423,14 @@ static EndpointRef conn_any(int c)
 {
     EndpointRef ep = conn(c);
     return ep;
+}
+
+int fake_incoming_at_bind(unsigned long ip)
+{
+    s_early_call = (InetHost)ip;
+    s_name_ip[s_nnames] = (InetHost)ip;
+    s_names[s_nnames] = 0;
+    return s_nnames++;
 }
 
 int fake_incoming(unsigned long ip)

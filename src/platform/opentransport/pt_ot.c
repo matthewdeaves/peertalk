@@ -448,9 +448,9 @@ static int find_free_ep(void)
     return -1;
 }
 
-/* An endpoint bound while still synchronous (OTBind must complete before
-   use; port 0 is any), then switched to asynchronous and non-blocking with
-   its notifier.  qlen above 0 makes it a listener. */
+/* An endpoint given its notifier and bound while still synchronous (OTBind
+   must complete before use; port 0 is any), then switched to asynchronous
+   and non-blocking.  qlen above 0 makes it a listener. */
 static EndpointRef create_endpoint(const char *name, InetPort port,
                                    OTQLen qlen, OTNotifyUPP notifyUPP,
                                    void *context)
@@ -476,9 +476,10 @@ static EndpointRef create_endpoint(const char *name, InetPort port,
     req.addr.buf = (unsigned char *)&addr;
     req.qlen = qlen;
 
-    err = OTBind(ep, &req, NULL);
+    /* notifier first: what arrives as the port is bound is raised once */
+    err = OTInstallNotifier(ep, notifyUPP, context);
     if (err == kOTNoError) {
-        err = OTInstallNotifier(ep, notifyUPP, context);
+        err = OTBind(ep, &req, NULL);
     }
     if (err != kOTNoError) {
         CLOG_ERR("Failed to set up %s, port %u: %d", name, (unsigned)port,

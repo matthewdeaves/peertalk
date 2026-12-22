@@ -1101,6 +1101,24 @@ static void t_leave_mid_round(void)
 }
 
 
+#ifdef PT_PLATFORM_OT
+/* A datagram and a call that are waiting the moment a port is bound. */
+static void t_events_at_bind(void)
+{
+    static const unsigned char d[] = {'P','T','L','K',2,0,'h','i',0};
+    int c;
+
+    fake_udp(7353, d, sizeof(d), OTHER_IP);
+    c = fake_incoming_at_bind(PEER_IP);
+    start();
+    disc_pkt(OTHER_IP);
+    poll_n(3);
+    CHECK(c >= 0 && g_conn == 1, "the call is answered");
+    CHECK(PT_GetPeerCount(ctx) == 2, "discovery is heard");
+    PT_Shutdown(ctx);
+}
+#endif
+
 typedef struct { const char *name; void (*fn)(void); } Test;
 
 int main(int argc, char **argv)
@@ -1153,6 +1171,7 @@ int main(int argc, char **argv)
         {"accept_fails_listener_cookie", t_accept_fails_listener_cookie},
         {"two_accepts_listener_cookie", t_two_accepts_listener_cookie},
         {"accept_refused_sync", t_accept_refused_sync},
+        {"events_at_bind", t_events_at_bind},
         {"rebind_fails", t_rebind_fails},
         {"abort_keeps_pool", t_abort_keeps_pool},
 #else
