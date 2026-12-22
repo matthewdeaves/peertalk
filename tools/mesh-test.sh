@@ -21,7 +21,7 @@ IMG="${1:-home-server/retro-ci:1}"
 ID="ptmesh$$"
 OUT="$REPO/build-docker/mesh"
 mounts=(-v "$REPO":/pt -v "$CLOG":/clog:ro)
-run=(docker run --cpus 1 --user "$(id -u)" "${mounts[@]}" -w /pt)
+run=(docker run --cpus 0.66 --user "$(id -u)" "${mounts[@]}" -w /pt)
 
 cleanup() {
     docker rm -f "$ID-a" "$ID-b" "$ID-c" >/dev/null 2>&1
