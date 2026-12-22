@@ -55,6 +55,8 @@ void   fake_stale_data_flag(int c);          /* ASR says data, none there */
 void   fake_at_asr_window(void (*fn)(void)); /* run once inside the poll */
 void   fake_fail_listen(void);
 int    fake_tcp_aborts(void);                /* TCPAbort calls so far */
+extern int fake_udp_late;    /* MacTCP: a UDPRead completes at interrupt time,
+                                never within the call */
 extern int fake_udp_misuse;  /* wrong buffer returned or read reissued */
 /* Run once after a poll has read UDP, before it looks at the connections. */
 void   fake_at_round_window(void (*fn)(void));

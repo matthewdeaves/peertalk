@@ -8,6 +8,6 @@
 
 /* What the MacTCP backend takes for its two UDP streams when it has to use
    the application heap.  pt_mactcp.c checks this against the real size. */
-#define PT_MACTCP_UDP_BYTES 16384L
+#define PT_MACTCP_UDP_BYTES 24576L
 
 #endif

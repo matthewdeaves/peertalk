@@ -129,7 +129,7 @@ FetchContent_MakeAvailable(clog)
 
 FetchContent_Declare(peertalk
     GIT_REPOSITORY https://github.com/matthewdeaves/peertalk.git
-    GIT_TAG        v1.14.0
+    GIT_TAG        v1.14.1
     GIT_SHALLOW    TRUE
 )
 set(PEERTALK_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -219,7 +219,7 @@ CLOG_DIR=/path/to/clog tools/mesh-test.sh pt-dev
   in the background by later `PT_Poll` calls, for up to 8 s.
 - On MacTCP the UDP buffers are in the system heap. If the app quits while
   the driver still holds a UDP write (a few seconds are allowed for it), that
-  stream and about 13 KB are left behind until restart, not freed under it.
+  stream and up to 24 KB are left behind until restart, not freed under it.
   Should the system heap be full they come from the application heap, and
   quitting then waits for the write however long it takes.
 - A peer that announced it was leaving (`PT_Shutdown` on its side) is reported
@@ -251,15 +251,24 @@ peers, roughly:
 
 | Free heap at `PT_Init` | MacTCP | Open Transport |
 |---|---|---|
-| under 2 MB | 180 KB | 110 KB |
-| 2 to 8 MB (a 4 MB SE) | 290 KB | 210 KB |
-| 8 MB or more | 720 KB | 620 KB |
+| under 2 MB | 190 KB | 110 KB |
+| 2 to 8 MB (a 4 MB SE) | 300 KB | 210 KB |
+| 8 MB or more | 730 KB | 620 KB |
 
 With very little free memory it also lowers the number of peers. The stack
 takes some memory of its own on top (Open Transport per endpoint).
 
 Allocate the memory your app must have before calling `PT_Init`, so that
 PeerTalk sizes itself from what is left.
+
+## Message rate on a slow Mac
+
+Measured on a real Mac SE (8 MHz 68000, System 6, MacTCP): each UDP datagram
+received takes about 15 ms of its time and each one sent about 10 ms, nearly all
+of it inside MacTCP. The size (14 or 60 bytes) and the checksum make no
+difference. At 20 datagrams a second that is a third of the machine, so put
+several things in one datagram and send slow peers fewer of them. Up to 16 can
+wait between two calls of `PT_Poll`; beyond that, or beyond 8 KB, they are lost.
 
 ## Hardware Testing
 
@@ -285,9 +294,10 @@ still pull the `PT_<appname>` clog file directly.
 
 ## Hardware Verification
 
-Releases up to 1.13 were verified with the test apps on real Classic Mac
-hardware. 1.14 has run on emulated Macs and against the fake transports in
-`tests/classic/`, not yet on real ones.
+1.14.1 has carried whole network games between a real Mac SE (MacTCP), Performa
+6200 (PPC MacTCP) and Power Macintosh 6400 (Open Transport), all three in one
+match with the same result on each. The test apps were last run on real
+hardware with 1.13.
 
 Emulated Macs with 1.14, each talking to a Linux peer:
 
@@ -300,8 +310,7 @@ Emulated Macs with 1.14, each talking to a Linux peer:
   killed peer was noticed within 6 s and a cut link within 9 s, with a
   reconnection after both.
 
-Emulators say nothing about speed on the real machines. PPC MacTCP has not been
-run with 1.14.
+Emulators say nothing about speed on the real machines.
 
 Last results on real hardware (1.13 and earlier):
 
