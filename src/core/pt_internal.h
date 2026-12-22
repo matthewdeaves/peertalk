@@ -53,6 +53,8 @@
 #define PT_KEEPALIVE_INTERVAL   2  /* seconds between TCP keepalives */
 #define PT_CONNECT_TIMEOUT      15  /* seconds to establish TCP */
 #define PT_MESH_RETRY_INTERVAL  2   /* seconds between auto-mesh dial sweeps */
+#define PT_MESH_FALLBACK        10  /* then the higher IP dials too */
+#define PT_DIAL_STUCK           4   /* then a pending dial yields to theirs */
 
 #define PT_UDP_MTU_SAFE         1400 /* max fast message payload */
 #define PT_DEBUG_PORT           7356 /* default debug broadcast port */
@@ -219,6 +221,7 @@ typedef struct PT_Peer_Internal {
     unsigned long last_tcp_activity;/* for TCP inactivity timeout */
     unsigned long last_tcp_send;    /* for keepalive scheduling */
     unsigned long connect_start;    /* when tcp_connect was initiated */
+    unsigned long mesh_wait;        /* auto-mesh: waiting for their dial */
     int           in_use;
     int           inbound;          /* 1 = we accepted it, 0 = we dialed */
 

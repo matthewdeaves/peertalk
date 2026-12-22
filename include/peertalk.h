@@ -136,8 +136,9 @@ int       PT_ShouldInitiate(const PT_Context *ctx, const PT_Peer *peer);
    connection open to every peer it has discovered, without the app calling
    PT_Connect at all: each poll it dials any discovered-but-unconnected peer
    for which this node is the designated initiator (PT_ShouldInitiate), and
-   re-dials after a drop. Because every pair is dialed from exactly one side,
-   the simultaneous-connect race cannot arise, and the mesh self-heals.
+   re-dials after a drop. So a pair does not race, and the mesh self-heals.
+   If no link has come after 10 s the higher IP dials as well, in case the
+   lower one cannot reach it (a firewall that refuses inbound TCP).
 
    This is the topology layer any full-mesh LAN app needs (the app decides
    WHEN to play and WHO is who; PeerTalk decides who is connected to whom).

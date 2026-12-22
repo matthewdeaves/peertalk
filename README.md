@@ -11,7 +11,7 @@ public header, zero heap allocation after startup, no threads.
 - **3 platform backends**: POSIX (BSD sockets), MacTCP (68k/PPC), Open Transport (PPC)
 - **Zero allocation after init** — all buffers pre-allocated in a single block
 - **Automatic peer discovery** via UDP broadcast with instant leave notification
-- **Automatic full-mesh topology** (`PT_EnableAutoMesh`) — opt-in, race-free (each pair dialed from one side), self-healing
+- **Automatic full-mesh topology** (`PT_EnableAutoMesh`) — opt-in, self-healing
 - **Reliable (TCP) and fast (UDP)** message transports
 - **~4,700 lines of SDK code** across all platforms
 
@@ -69,8 +69,9 @@ for a moment after a disconnect before shutting down.
   `on_discovered` callback when one appears and `on_peer_lost` when it leaves.
 - **Connections** — call `PT_Connect` to open a TCP link to a peer, or call
   `PT_EnableAutoMesh(ctx, 1)` once and PeerTalk keeps every discovered peer
-  connected for you: each pair is dialed from one side only (so there's no
-  connect race), and a dropped link is re-dialed automatically.
+  connected for you: the lower IP of a pair dials (so there's no connect
+  race), the higher one too if no link has come after 10 s, and a dropped
+  link is re-dialed automatically.
 - **Messages** — register a message type as `PT_RELIABLE` (TCP, ordered — game
   events, chat) or `PT_FAST` (UDP — positions, anything you'd rather drop than
   wait for), then `PT_Send` to one peer or `PT_Broadcast` to all.

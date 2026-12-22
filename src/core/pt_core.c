@@ -150,6 +150,7 @@ PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx)
             ctx->peers[i].last_tcp_activity = 0;
             ctx->peers[i].last_tcp_send = 0;
             ctx->peers[i].connect_start = 0;
+            ctx->peers[i].mesh_wait = 0;
             ctx->peers[i].inbound = 0;
             ctx->peers[i].in_use = 1;
             pt_peer_reset_rx(&ctx->peers[i]);
@@ -210,6 +211,12 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
                accept incoming */
             CLOG_INFO("Tiebreaker: cancelling outgoing, accepting incoming");
             pt_abort_dial(ctx, peer);
+        } else if (PT_ELAPSED(ctx->current_time, peer->connect_start) >=
+                   PT_DIAL_STUCK) {
+            /* On a LAN a dial this old is not getting through (their end
+               blocks it), and theirs has. */
+            CLOG_INFO("Our dial is stuck, accepting incoming");
+            pt_abort_dial(ctx, peer);
         } else {
             /* We ARE the initiator (lower IP) -- reject incoming,
                let our outgoing complete */
@@ -248,6 +255,7 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
     peer->last_seen = ctx->current_time;
     peer->last_tcp_activity = ctx->current_time;
     peer->last_tcp_send = ctx->current_time;
+    peer->mesh_wait = 0;
     pt_peer_reset_rx(peer);
     peer->connect_start = 0;
 
@@ -732,14 +740,25 @@ void pt_check_peer_timeouts(PT_Context_Internal *ctx)
     }
 }
 
+/* 1 once the higher IP has waited long enough for the lower one's dial: it
+   may be unable to reach us (our firewall), though we can reach it. */
+static int pt_mesh_waited(PT_Context_Internal *ctx, PT_Peer_Internal *p)
+{
+    if (pt_ip_cmp(pt_local_ip_for(ctx, p->ip_addr), p->ip_addr) == 0) return 0;
+    p->mesh_wait = pt_clamp_stamp(p->mesh_wait, ctx->current_time);
+    if (p->mesh_wait == 0) {
+        p->mesh_wait = ctx->current_time ? ctx->current_time : 1;
+    }
+    return PT_ELAPSED(ctx->current_time, p->mesh_wait) >= PT_MESH_FALLBACK;
+}
+
 /* Auto-mesh dial sweep.  When enabled, keep a connection open to every
-   discovered peer this node should dial.  Gated on a retry timer so a
-   peer whose dial fails instantly (connection refused) is not re-dialed
-   every poll -- PT_CONNECT_TIMEOUT / connect_start throttles an in-flight
-   dial, and this timer throttles the retry after it clears.  Each pair is
-   dialed from one side only (PT_ShouldInitiate: byte-wise local < peer), so
-   two peers never dial each other at once: the simultaneous-connect race
-   is impossible by construction and the mesh self-heals after any drop. */
+   discovered peer.  Gated on a retry timer so a peer whose dial fails
+   instantly (connection refused) is not re-dialed every poll --
+   PT_CONNECT_TIMEOUT / connect_start throttles an in-flight dial, and this
+   timer throttles the retry after it clears.  The lower IP dials
+   (PT_ShouldInitiate), so a pair does not race; the higher one dials only
+   after PT_MESH_FALLBACK without a link. */
 void pt_mesh_dial_sweep(PT_Context_Internal *ctx)
 {
     int i;
@@ -751,13 +770,15 @@ void pt_mesh_dial_sweep(PT_Context_Internal *ctx)
     for (i = 0; i < ctx->max_peers; i++) {
         PT_Peer_Internal *p = &ctx->peers[i];
         if (!p->in_use) continue;
-        /* Only idle, dialable peers we are the designated initiator for.
-           connect_start == 0 means no dial is in flight for this peer. */
-        if (p->connect_start != 0) continue;
-        if (p->state != PT_PEER_DISCOVERED &&
-            p->state != PT_PEER_DISCONNECTED) continue;
-        if (!PT_ShouldInitiate((const PT_Context *)ctx,
-                               (const PT_Peer *)p)) continue; /* higher listens */
+        /* Only idle, dialable peers.  connect_start == 0 means no dial is
+           in flight for this peer. */
+        if (p->connect_start != 0 || (p->state != PT_PEER_DISCOVERED &&
+                                      p->state != PT_PEER_DISCONNECTED)) {
+            continue;
+        }
+        if (!PT_ShouldInitiate((const PT_Context *)ctx, (const PT_Peer *)p) &&
+            !pt_mesh_waited(ctx, p)) continue;
+        p->mesh_wait = 0;
         PT_Connect((PT_Context *)ctx, (PT_Peer *)p);
     }
 }

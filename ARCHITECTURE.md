@@ -228,7 +228,9 @@ the lower IP (`PT_ShouldInitiate`, `local_ip < peer_ip`). Because each pair is
 therefore dialed from **exactly one side**, two peers never dial each other at
 once: the simultaneous-connect race cannot arise by construction (the
 tiebreaker above remains only as a safety net), and a dropped link is
-re-dialed automatically, so the mesh self-heals. It is opt-in and composes with
+re-dialed automatically, so the mesh self-heals. If no link has come after
+10 s, the higher IP dials too (the lower one may be unable to reach it), and a
+dial that has been pending for 4 s then gives way to the incoming one. It is opt-in and composes with
 the primitive — an app wanting a star/host topology leaves it off and calls
 `PT_Connect` itself. This is the topology layer any full-mesh LAN app needs:
 the SDK owns *who is connected to whom*; the app owns *when to act and who is

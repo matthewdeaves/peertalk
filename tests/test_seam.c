@@ -172,7 +172,9 @@ static PT_Peer_Internal *fresh_peer(PT_PeerState state)
 
     p->in_use = 1;
     p->state = state;
-    p->connect_start = (state == PT_PEER_CONNECTED) ? 0 : 1;
+    /* a dial only just begun, unless connected */
+    p->connect_start = (state == PT_PEER_CONNECTED) ? 0 :
+                       g_ctx->current_time ? g_ctx->current_time : 1;
     p->tcp_recv_len = 0;
     p->reassembly_total = 0;
     p->reassembly_received = 0;
@@ -909,6 +911,62 @@ static void test_auto_mesh_sweep(void)
     g_ctx->platform_ops = saved;
     reset_all_peers();
     g_ctx->auto_mesh = 0;
+    g_ctx->local_ip = 0;
+}
+
+/* The higher IP accepts but cannot be dialled (its firewall): after a
+   grace period it dials, and the lower takes that over its stuck dial. */
+static void test_auto_mesh_fallback(void)
+{
+    PT_PlatformOps *saved;
+    PT_PlatformPeer incoming;
+    PT_Peer_Internal *p;
+    unsigned long t;
+
+    printf("[auto_mesh_fallback]\n");
+    reset_all_peers();
+    reset_recorders();
+    saved = install_mock_ops();
+    memset(&incoming, 0, sizeof(incoming));
+    incoming.tcp_fd = 42;
+
+    g_ctx->local_ip = 0x0A000002UL;
+    p = fresh_peer(PT_PEER_DISCOVERED);
+    p->ip_addr = 0x0A000001UL;                  /* lower: it should dial */
+    p->connect_start = 0;
+    g_ctx->peer_count = 1;
+    g_ctx->auto_mesh = 1;
+    for (t = 100; t < 100 + PT_MESH_FALLBACK; t += PT_MESH_RETRY_INTERVAL) {
+        g_ctx->current_time = t;
+        pt_mesh_dial_sweep(g_ctx);
+    }
+    CHECK(g_connect_calls == 0, "lower IP is given its turn first");
+    g_ctx->current_time = t;
+    pt_mesh_dial_sweep(g_ctx);
+    CHECK(g_connect_calls == 1, "higher IP dials when nothing came");
+
+    p->connect_start = 0;                       /* that failed too */
+    p->state = PT_PEER_DISCONNECTED;
+    g_ctx->current_time = t + PT_MESH_RETRY_INTERVAL;
+    pt_mesh_dial_sweep(g_ctx);
+    CHECK(g_connect_calls == 1, "and waits again before the next");
+    g_ctx->auto_mesh = 0;
+
+    /* the lower side, its own dial pending */
+    g_ctx->local_ip = 0x0A000001UL;
+    p = fresh_peer(PT_PEER_DISCOVERED);
+    p->ip_addr = 0x0A000002UL;
+    p->connect_start = 200;
+    g_ctx->current_time = 200 + PT_DIAL_STUCK - 1;
+    CHECK(pt_handle_incoming_connection(g_ctx, p->ip_addr, &incoming) == NULL,
+          "a young dial still wins the tie");
+    g_ctx->current_time = 200 + PT_DIAL_STUCK;
+    CHECK(pt_handle_incoming_connection(g_ctx, p->ip_addr, &incoming) == p &&
+          p->state == PT_PEER_CONNECTED && p->connect_start == 0,
+          "a stuck dial gives way to theirs");
+
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
     g_ctx->local_ip = 0;
 }
 
@@ -3103,6 +3161,7 @@ int main(void)
 
     /* Auto-mesh topology maintenance */
     test_auto_mesh_sweep();
+    test_auto_mesh_fallback();
 
     /* Wire protocol: TCP framing / reassembly */
     test_frame_single();

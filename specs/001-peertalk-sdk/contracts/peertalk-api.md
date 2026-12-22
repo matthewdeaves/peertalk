@@ -166,7 +166,8 @@ int PT_ShouldInitiate(const PT_Context *ctx, const PT_Peer *peer);
 void PT_EnableAutoMesh(PT_Context *ctx, int enable);
 ```
 - Off by default. When on, `PT_Poll` keeps a connection to every
-  discovered peer and redials after a drop
+  discovered peer and redials after a drop. The lower IP dials; the
+  higher one does so too if no link has come after 10 s
 
 ### Messaging (3)
 
