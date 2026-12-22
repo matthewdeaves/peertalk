@@ -221,6 +221,17 @@ static void t_udp_error(void)
     CHECK(g_msgs == 4, "and later ones");
 }
 
+/* A caller announced before discovery restarts is still accepted. */
+static void t_listen_across_restart(void)
+{
+    start();
+    PT_StopDiscovery(ctx);
+    CHECK(fake_incoming(PEER_IP) >= 0, "a caller arrives");
+    PT_StartDiscovery(ctx);
+    poll_n(3);
+    CHECK(g_conn == 1, "and is accepted");
+}
+
 /* Item 1 (OT, suspected): T_GODATA before the failed OTSnd returns. */
 static void t_godata_race(void)
 {
@@ -461,6 +472,7 @@ int main(int argc, char **argv)
 #ifdef PT_PLATFORM_OT
         {"udp_error", t_udp_error},
         {"godata_race", t_godata_race},
+        {"listen_across_restart", t_listen_across_restart},
 #else
         {"stale_flag", t_stale_flag},
         {"dead_send", t_dead_send},

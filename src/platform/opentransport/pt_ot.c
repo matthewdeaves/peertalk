@@ -1086,8 +1086,9 @@ static void ot_cleanup_streams(PT_Context_Internal *ctx)
      * events while T_DISCONNECT is unconsumed (XTI state machine).
      * Draining here ensures the listener is clean for the next session. */
     if (g_ot.listener_ep != kOTInvalidEndpointRef) {
+        /* Keep the flags: a T_LISTEN seen by now is a caller still to be
+           accepted, and a stale flag only costs one empty OTListen. */
         drain_endpoint_events(g_ot.listener_ep);
-        g_ot.listener_flags = 0;
     }
 
     for (i = 0; i < OT_MAX_ENDPOINTS; i++) {
