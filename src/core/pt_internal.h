@@ -327,6 +327,9 @@ int    pt_memory_allocate(PT_Context_Internal *ctx,
                           size_t tcp_send,
                           size_t reassembly);
 void   pt_memory_free(PT_Context_Internal *ctx);
+void  *pt_sys_alloc(size_t n);      /* zeroed; PT_Init only */
+void   pt_sys_free(void *p);
+void   pt_platform_peer_clear(PT_PlatformPeer *p);
 
 /* pt_discovery.c */
 void      pt_discovery_build_packet(PT_Context_Internal *ctx);
@@ -415,10 +418,13 @@ void      pt_drain_disconnect(PT_Context_Internal *ctx,
 /* Platform init functions */
 #if defined(PT_PLATFORM_POSIX)
 PT_PlatformOps *posix_get_ops(void);
+#define PT_PLATFORM_OPS() posix_get_ops()
 #elif defined(PT_PLATFORM_MACTCP)
 PT_PlatformOps *mactcp_get_ops(void);
+#define PT_PLATFORM_OPS() mactcp_get_ops()
 #elif defined(PT_PLATFORM_OT)
 PT_PlatformOps *ot_get_ops(void);
+#define PT_PLATFORM_OPS() ot_get_ops()
 #endif
 
 #endif /* PT_INTERNAL_H */

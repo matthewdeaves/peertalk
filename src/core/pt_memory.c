@@ -14,6 +14,40 @@
 #include <Memory.h>
 #endif
 
+/* Zeroed memory from the system, for PT_Init only. */
+void *pt_sys_alloc(size_t n)
+{
+#if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
+    return NewPtrClear((Size)n);
+#else
+    void *p = malloc(n);
+    if (p) memset(p, 0, n);
+    return p;
+#endif
+}
+
+void pt_sys_free(void *p)
+{
+#if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
+    DisposePtr((Ptr)p);
+#else
+    free(p);
+#endif
+}
+
+/* Mark a peer as having no transport. */
+void pt_platform_peer_clear(PT_PlatformPeer *p)
+{
+#if defined(PT_PLATFORM_POSIX)
+    p->tcp_fd = -1;
+#elif defined(PT_PLATFORM_MACTCP)
+    p->tcp_stream = NULL;
+#elif defined(PT_PLATFORM_OT)
+    p->endpoint = NULL;
+    p->events = 0;
+#endif
+}
+
 static size_t pt_memory_calculate_size(int max_peers, size_t tcp_recv,
                                        size_t tcp_send, size_t reassembly)
 {
@@ -128,12 +162,7 @@ int pt_memory_allocate(PT_Context_Internal *ctx,
     total = pt_memory_calculate_size(max_peers, tcp_recv, tcp_send,
                                      reassembly);
 
-#if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
-    block = (unsigned char *)NewPtrClear((Size)total);
-#else
-    block = (unsigned char *)malloc(total);
-    if (block) memset(block, 0, total);
-#endif
+    block = (unsigned char *)pt_sys_alloc(total);
     if (!block) {
         return -1;
     }
@@ -174,14 +203,7 @@ int pt_memory_allocate(PT_Context_Internal *ctx,
         /* Skip metadata padding */
         ptr += PT_PEER_METADATA;
 
-#if defined(PT_PLATFORM_POSIX)
-        ctx->peers[i].platform_peer.tcp_fd = -1;
-#elif defined(PT_PLATFORM_MACTCP)
-        ctx->peers[i].platform_peer.tcp_stream = NULL;
-#elif defined(PT_PLATFORM_OT)
-        ctx->peers[i].platform_peer.endpoint = NULL;
-        ctx->peers[i].platform_peer.events = 0;
-#endif
+        pt_platform_peer_clear(&ctx->peers[i].platform_peer);
     }
 
     return 0;
@@ -193,11 +215,7 @@ void pt_memory_free(PT_Context_Internal *ctx)
     ctx->peers = NULL;
 
     if (ctx->memory_block) {
-#if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
-        DisposePtr((Ptr)ctx->memory_block);
-#else
-        free(ctx->memory_block);
-#endif
+        pt_sys_free(ctx->memory_block);
         ctx->memory_block = NULL;
     }
     ctx->memory_size = 0;

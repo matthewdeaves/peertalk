@@ -9,7 +9,6 @@
 
 #include "pt_internal.h"
 
-#include <stdlib.h> /* malloc, free */
 #include <string.h>
 
 #ifdef PT_PLATFORM_POSIX
@@ -243,14 +242,7 @@ PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx)
             pt_peer_reset_rx(&ctx->peers[i]);
             ctx->peers[i].reassembly_type = 0;
             ctx->peers[i].reassembly_timer = 0;
-#if defined(PT_PLATFORM_POSIX)
-            ctx->peers[i].platform_peer.tcp_fd = -1;
-#elif defined(PT_PLATFORM_MACTCP)
-            ctx->peers[i].platform_peer.tcp_stream = NULL;
-#elif defined(PT_PLATFORM_OT)
-            ctx->peers[i].platform_peer.endpoint = NULL;
-            ctx->peers[i].platform_peer.events = 0;
-#endif
+            pt_platform_peer_clear(&ctx->peers[i].platform_peer);
             return &ctx->peers[i];
         }
     }
@@ -513,13 +505,9 @@ PT_Status PT_Init(PT_Context **out_ctx, const char *name)
     MoreMasters();
     MoreMasters();
 #endif
-
-    ctx = (PT_Context_Internal *)NewPtrClear(
-        (Size)sizeof(PT_Context_Internal));
-#else
-    ctx = (PT_Context_Internal *)malloc(sizeof(PT_Context_Internal));
-    if (ctx) memset(ctx, 0, sizeof(PT_Context_Internal));
 #endif
+
+    ctx = (PT_Context_Internal *)pt_sys_alloc(sizeof(PT_Context_Internal));
     if (!ctx) return PT_ERR_INIT;
 
     memcpy(ctx->name, name, namelen + 1);
@@ -537,31 +525,16 @@ PT_Status PT_Init(PT_Context **out_ctx, const char *name)
     if (pt_memory_allocate(ctx, PT_DEFAULT_MAX_PEERS,
                            PT_DEFAULT_TCP_RECV, PT_DEFAULT_TCP_SEND,
                            PT_DEFAULT_REASSEMBLY) != 0) {
-#if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
-        DisposePtr((Ptr)ctx);
-#else
-        free(ctx);
-#endif
+        pt_sys_free(ctx);
         return PT_ERR_INIT;
     }
 
-    /* Get platform ops */
-#if defined(PT_PLATFORM_POSIX)
-    ctx->platform_ops = posix_get_ops();
-#elif defined(PT_PLATFORM_MACTCP)
-    ctx->platform_ops = mactcp_get_ops();
-#elif defined(PT_PLATFORM_OT)
-    ctx->platform_ops = ot_get_ops();
-#endif
+    ctx->platform_ops = PT_PLATFORM_OPS();
 
     status = ctx->platform_ops->init(ctx);
     if (status != PT_OK) {
         pt_memory_free(ctx);
-#if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
-        DisposePtr((Ptr)ctx);
-#else
-        free(ctx);
-#endif
+        pt_sys_free(ctx);
         return status;
     }
 
@@ -615,11 +588,7 @@ void PT_Shutdown(PT_Context *pub_ctx)
 
     CLOG_INFO("PeerTalk shutdown complete");
 
-#if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
-    DisposePtr((Ptr)ctx);
-#else
-    free(ctx);
-#endif
+    pt_sys_free(ctx);
 }
 
 /* ------------------------------------------------------------------ */
