@@ -2444,6 +2444,141 @@ static void test_wall_clock_jump(void)
     reset_all_peers();
 }
 
+static int send_loopback(unsigned short port, const void *d, size_t len)
+{
+    struct sockaddr_in to;
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    int ok;
+    memset(&to, 0, sizeof(to));
+    to.sin_family = AF_INET;
+    to.sin_port = htons(port);
+    to.sin_addr.s_addr = inet_addr("127.0.0.1");
+    ok = sendto(fd, d, len, 0, (struct sockaddr *)&to, sizeof(to)) >= 0;
+    close(fd);
+    return ok;
+}
+
+static void poll_posix_round(void)
+{
+    PT_Event ev;
+    int guard = 0;
+    while (guard++ < 100 && g_ctx->platform_ops->next_event(g_ctx, &ev)) {}
+}
+
+/* One poll must not spend the whole frame on a flood of datagrams. */
+static void test_udp_drain_bounded(void)
+{
+    unsigned char msg[8];
+    PT_Peer_Internal *p;
+    unsigned long saved_local = g_ctx->local_ip;
+    int saved_own = g_ctx->own_count, i, first;
+
+    printf("[udp_drain_bounded]\n");
+    reset_all_peers();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    p->ip_addr = inet_addr("127.0.0.1");
+    g_ctx->peer_count = 1;
+    g_ctx->message_types[MSG_TYPE] = PT_FAST;
+    poll_posix_round();
+    reset_recorders();
+    msg[0] = 0; msg[1] = 1; msg[2] = MSG_TYPE; msg[3] = 0; msg[4] = 'x';
+    for (i = 0; i < 100; i++) send_loopback(PT_UDP_MSG_PORT, msg, 5);
+    poll_posix_round();
+    first = g_messages;
+    CHECK(first > 0 && first <= 32, "one poll takes a bounded number");
+    for (i = 0; i < 5; i++) poll_posix_round();
+    CHECK(g_messages == 100, "the rest follow");
+
+    g_ctx->message_types[MSG_TYPE] = PT_RELIABLE;
+    g_ctx->local_ip = saved_local;
+    g_ctx->own_count = saved_own;
+    reset_all_peers();
+}
+
+/* A peer dropped and another dialled onto the same fd number must not be
+   read as connected from the events select() saw for the old one. */
+static void test_reused_fd(void)
+{
+    PT_Peer_Internal *a = &g_ctx->peers[0], *b = &g_ctx->peers[1];
+    int one[2], two[2], fd;
+    PT_Event ev;
+
+    printf("[reused_fd]\n");
+    reset_all_peers();
+    poll_posix_round();
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, one) != 0 ||
+        socketpair(AF_UNIX, SOCK_STREAM, 0, two) != 0) return;
+    fresh_peer(PT_PEER_CONNECTED);
+    a->platform_peer.tcp_fd = one[0];
+    CHECK(write(one[1], "x", 1) == 1, "data waiting");
+    *b = *b; /* b dials */
+    b->in_use = 1;
+    b->state = PT_PEER_DISCOVERED;
+    b->connect_start = 1;
+    b->platform_peer.tcp_fd = two[0];
+    CHECK(g_ctx->platform_ops->next_event(g_ctx, &ev) && ev.peer == a,
+          "first event is the other peer's");
+    fd = two[0];
+    g_ctx->platform_ops->tcp_disconnect(g_ctx, b);
+    b->platform_peer.tcp_fd = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(b->platform_peer.tcp_fd == fd, "number reused");
+    CHECK(!g_ctx->platform_ops->next_event(g_ctx, &ev),
+          "nothing known yet about the new socket");
+    close(b->platform_peer.tcp_fd);
+    close(one[0]); close(one[1]); close(two[1]);
+    a->platform_peer.tcp_fd = b->platform_peer.tcp_fd = -1;
+    reset_all_peers();
+}
+
+/* A log sink that forwards to PT_DebugSend must not reach the network once
+   the backend is shut down. */
+static PT_Context *g_sink_ctx;
+static int g_sends_after_shutdown, g_is_shut;
+
+static PT_Status count_broadcast(PT_Context_Internal *c, unsigned short p,
+                                 const void *d, size_t l)
+{
+    (void)c; (void)p; (void)d; (void)l;
+    if (g_is_shut) g_sends_after_shutdown++;
+    return PT_OK;
+}
+
+static void logging_shutdown(PT_Context_Internal *c)
+{
+    (void)c;
+    g_is_shut = 1;
+    CLOG_WARN("streams released");
+}
+
+static void debug_sink(const char *msg, int len, void *u)
+{
+    (void)u;
+    PT_DebugSend(g_sink_ctx, msg, (size_t)len);
+}
+
+/* Shuts the context down, so it runs last. */
+static void test_shutdown_log_sink(PT_Context *pub)
+{
+    static PT_PlatformOps ops;
+    PT_PlatformOps *real = g_ctx->platform_ops;
+
+    printf("[shutdown_log_sink]\n");
+    reset_all_peers();
+    real->shutdown(g_ctx);
+    memset(&ops, 0, sizeof(ops));
+    ops.udp_broadcast = count_broadcast;
+    ops.shutdown = logging_shutdown;
+    ops.tcp_disconnect = mock_tcp_disconnect;
+    g_ctx->platform_ops = &ops;
+    PT_EnableDebugBroadcast(pub, 0);
+    g_sink_ctx = pub;
+    g_is_shut = g_sends_after_shutdown = 0;
+    clog_set_network_sink(debug_sink, NULL);
+    PT_Shutdown(pub);
+    clog_set_network_sink(NULL, NULL);
+    CHECK(g_sends_after_shutdown == 0, "no send through released streams");
+}
+
 int main(void)
 {
     PT_Context *pub;
@@ -2531,6 +2666,8 @@ int main(void)
     test_own_address_refresh();
     test_self_slot_removed();
     test_wall_clock_jump();
+    test_udp_drain_bounded();
+    test_reused_fd();
     test_restarted_peer();
     test_posix_fd_beyond_setsize();
     test_debug_send_huge_len();
@@ -2543,7 +2680,7 @@ int main(void)
     /* TCP send error paths */
     test_send_error_paths();
 
-    PT_Shutdown(pub);
+    test_shutdown_log_sink(pub);
 
     printf("=== Summary ===\n");
     printf("Checks: %d, Failures: %d\n", g_checks, g_failures);

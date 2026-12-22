@@ -59,6 +59,8 @@ typedef struct {
     int    ev_cursor;       /* next peer index to examine */
 } PosixState;
 
+#define UDP_DRAIN_MAX 32 /* datagrams per socket per poll */
+
 static PosixState g_posix;
 
 /* ------------------------------------------------------------------ */
@@ -467,6 +469,9 @@ static void posix_tcp_disconnect(PT_Context_Internal *ctx,
     (void)ctx;
 
     if (peer->platform_peer.tcp_fd >= 0) {
+        /* what select() saw for this number is not true of its next user */
+        FD_CLR(peer->platform_peer.tcp_fd, &g_posix.ev_readfds);
+        FD_CLR(peer->platform_peer.tcp_fd, &g_posix.ev_writefds);
         close(peer->platform_peer.tcp_fd);
         peer->platform_peer.tcp_fd = -1;
     }
@@ -537,10 +542,10 @@ static void posix_select_round(PT_Context_Internal *ctx)
         return;
     }
 
-    /* Discovery datagrams -- drain all */
+    /* Discovery datagrams, a bounded number per poll */
     if (g_posix.discovery_fd >= 0 &&
         FD_ISSET(g_posix.discovery_fd, &g_posix.ev_readfds)) {
-        for (;;) {
+        for (i = 0; i < UDP_DRAIN_MAX; i++) {
             unsigned char buf[PT_DISCOVERY_MAX + 16];
             struct sockaddr_in from;
             socklen_t fromlen = sizeof(from);
@@ -588,10 +593,10 @@ static void posix_select_round(PT_Context_Internal *ctx)
         }
     }
 
-    /* UDP message datagrams -- drain all */
+    /* UDP message datagrams, likewise */
     if (g_posix.udp_msg_fd >= 0 &&
         FD_ISSET(g_posix.udp_msg_fd, &g_posix.ev_readfds)) {
-        for (;;) {
+        for (i = 0; i < UDP_DRAIN_MAX; i++) {
             unsigned char buf[2048];
             struct sockaddr_in from;
             socklen_t fromlen = sizeof(from);

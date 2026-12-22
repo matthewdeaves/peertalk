@@ -591,33 +591,19 @@ void PT_Shutdown(PT_Context *pub_ctx)
     /* FR-012: Clear all callbacks before teardown so no callbacks
        fire during shutdown (T024) */
     memset(&ctx->callbacks, 0, sizeof(ctx->callbacks));
+    /* and stop the debug channel: a log sink calling PT_DebugSend must not
+       send through streams the backend has released */
+    ctx->debug_port = 0;
 
-    /* Disconnect all connected peers.  Do NOT send goodbye frames here:
-     * on MacTCP the send (mactcp_tcp_send) is SYNCHRONOUS with a 60s ULP
-     * timeout, so a goodbye to a dead or simultaneously-quitting peer would
-     * hang the whole machine for up to a minute.  tcp_disconnect therefore
-     * closes gracelessly on every backend (OT: OTSndDisconnect / MacTCP:
-     * TCPAbort -> RST; POSIX: close() -> FIN) with no goodbye in flight.
-     *
-     * Consequence (by design, uniform across all three platforms): a peer
-     * still connected when we shut down observes on_disconnected with reason
-     * PT_DISCONNECT_ERROR, NOT PT_QUIT -- PT_QUIT requires a buffered goodbye
-     * frame, which only PT_Disconnect / PT_DisconnectAll send (mid-run, when
-     * the peer is known live).  The CLEAN-QUIT signal at shutdown is instead
-     * the UDP leave broadcast above (PT_DISCOVERY_FLAG_LEAVE): it fires the
-     * partner's on_peer_lost.  On the partner, handling our RST sets its slot
-     * for us to DISCONNECTED but leaves in_use set (pt_handle_peer_disconnect),
-     * so its leave handler still finds us whichever of the RST and the leave
-     * arrives first: on_peer_lost fires either way.  What DOES depend on the
-     * order is the TCP side.  If the leave beats the TCP close, the partner
-     * tears the connection down itself (pt_release_transport) with reason
-     * ERROR, and any TCP data it has not yet read (including a goodbye) is
-     * discarded -- so there it sees ERROR, not QUIT, and may lose in-flight
-     * messages.  Documented, not redesigned.  Reporting a graceless close as
-     * ERROR is truthful; delivering QUIT here would need either a per-platform
-     * orderly release (OT-only -> breaks Principle VI cross-platform parity)
-     * or a safe MacTCP goodbye (reintroduces the 60s freeze).  See the memory
-     * note ot-shutdown-goodbye-abortive-close for the full analysis. */
+    /* Disconnect all connected peers without a goodbye: nothing polls after
+     * this, so a send could not be completed, and waiting for one would hang
+     * the machine.  Every backend closes abruptly (OT OTSndDisconnect, MacTCP
+     * TCPAbort, POSIX close()), so a peer still connected sees
+     * PT_DISCONNECT_ERROR, not PT_QUIT, on all platforms alike.  The clean-quit
+     * signal at shutdown is the leave broadcast above, which fires the
+     * partner's on_peer_lost whether it arrives before or after the close.  If
+     * it arrives first the partner releases the connection itself and may
+     * discard TCP data it had not read.  Documented, not redesigned. */
     for (i = 0; i < ctx->max_peers; i++) {
         if (ctx->peers[i].in_use &&
             ctx->peers[i].state == PT_PEER_CONNECTED) {
