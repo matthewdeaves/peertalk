@@ -29,7 +29,7 @@ typedef struct {
     unsigned char tx[TXCAP];
     size_t        txlen, seen;
     TCPiopb      *close_pb;
-    int           closed, aborts, peer_closed;
+    int           closed, aborts, peer_closed, fin;
     long          window;
 } Stream;
 
@@ -48,6 +48,7 @@ static int udp_pending_on(StreamPtr stream);
 static Stream  s_tcp[NSTREAM];
 static UStream s_udp[4];
 static Dgram   s_q[NUDP];
+static int     s_abort_calls;
 static int     s_nq;
 static void  (*s_window_hook)(void);
 
@@ -63,6 +64,16 @@ void fake_at_asr_window(void (*fn)(void)) { s_window_hook = fn; }
 static void notify(Stream *s, unsigned short ev)
 {
     if (s->notify) s->notify((StreamPtr)(s - s_tcp) + 1, ev, s->user, 0, NULL);
+}
+
+/* "all data has been delivered to the user": the closing notification waits
+   until the last byte has been received. */
+static void closing_notice(Stream *s)
+{
+    if (!s->fin || s->rxlen || !s->connected) return;
+    s->fin = 0;
+    s->peer_closed = 1;
+    notify(s, TCPClosing);
 }
 
 static void fail_pending(Stream *s)
@@ -200,7 +211,7 @@ static OSErr control(void *p, int async)
         s->open_pb = pb;
         s->connected = s->dead = 0;
         s->rxlen = s->txlen = s->seen = 0;
-        s->closed = s->aborts = s->peer_closed = 0;
+        s->closed = s->aborts = s->peer_closed = s->fin = 0;
         s->window = -1;
         s->remote = pb->csParam.open.remoteHost;
         pb->ioResult = inProgress;
@@ -237,6 +248,7 @@ static OSErr control(void *p, int async)
         memmove(s->rx, s->rx + n, s->rxlen - n);
         s->rxlen -= n;
         pb->csParam.receive.rcvBuffLen = (unsigned short)n;
+        closing_notice(s);
         break;
     }
     case TCPStatus:
@@ -245,6 +257,7 @@ static OSErr control(void *p, int async)
         pb->csParam.status.connectionState = (unsigned char)(s->connected ? 8 : 0);
         break;
     case TCPAbort:
+        s_abort_calls++;
         /* "You are also given a terminate notification." */
         if (s->connected || s->open_pb) notify(s, TCPTerminate);
         if (s->connected && !s->peer_closed) {
@@ -346,6 +359,7 @@ static OSErr udp_write(UDPiopb *pb, int async)
 void fake_udp_stall(int on) { s_udp_stall = on; }
 int fake_udp_writes(int broadcast) { return s_writes[broadcast]; }
 void fake_fail_accept(void) {}
+int fake_tcp_aborts(void) { return s_abort_calls; }
 
 static OSErr dispatch(ParmBlkPtr p, int async)
 {
@@ -407,8 +421,12 @@ void fake_stale_data_flag(int c) { notify(&s_tcp[c], TCPDataArrival); }
 
 void fake_close(int c, int orderly)
 {
-    if (orderly) s_tcp[c].peer_closed = 1;
-    notify(&s_tcp[c], orderly ? TCPClosing : TCPTerminate);
+    if (orderly) {
+        s_tcp[c].fin = 1;
+        closing_notice(&s_tcp[c]);
+    } else {
+        notify(&s_tcp[c], TCPTerminate);
+    }
 }
 
 /* A passive open fails and leaves a terminate event behind. */

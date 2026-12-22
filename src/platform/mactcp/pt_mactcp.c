@@ -28,6 +28,7 @@
 #define SEND_PBS            2       /* sends in flight per stream */
 #define SEND_ULP_SECONDS    PT_TCP_TIMEOUT
 #define UDP_DRAIN_MAX       8       /* datagrams per socket per poll */
+#define CLOSING_DRAIN_MAX   8       /* receives per closing step */
 
 /* Stream states */
 #define STREAM_FREE         0
@@ -416,6 +417,8 @@ static void udp_step(UDPStreamSlot *us)
 
 /* ------------------------------------------------------------------ */
 /* PT_PlatformOps implementation                                       */
+/* ------------------------------------------------------------------ */
+
 /* The stream pool: one per peer slot plus the listener.  Returns how many
    opened; *wanted says how many were asked for. */
 static int open_tcp_pool(const PT_Context_Internal *ctx, int *wanted)
@@ -838,11 +841,10 @@ static PT_Status mactcp_tcp_connect(PT_Context_Internal *ctx,
     return PT_OK;
 }
 
-/* Hand up to len bytes to MacTCP without waiting.  Returns how many were
-   taken (0 while both sends are in flight) or -1 if the link is broken.
-   Each PB owns half of the peer's send buffer until it completes. */
 /* Start TCPSends for as much of src as the free send blocks can take, using
-   the peer's send buffer.  Returns the bytes taken, -1 if the link broke. */
+   the peer's send buffer; nothing is taken while both are in flight, and each
+   block owns half of the buffer until it completes.  Returns the bytes taken,
+   -1 if the link broke. */
 static long queue_sends(TCPStreamSlot *ts, const PT_Peer_Internal *peer,
                         const unsigned char *src, size_t len)
 {
@@ -933,6 +935,40 @@ static void issue_close(TCPStreamSlot *ts)
     PBControlAsync((ParmBlkPtr)pb);
 }
 
+static unsigned short unread_bytes(const TCPStreamSlot *ts)
+{
+    g_mactcp.status_pb.tcpStream = ts->stream;
+    if (PBControlSync((ParmBlkPtr)&g_mactcp.status_pb) != noErr) return 0;
+    return g_mactcp.status_pb.csParam.status.amtUnreadData;
+}
+
+/* TCPRcv for bytes TCPStatus has counted: it cannot wait. */
+static OSErr receive(const TCPStreamSlot *ts, unsigned char *buf,
+                     unsigned short len)
+{
+    g_mactcp.recv_pb.tcpStream = ts->stream;
+    g_mactcp.recv_pb.csParam.receive.commandTimeoutValue = 2;
+    g_mactcp.recv_pb.csParam.receive.rcvBuff = (Ptr)buf;
+    g_mactcp.recv_pb.csParam.receive.rcvBuffLen = len;
+    return PBControlSync((ParmBlkPtr)&g_mactcp.recv_pb);
+}
+
+/* MacTCP reports the peer's close only once all its data has been received,
+   so a closing stream still has to read, and drops what it reads. */
+static void discard_unread(const TCPStreamSlot *ts)
+{
+    static unsigned char junk[256];
+    unsigned short unread;
+    int n;
+
+    for (n = 0; n < CLOSING_DRAIN_MAX; n++) {
+        unread = unread_bytes(ts);
+        if (unread == 0) return;
+        if (unread > sizeof(junk)) unread = (unsigned short)sizeof(junk);
+        if (receive(ts, junk, unread) != noErr) return;
+    }
+}
+
 /* One non-blocking step of an orderly close: send what is left, TCPClose,
    wait for the peer to close too.  TCPAbort only then, or on failure: an
    abort resets the connection and can cost the peer data it has not read. */
@@ -944,6 +980,7 @@ static void closing_step(int idx)
     long took;
     int busy;
 
+    discard_unread(ts);
     if (ts->ev_closing) {
         ts->ev_closing = 0;
         ts->peer_closed = 1;
@@ -996,13 +1033,6 @@ static void mactcp_tcp_disconnect(PT_Context_Internal *ctx,
     }
 }
 
-static unsigned short unread_bytes(const TCPStreamSlot *ts)
-{
-    g_mactcp.status_pb.tcpStream = ts->stream;
-    if (PBControlSync((ParmBlkPtr)&g_mactcp.status_pb) != noErr) return 0;
-    return g_mactcp.status_pb.csParam.status.amtUnreadData;
-}
-
 /* Append what MacTCP holds to the peer's receive buffer.  TCPRcv is only
    issued for data TCPStatus has counted, so a stale ASR flag cannot make it
    wait.  Returns the number of bytes read; *left is set when more is still
@@ -1021,13 +1051,8 @@ static size_t mactcp_recv_into_peer(const TCPStreamSlot *ts,
     if (unread == 0) return 0;
     space = peer->tcp_recv_size - peer->tcp_recv_len;
     if (space > 0) {
-        g_mactcp.recv_pb.tcpStream = ts->stream;
-        g_mactcp.recv_pb.csParam.receive.commandTimeoutValue = 2;
-        g_mactcp.recv_pb.csParam.receive.rcvBuff =
-            (Ptr)(peer->tcp_recv_buf + peer->tcp_recv_len);
-        g_mactcp.recv_pb.csParam.receive.rcvBuffLen =
-            (unsigned short)(space < unread ? space : unread);
-        err = PBControlSync((ParmBlkPtr)&g_mactcp.recv_pb);
+        err = receive(ts, peer->tcp_recv_buf + peer->tcp_recv_len,
+                      (unsigned short)(space < unread ? space : unread));
         if (err == noErr) {
             got = g_mactcp.recv_pb.csParam.receive.rcvBuffLen;
             peer->tcp_recv_len += got;
@@ -1110,7 +1135,9 @@ static void finish_listen(PT_Context_Internal *ctx, int i)
         if (adopted && adopted->platform_peer.tcp_stream == ts) {
             ts->owner = adopted;
         }
-        if (!ts->owner) {
+        /* Not taken by any peer.  A stream on_connected has already
+           disconnected is closing by itself, goodbye and all. */
+        if (!ts->owner && ts->state == STREAM_CONNECTED) {
             abort_stream(i);
         }
     } else {
@@ -1189,7 +1216,10 @@ static int stream_event(int i, PT_Event *out)
        set next round. */
     PT_ASR_WINDOW();
     if (data) ts->ev_data = 0;
-    if (closing) ts->ev_closing = 0;
+    if (closing) {
+        ts->ev_closing = 0;
+        ts->peer_closed = 1;    /* a parting close must not wait again */
+    }
     if (terminated) ts->ev_terminated = 0;
 
     if (closing || terminated || ts->send_failed) {

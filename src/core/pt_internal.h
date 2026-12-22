@@ -182,8 +182,7 @@ typedef struct PT_PlatformPeer {
 #elif defined(PT_PLATFORM_MACTCP)
     void *tcp_stream;     /* pointer to TCPStreamSlot, NULL if not connected */
 #elif defined(PT_PLATFORM_OT)
-    void *endpoint;       /* EndpointRef */
-    unsigned long events; /* volatile event flags */
+    void *endpoint;       /* OTEndpointSlot, NULL if not connected */
 #endif
     int dummy; /* ensure non-empty struct on all platforms */
 } PT_PlatformPeer;

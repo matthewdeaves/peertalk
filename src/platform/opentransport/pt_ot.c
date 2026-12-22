@@ -53,6 +53,7 @@
 #define EP_CONNECTING       2
 #define EP_CONNECTED        3
 #define EP_CLOSING          4       /* no owner; orderly close under way */
+#define EP_UNBOUND          5       /* would not rebind; tried again later */
 #define CLOSING_DRAIN_MAX   8       /* events consumed per step */
 
 /* Event flag bit indices for OTAtomicSetBit/ClearBit (0-7 per byte).
@@ -63,7 +64,7 @@
 #define EVT_BIT_CONNECT     3
 #define EVT_BIT_LISTEN      4
 #define EVT_BIT_PASSCON     5
-#define EVT_BIT_ACCEPTFAIL  6       /* on the listener */
+#define EVT_BIT_ACCEPTFAIL  6       /* the endpoint the accept was for */
 
 /* UDP uses same bit index */
 #define EVT_BIT_UDP_DATA    0
@@ -101,6 +102,7 @@ typedef struct {
 
     /* Per-peer TCP endpoints for data transfer */
     OTEndpointSlot  tcp_eps[OT_MAX_ENDPOINTS];
+    unsigned long   healed_at;  /* last try at the unbound ones */
 
     /* UDP endpoints */
     OTUDPSlot       discovery_udp;
@@ -122,14 +124,26 @@ static OTState g_ot;
 /* Notifier callbacks (deferred task time -- set flags only)            */
 /* ------------------------------------------------------------------ */
 
+/* T_ACCEPTCOMPLETE names the accepting endpoint in its cookie.  One that
+   matches nothing is left to the accept time limit. */
+static void accept_failed(OTState *st, const void *cookie)
+{
+    int i;
+    for (i = 0; i < OT_MAX_ENDPOINTS; i++) {
+        if (st->tcp_eps[i].ep == (EndpointRef)cookie) {
+            OTAtomicSetBit((UInt8 *)&st->tcp_eps[i].flags,
+                           EVT_BIT_ACCEPTFAIL);
+        }
+    }
+}
+
 static pascal void listener_notifier(void *context, OTEventCode code,
                                      OTResult result, void *cookie)
 {
     OTState *st = (OTState *)context;
-    (void)cookie;
 
     if (code == T_ACCEPTCOMPLETE && result != kOTNoError) {
-        OTAtomicSetBit((UInt8 *)&st->listener_flags, EVT_BIT_ACCEPTFAIL);
+        accept_failed(st, cookie);
     } else if (code == T_LISTEN) {
         OTAtomicSetBit((UInt8 *)&st->listener_flags, EVT_BIT_LISTEN);
     } else if (code == T_PASSCON) {
@@ -225,12 +239,9 @@ static void drain_endpoint_events(EndpointRef ep)
                (long)OTLook(ep));
 }
 
-/* Reset an endpoint to T_IDLE for reuse: unbind then rebind with
-   ephemeral port.  If rebind fails, close the endpoint entirely so
-   find_free_ep never hands out an unusable slot. */
-static EndpointRef create_tcp_endpoint(OTNotifyUPP notifyUPP,
-                                       void *context);
-
+/* Reset an endpoint to T_IDLE for reuse: unbind then rebind with an
+   ephemeral port.  One that will not rebind is kept and tried again: no
+   endpoint is opened after PT_Init. */
 static void reset_endpoint(OTEndpointSlot *slot)
 {
     InetAddress addr;
@@ -249,16 +260,14 @@ static void reset_endpoint(OTEndpointSlot *slot)
 
     err = OTBind(slot->ep, &req, NULL);
     if (err != kOTNoError) {
-        /* replace it rather than let the pool shrink */
-        CLOG_WARN("OTBind failed on reset (%d), new endpoint", (int)err);
-        OTCloseProvider(slot->ep);
-        slot->ep = create_tcp_endpoint(g_ot.tcp_upp, slot);
+        CLOG_WARN("OTBind failed on reset (%d), will retry", (int)err);
+        slot->state = EP_UNBOUND;
     } else {
         OTSetAsynchronous(slot->ep);
         OTSetNonBlocking(slot->ep);
+        slot->state = EP_FREE;
     }
 
-    slot->state = EP_FREE;
     slot->flags = 0;
     slot->owner = NULL;
     slot->sent_release = slot->got_release = 0;
@@ -330,8 +339,7 @@ static void closing_step(OTEndpointSlot *slot)
 
 /* With an asynchronous listener OTAccept only starts the accept; the
    connection is on the data endpoint at T_PASSCON. */
-static void finish_accept(PT_Context_Internal *ctx, OTEndpointSlot *slot,
-                          int failed)
+static void finish_accept(PT_Context_Internal *ctx, OTEndpointSlot *slot)
 {
     PT_PlatformPeer ppeer;
     PT_Peer_Internal *adopted;
@@ -340,7 +348,7 @@ static void finish_accept(PT_Context_Internal *ctx, OTEndpointSlot *slot,
     connected = OTAtomicTestBit((UInt8 *)&slot->flags, EVT_BIT_PASSCON) ||
                 OTGetEndpointState(slot->ep) == T_DATAXFER;
     if (!connected) {
-        if (failed ||
+        if (OTAtomicTestBit((UInt8 *)&slot->flags, EVT_BIT_ACCEPTFAIL) ||
             OTAtomicTestBit((UInt8 *)&slot->flags, EVT_BIT_DISCONNECT) ||
             PT_ELAPSED(ctx->current_time, slot->accept_since) >=
                 PT_TCP_TIMEOUT) {
@@ -360,7 +368,8 @@ static void finish_accept(PT_Context_Internal *ctx, OTEndpointSlot *slot,
     if (adopted && adopted->platform_peer.endpoint == slot) {
         slot->owner = adopted;
     }
-    if (!slot->owner) {
+    /* one on_connected has already disconnected is closing by itself */
+    if (!slot->owner && slot->state == EP_CONNECTED) {
         /* No room in peer table -- disconnect */
         abort_endpoint(slot);
     }
@@ -391,7 +400,7 @@ static int find_free_ep(void)
     for (i = 0; i < OT_MAX_ENDPOINTS; i++) {
         if (g_ot.tcp_eps[i].state == EP_CLOSING) {
             abort_endpoint(&g_ot.tcp_eps[i]);
-            if (g_ot.tcp_eps[i].ep != kOTInvalidEndpointRef) return i;
+            if (g_ot.tcp_eps[i].state == EP_FREE) return i;
         }
     }
     return -1;
@@ -485,6 +494,8 @@ static EndpointRef create_udp_endpoint(OTNotifyUPP notifyUPP,
 
 /* ------------------------------------------------------------------ */
 /* PT_PlatformOps implementation                                       */
+/* ------------------------------------------------------------------ */
+
 static int create_upps(void)
 {
     g_ot.listener_upp = NewOTNotifyUPP(listener_notifier);
@@ -494,7 +505,7 @@ static int create_upps(void)
 }
 
 /* The tilisten endpoint, bound and switched to async: 1 if it is ready.
-   init_cleanup closes it if it is not. */
+   release_all closes it if it is not. */
 static int open_listener(void)
 {
     OSStatus err;
@@ -581,8 +592,9 @@ static void dispose_upp(OTNotifyUPP *upp)
     }
 }
 
-/* Undo a failed ot_init, however far it got. */
-static void init_cleanup(void)
+/* Close whatever is open: after a failed ot_init, however far it got, and
+   at shutdown. */
+static void release_all(void)
 {
     int i;
 
@@ -678,7 +690,7 @@ static PT_Status ot_init(PT_Context_Internal *ctx)
     return PT_OK;
 
 fail:
-    init_cleanup();
+    release_all();
     return PT_ERR_INIT;
 }
 
@@ -686,46 +698,12 @@ static void ot_shutdown(PT_Context_Internal *ctx)
 {
     int i;
 
-    /* Close all TCP data endpoints */
     for (i = 0; i < OT_MAX_ENDPOINTS; i++) {
         if (g_ot.tcp_eps[i].ep != kOTInvalidEndpointRef) {
             OTSndDisconnect(g_ot.tcp_eps[i].ep, NULL);
-            OTCloseProvider(g_ot.tcp_eps[i].ep);
-            g_ot.tcp_eps[i].ep = kOTInvalidEndpointRef;
         }
     }
-
-    /* Close listener */
-    if (g_ot.listener_ep != kOTInvalidEndpointRef) {
-        OTCloseProvider(g_ot.listener_ep);
-        g_ot.listener_ep = kOTInvalidEndpointRef;
-    }
-
-    /* Close UDP endpoints */
-    if (g_ot.discovery_udp.ep != kOTInvalidEndpointRef) {
-        OTCloseProvider(g_ot.discovery_udp.ep);
-        g_ot.discovery_udp.ep = kOTInvalidEndpointRef;
-    }
-    if (g_ot.message_udp.ep != kOTInvalidEndpointRef) {
-        OTCloseProvider(g_ot.message_udp.ep);
-        g_ot.message_udp.ep = kOTInvalidEndpointRef;
-    }
-
-    /* Dispose UPP handles */
-    if (g_ot.listener_upp) {
-        DisposeOTNotifyUPP(g_ot.listener_upp);
-        g_ot.listener_upp = NULL;
-    }
-    if (g_ot.tcp_upp) {
-        DisposeOTNotifyUPP(g_ot.tcp_upp);
-        g_ot.tcp_upp = NULL;
-    }
-    if (g_ot.udp_upp) {
-        DisposeOTNotifyUPP(g_ot.udp_upp);
-        g_ot.udp_upp = NULL;
-    }
-
-    CloseOpenTransport();
+    release_all();
     ctx->platform_state = NULL;
 }
 
@@ -737,13 +715,35 @@ static int clear_uderr(EndpointRef ep, OTResult res)
     return OTRcvUDErr(ep, NULL) == kOTNoError;
 }
 
-static PT_Status ot_udp_broadcast(PT_Context_Internal *ctx,
-                                  unsigned short port,
-                                  const void *data, size_t len)
+static PT_Status send_datagram(EndpointRef ep, InetHost host,
+                               unsigned short port,
+                               const void *data, size_t len)
 {
     TUnitData udata;
     InetAddress dest;
     OTResult res;
+
+    OTInitInetAddress(&dest, port, host);
+
+    udata.addr.maxlen = sizeof(dest);
+    udata.addr.len = sizeof(dest);
+    udata.addr.buf = (unsigned char *)&dest;
+    udata.opt.maxlen = 0;
+    udata.opt.len = 0;
+    udata.opt.buf = NULL;
+    udata.udata.maxlen = (OTByteCount)len;
+    udata.udata.len = (OTByteCount)len;
+    udata.udata.buf = (unsigned char *)data;
+
+    res = OTSndUData(ep, &udata);
+    if (clear_uderr(ep, res)) res = OTSndUData(ep, &udata);
+    return (res == kOTNoError) ? PT_OK : PT_ERR_SEND_FAILED;
+}
+
+static PT_Status ot_udp_broadcast(PT_Context_Internal *ctx,
+                                  unsigned short port,
+                                  const void *data, size_t len)
+{
     OTUDPSlot *us;
 
     us = (port == PT_DISCOVERY_PORT) ?
@@ -759,21 +759,7 @@ static PT_Status ot_udp_broadcast(PT_Context_Internal *ctx,
         }
     }
 
-    OTInitInetAddress(&dest, port, 0xFFFFFFFF);
-
-    udata.addr.maxlen = sizeof(dest);
-    udata.addr.len = sizeof(dest);
-    udata.addr.buf = (unsigned char *)&dest;
-    udata.opt.maxlen = 0;
-    udata.opt.len = 0;
-    udata.opt.buf = NULL;
-    udata.udata.maxlen = (OTByteCount)len;
-    udata.udata.len = (OTByteCount)len;
-    udata.udata.buf = (unsigned char *)data;
-
-    res = OTSndUData(us->ep, &udata);
-    if (clear_uderr(us->ep, res)) res = OTSndUData(us->ep, &udata);
-    return (res == kOTNoError) ? PT_OK : PT_ERR_SEND_FAILED;
+    return send_datagram(us->ep, 0xFFFFFFFF, port, data, len);
 }
 
 static PT_Status ot_udp_send(PT_Context_Internal *ctx,
@@ -781,29 +767,9 @@ static PT_Status ot_udp_send(PT_Context_Internal *ctx,
                              unsigned short port,
                              const void *data, size_t len)
 {
-    TUnitData udata;
-    InetAddress dest;
-    OTResult res;
-
     (void)ctx;
-
-    OTInitInetAddress(&dest, port, (InetHost)peer->ip_addr);
-
-    udata.addr.maxlen = sizeof(dest);
-    udata.addr.len = sizeof(dest);
-    udata.addr.buf = (unsigned char *)&dest;
-    udata.opt.maxlen = 0;
-    udata.opt.len = 0;
-    udata.opt.buf = NULL;
-    udata.udata.maxlen = (OTByteCount)len;
-    udata.udata.len = (OTByteCount)len;
-    udata.udata.buf = (unsigned char *)data;
-
-    res = OTSndUData(g_ot.message_udp.ep, &udata);
-    if (clear_uderr(g_ot.message_udp.ep, res)) {
-        res = OTSndUData(g_ot.message_udp.ep, &udata);
-    }
-    return (res == kOTNoError) ? PT_OK : PT_ERR_SEND_FAILED;
+    return send_datagram(g_ot.message_udp.ep, (InetHost)peer->ip_addr, port,
+                         data, len);
 }
 
 static PT_Status ot_udp_listen(PT_Context_Internal *ctx,
@@ -863,7 +829,6 @@ static PT_Status ot_tcp_connect(PT_Context_Internal *ctx,
     slot->state = EP_CONNECTING;
 
     peer->platform_peer.endpoint = slot;
-    peer->platform_peer.events = 0;
     slot->owner = peer;
 
     return PT_OK;
@@ -906,7 +871,6 @@ static void ot_tcp_disconnect(PT_Context_Internal *ctx,
     slot = (OTEndpointSlot *)peer->platform_peer.endpoint;
     if (!slot) return;
     peer->platform_peer.endpoint = NULL;
-    peer->platform_peer.events = 0;
     drop_closing(peer);
 
     if (slot->state == EP_CONNECTED && OTLook(slot->ep) != T_DISCONNECT) {
@@ -929,7 +893,8 @@ static void poll_udp(PT_Context_Internal *ctx, OTUDPSlot *us,
     /* Read until OT says there is nothing left: only then does it raise
        T_DATA again. */
     for (n = 0; n < UDP_DRAIN_MAX; n++) {
-        unsigned char buf[1500];
+        /* static: the app's callbacks run below this, on a small stack */
+        static unsigned char buf[1500];
         TUnitData udata;
         InetAddress src;
         OTFlags flags;
@@ -1012,11 +977,22 @@ static void service_closing(const PT_Context_Internal *ctx)
 static void service_accepting(PT_Context_Internal *ctx)
 {
     int i;
-    int failed = OTAtomicClearBit((UInt8 *)&g_ot.listener_flags,
-                                  EVT_BIT_ACCEPTFAIL) != 0;
     for (i = 0; i < OT_MAX_ENDPOINTS; i++) {
         if (g_ot.tcp_eps[i].state == EP_ACCEPTING) {
-            finish_accept(ctx, &g_ot.tcp_eps[i], failed);
+            finish_accept(ctx, &g_ot.tcp_eps[i]);
+        }
+    }
+}
+
+/* Once a second, try again to rebind the endpoints that would not. */
+static void heal_pool(const PT_Context_Internal *ctx)
+{
+    int i;
+    if (ctx->current_time == g_ot.healed_at) return;
+    g_ot.healed_at = ctx->current_time;
+    for (i = 0; i < OT_MAX_ENDPOINTS; i++) {
+        if (g_ot.tcp_eps[i].state == EP_UNBOUND) {
+            reset_endpoint(&g_ot.tcp_eps[i]);
         }
     }
 }
@@ -1078,7 +1054,7 @@ static void accept_listening(PT_Context_Internal *ctx)
         slot->state = EP_ACCEPTING;
         slot->accept_ip = (unsigned long)remote_addr.fHost;
         slot->accept_since = ctx->current_time;
-        finish_accept(ctx, slot, 0);
+        finish_accept(ctx, slot);
     }
 }
 
@@ -1106,6 +1082,7 @@ static void service_listener(PT_Context_Internal *ctx)
    up via pt_handle_incoming_connection, which fires on_connected. */
 static void ot_round_start(PT_Context_Internal *ctx)
 {
+    heal_pool(ctx);
     service_closing(ctx);
     service_accepting(ctx);
     service_listener(ctx);
@@ -1309,7 +1286,8 @@ static void ot_cleanup_streams(PT_Context_Internal *ctx)
         OTEndpointSlot *slot = &g_ot.tcp_eps[i];
         if (slot->ep == kOTInvalidEndpointRef) continue;
         /* a close under way finishes, or times out, by itself */
-        if (slot->state == EP_CLOSING || slot->state == EP_ACCEPTING) continue;
+        if (slot->state == EP_CLOSING || slot->state == EP_ACCEPTING ||
+            slot->state == EP_UNBOUND) continue;
 
         /* Drain any stale events left by the notifier after disconnect */
         drain_endpoint_events(slot->ep);

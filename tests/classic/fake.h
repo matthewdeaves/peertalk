@@ -48,8 +48,12 @@ int    fake_udp_pending(int port);
 void   fake_stale_data_flag(int c);          /* ASR says data, none there */
 void   fake_at_asr_window(void (*fn)(void)); /* run once inside the poll */
 void   fake_fail_listen(void);
+int    fake_tcp_aborts(void);                /* TCPAbort calls so far */
 extern int fake_udp_misuse;  /* wrong buffer returned or read reissued */
 /* OT only */
+void   fake_fail_bind(void);                 /* the next OTBind fails */
+int    fake_opens(void);                     /* endpoints ever opened */
+int    fake_unbound(void);                   /* open ones left unbound */
 void   fake_udp_error(int port);             /* ICMP error: T_UDERR */
 void   fake_godata_during_flow_err(int c);   /* T_GODATA before OTSnd returns */
 

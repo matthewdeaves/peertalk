@@ -665,7 +665,92 @@ static void t_send_on_accept(void)
     CHECK(c >= 0 && wire_payload(c, got, &frames) == 5, "greeting arrives");
 }
 
+static void on_conn_leave(PT_Peer *p, void *u)
+{
+    (void)u;
+    g_conn++;
+    PT_Disconnect(ctx, p);
+}
+
+/* Refusing a caller from on_connected is a goodbye, not a reset. */
+static void t_disconnect_on_accept(void)
+{
+    static unsigned char w[64];
+    int c;
+    size_t n;
+    start();
+    PT_OnConnected(ctx, on_conn_leave, NULL);
+    c = accept_one(PEER_IP);
+    poll_n(3);
+    n = fake_sent(c, w, sizeof(w));
+    CHECK(g_conn == 1 && g_disc == 1, "accepted, then left");
+    CHECK(n >= 4 && w[n - 2] == 255, "the goodbye reaches the caller");
+    CHECK(!fake_aborted(c), "no reset");
+}
+
+#ifdef PT_PLATFORM_MACTCP
+/* Data that arrives during our close must be read, or MacTCP never says the
+   peer has closed. */
+static void t_close_unread_data(void)
+{
+    unsigned char one[16];
+    int c, before;
+    start();
+    c = accept_one(PEER_IP);
+    PT_Disconnect(ctx, g_peer);
+    fake_feed(c, one, frame(one, MSG_R, "late", 4));
+    fake_close(c, 1);
+    before = fake_tcp_aborts();
+    poll_n(5);
+    CHECK(fake_unread(c) == 0, "the late data is read");
+    CHECK(fake_tcp_aborts() > before, "the close finishes at once");
+}
+
+/* The peer closes first: our close does not wait for a second notice. */
+static void t_peer_closed_first(void)
+{
+    int c, before;
+    start();
+    c = accept_one(PEER_IP);
+    before = fake_tcp_aborts();
+    fake_close(c, 1);
+    poll_n(5);
+    CHECK(g_disc == 1, "reported");
+    CHECK(fake_tcp_aborts() > before, "the stream is finished with at once");
+}
+#endif
+
 #ifdef PT_PLATFORM_OT
+/* One accept failing leaves the others under way. */
+static void t_one_accept_of_two_fails(void)
+{
+    start();
+    fake_fail_accept();
+    fake_incoming(PEER_IP);
+    fake_incoming(OTHER_IP);
+    poll_n(4);
+    CHECK(g_conn == 1, "the second caller still gets in");
+}
+
+/* An endpoint that will not rebind is retried, not replaced. */
+static void t_rebind_fails(void)
+{
+    int opens;
+    fake_no_orderly_release();
+    start();
+    accept_one(PEER_IP);
+    opens = fake_opens();
+    fake_fail_bind();
+    PT_Disconnect(ctx, g_peer);
+    CHECK(fake_opens() == opens, "no endpoint opened during play");
+    CHECK(fake_unbound() == 1, "the bind did fail");
+    fake_ticks += 2 * 60;
+    poll_n(2);
+    CHECK(fake_unbound() == 0 && fake_opens() == opens, "bound again later");
+    accept_one(OTHER_IP);
+    CHECK(g_conn == 2, "and connections go on");
+}
+
 /* OTAccept that fails after returning noErr. */
 static void t_accept_fails(void)
 {
@@ -868,12 +953,17 @@ int main(int argc, char **argv)
         {"failed_init", t_failed_init},
         {"memory", t_memory},
         {"send_on_accept", t_send_on_accept},
+        {"disconnect_on_accept", t_disconnect_on_accept},
         {"no_streams", t_no_streams},
         {"short_pool", t_short_pool},
 #ifdef PT_PLATFORM_OT
         {"accept_fails", t_accept_fails},
+        {"one_accept_of_two_fails", t_one_accept_of_two_fails},
+        {"rebind_fails", t_rebind_fails},
         {"abort_keeps_pool", t_abort_keeps_pool},
 #else
+        {"close_unread_data", t_close_unread_data},
+        {"peer_closed_first", t_peer_closed_first},
         {"udp_never_blocks", t_udp_never_blocks},
         {"udp_release", t_udp_release},
         {"udp_quit_stalled", t_udp_quit_stalled},

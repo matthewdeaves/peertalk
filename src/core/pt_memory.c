@@ -44,7 +44,6 @@ void pt_platform_peer_clear(PT_PlatformPeer *p)
     p->tcp_stream = NULL;
 #elif defined(PT_PLATFORM_OT)
     p->endpoint = NULL;
-    p->events = 0;
 #endif
 }
 

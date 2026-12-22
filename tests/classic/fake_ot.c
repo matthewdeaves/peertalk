@@ -33,7 +33,7 @@ struct FakeEP {
     int           pend;      /* T_CONNECT / T_DISCONNECT / T_ORDREL bits */
     InetHost      listen_ip[8];
     int           nlisten;
-    int           uderr;
+    int           uderr, unbound;
 };
 
 typedef struct { int port; size_t len; InetHost ip; unsigned char d[1600]; } Dgram;
@@ -41,7 +41,7 @@ typedef struct { int port; size_t len; InetHost ip; unsigned char d[1600]; } Dgr
 static struct FakeEP s_ep[NEP];
 static Dgram         s_q[NUDP];
 static int           s_nq;
-static int           s_no_orderly, s_fail_accept;
+static int           s_no_orderly, s_fail_accept, s_fail_bind, s_opens;
 static EndpointRef   s_listener;
 static int           s_cfg_tcp, s_cfg_udp, s_cfg_listen;
 
@@ -83,6 +83,7 @@ EndpointRef OTOpenEndpoint(OTConfigurationRef cfg, UInt32 flags, void *info,
         s_ep[i].udp = (cfg == &s_cfg_udp);
         s_ep[i].window = -1;
         *err = kOTNoError;
+        s_opens++;
         return &s_ep[i];
     }
     *err = -1;
@@ -95,6 +96,12 @@ OSStatus OTBind(EndpointRef ep, TBind *req, TBind *ret)
     const InetAddress *a = (const InetAddress *)(const void *)req->addr.buf;
     (void)ret;
     if (ep->aborting) return kOTOutStateErr;
+    if (s_fail_bind) {
+        s_fail_bind = 0;
+        ep->unbound = 1;
+        return kOTOutStateErr;
+    }
+    ep->unbound = 0;
     ep->port = a->fPort;
     ep->listener_qlen = (int)req->qlen;
     return kOTNoError;
@@ -473,6 +480,14 @@ OTResult OTGetEndpointState(EndpointRef ep)
     return ep->connected ? T_DATAXFER : T_IDLE;
 }
 void fake_fail_accept(void) { s_fail_accept = 1; }
+void fake_fail_bind(void) { s_fail_bind = 1; }
+int fake_opens(void) { return s_opens; }
+int fake_unbound(void)
+{
+    int i, n = 0;
+    for (i = 0; i < NEP; i++) n += s_ep[i].used && s_ep[i].unbound;
+    return n;
+}
 void fake_udp_stall(int on) { (void)on; }
 int fake_udp_writes(int broadcast) { (void)broadcast; return 0; }
 int fake_closed_orderly(int c) { return conn_any(c)->orderly; }
@@ -493,17 +508,19 @@ void fake_godata_during_flow_err(int c) { conn(c)->godata_inline = 1; }
 
 void fake_advance(void)
 {
-    int i;
+    int i, failed = 0;
     for (i = 0; i < NEP; i++) {
         EndpointRef ep = &s_ep[i];
         if (!ep->dead) ep->seen = ep->txlen;
         ep->aborting = 0;
-        if (ep->used && ep->accepting) {
+        if (ep->used && ep->accepting && !failed) {
             ep->accepting = 0;
             if (s_fail_accept) {
                 s_fail_accept = 0;
+                failed = 1;
+                /* the cookie names the endpoint of the failed accept */
                 s_listener->notify(s_listener->ctx, T_ACCEPTCOMPLETE, -3155,
-                                   NULL);
+                                   ep);
             } else {
                 ep->connected = 1;
                 notify(ep, T_PASSCON);
