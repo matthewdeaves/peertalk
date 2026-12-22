@@ -59,6 +59,8 @@ extern int fake_udp_misuse;  /* wrong buffer returned or read reissued */
 void   fake_at_round_window(void (*fn)(void));
 /* OT only */
 int    fake_incoming_at_bind(unsigned long ip); /* calls as we bind */
+void   fake_hang_accept(void);       /* the next accept never completes */
+void   fake_late_accept_error(void); /* ... and may still fail, later */
 void   fake_fail_bind(void);                 /* the next OTBind fails */
 int    fake_opens(void);                     /* endpoints ever opened */
 int    fake_unbound(void);                   /* open ones left unbound */

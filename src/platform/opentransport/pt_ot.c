@@ -106,6 +106,8 @@ typedef struct {
     EndpointRef     listener_ep;
     volatile UInt8  listener_flags;
     SInt8           lost_accepts;   /* failures that named only the listener */
+    SInt8           overdue_accepts; /* timed out, may still report that */
+    unsigned long   overdue_at;     /* when the last of them did */
 
     /* Per-peer TCP endpoints for data transfer */
     OTEndpointSlot  tcp_eps[OT_MAX_ENDPOINTS];
@@ -374,8 +376,13 @@ static void check_accept(const PT_Context_Internal *ctx, OTEndpointSlot *slot)
     } else if (OTAtomicTestBit((UInt8 *)&slot->flags, EVT_BIT_DISCONNECT) ||
                PT_ELAPSED(ctx->current_time, slot->accept_since) >=
                    PT_TCP_TIMEOUT) {
-        /* it may be the one a failure meant */
-        if (g_ot.lost_accepts > 0) OTAtomicAdd8(-1, &g_ot.lost_accepts);
+        /* it may be the one a failure meant, or one may still come */
+        if (g_ot.lost_accepts > 0) {
+            OTAtomicAdd8(-1, &g_ot.lost_accepts);
+        } else {
+            g_ot.overdue_accepts++;
+            g_ot.overdue_at = ctx->current_time;
+        }
         refuse_call(slot->accept_seq);
     } else {
         return;
@@ -926,6 +933,19 @@ static void service_closing(const PT_Context_Internal *ctx)
     }
 }
 
+/* Drop the failures that are those of accepts already given up on, so that
+   none is taken for a later one's. */
+static void retire_overdue(const PT_Context_Internal *ctx)
+{
+    while (g_ot.overdue_accepts > 0 && g_ot.lost_accepts > 0) {
+        OTAtomicAdd8(-1, &g_ot.lost_accepts);
+        g_ot.overdue_accepts--;
+    }
+    if (PT_ELAPSED(ctx->current_time, g_ot.overdue_at) >= PT_TCP_TIMEOUT) {
+        g_ot.overdue_accepts = 0;   /* it is not coming */
+    }
+}
+
 /* Failures that named only the listener: once there are as many as there are
    accepts still pending, those are the ones that failed. */
 static void settle_lost_accepts(PT_Context_Internal *ctx)
@@ -933,6 +953,7 @@ static void settle_lost_accepts(PT_Context_Internal *ctx)
     int i;
     int pending = 0;
 
+    retire_overdue(ctx);
     if (g_ot.lost_accepts <= 0) return;
     for (i = 0; i < OT_MAX_ENDPOINTS; i++) {
         if (g_ot.tcp_eps[i].state == EP_ACCEPTING) pending++;

@@ -43,6 +43,7 @@ static Dgram         s_q[NUDP];
 static int           s_nq;
 static int           s_no_orderly, s_fail_accept, s_fail_bind, s_opens;
 static EndpointRef   s_listener;
+static int           s_hang_accept;
 static InetHost      s_early_call;
 static int           s_sync_fail, s_cookie_listener;
 static long          s_stuck;   /* sequence of a call neither taken nor refused */
@@ -549,6 +550,13 @@ size_t fake_unread(int c)
 
 void fake_godata_during_flow_err(int c) { conn(c)->godata_inline = 1; }
 
+void fake_hang_accept(void) { s_hang_accept = 1; }
+
+void fake_late_accept_error(void)
+{
+    s_listener->notify(s_listener->ctx, T_ACCEPTCOMPLETE, -3155, s_listener);
+}
+
 void fake_advance(void)
 {
     int i, failed = 0;
@@ -558,7 +566,10 @@ void fake_advance(void)
         ep->aborting = 0;
         if (ep->used && ep->accepting && !failed) {
             ep->accepting = 0;
-            if (s_fail_accept) {
+            if (s_hang_accept) {
+                s_hang_accept = 0;
+                s_stuck = (long)ep->remote;
+            } else if (s_fail_accept) {
                 s_fail_accept = 0;
                 failed = 1;
                 /* the cookie is the accepting endpoint in one of Apple's

@@ -870,6 +870,44 @@ static void t_two_accepts_listener_cookie(void)
     CHECK(g_conn == 2, "and later callers too");
 }
 
+/* An accept that timed out may report its failure afterwards: that is not
+   the failure of the accept now pending. */
+static void late_failure(int arrives)
+{
+    start();
+    fake_accept_cookie_listener();
+    fake_hang_accept();
+    accept_one(PEER_IP);
+    fake_ticks += 9 * 60;
+    poll_n(2);
+    if (!arrives) {
+        fake_ticks += 9 * 60;
+        poll_n(2);
+    }
+    fake_incoming(OTHER_IP);
+    PT_Poll(ctx);                   /* accepted, not yet connected */
+    fake_late_accept_error();
+    PT_Poll(ctx);
+    poll_n(3);
+}
+
+static void t_accept_fails_late(void)
+{
+    late_failure(1);
+    CHECK(g_conn == 1, "the next caller is not refused for it");
+    PT_Shutdown(ctx);
+}
+
+/* If it never does, later failures are still acted on at once. */
+static void t_accept_never_fails(void)
+{
+    late_failure(0);
+    CHECK(g_conn == 0, "that failure was the pending accept's");
+    accept_one(PEER_IP + 9);
+    CHECK(g_conn == 1, "and the listener is free again");
+    PT_Shutdown(ctx);
+}
+
 static void t_accept_refused_sync(void)
 {
     start();
@@ -1172,6 +1210,8 @@ int main(int argc, char **argv)
         {"two_accepts_listener_cookie", t_two_accepts_listener_cookie},
         {"accept_refused_sync", t_accept_refused_sync},
         {"events_at_bind", t_events_at_bind},
+        {"accept_fails_late", t_accept_fails_late},
+        {"accept_never_fails", t_accept_never_fails},
         {"rebind_fails", t_rebind_fails},
         {"abort_keeps_pool", t_abort_keeps_pool},
 #else
