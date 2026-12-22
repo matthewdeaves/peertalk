@@ -245,183 +245,201 @@ PT_Status PT_Broadcast(PT_Context *pub_ctx, unsigned char type,
 /* Internal: TCP frame parsing and dispatch                            */
 /* ------------------------------------------------------------------ */
 
+/* What to do after looking at the front of the receive buffer. */
+#define PT_FRAME_CONSUME  0   /* drop it and look at the next */
+#define PT_FRAME_STOP     1   /* incomplete, or the peer is gone */
+#define PT_FRAME_OVERSIZE 2   /* it can never fit */
+
+/* Add the chunk at the front of the receive buffer to the message being
+   reassembled, and deliver it when complete.  Returns 0 if the link was
+   dropped. */
+static int append_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
+                        unsigned char msg_type, unsigned short seq,
+                        unsigned short total, size_t chunk_payload)
+{
+    /* Per-chunk bounds check against reassembly buffer */
+    size_t offset = (size_t)seq * peer->reassembly_stride;
+
+    if (offset + chunk_payload <=
+        peer->reassembly_buf_size) {
+        memcpy(peer->reassembly_buf + offset,
+               peer->tcp_recv_buf + PT_TCP_CHUNK_HEADER,
+               chunk_payload);
+        peer->reassembly_received++;
+        peer->reassembly_timer = ctx->current_time;
+    } else {
+        /* The message can never be delivered: say so to both
+           ends rather than lose it quietly. */
+        pt_fire_error(ctx, peer, PT_ERR_NO_ROOM,
+                      "Reassembly buffer too small");
+        pt_handle_peer_disconnect(ctx, peer,
+                                  PT_DISCONNECT_ERROR);
+        return 0;
+    }
+
+    /* Check if complete (guard >0 prevents false
+       match after error path resets both to 0) */
+    if (peer->reassembly_received > 0 &&
+        peer->reassembly_received ==
+        peer->reassembly_total) {
+        /* Total size = (N-1) full chunks + last chunk */
+        size_t total_len = (size_t)(total - 1) *
+                           peer->reassembly_stride +
+                           chunk_payload;
+
+        if (ctx->callbacks.on_message[msg_type]) {
+            ctx->callbacks.on_message[msg_type](
+                (PT_Peer *)peer,
+                peer->reassembly_buf,
+                total_len,
+                ctx->callbacks.on_message_data[msg_type]);
+        }
+        peer->reassembly_total = 0;
+        peer->reassembly_received = 0;
+    }
+    return 1;
+}
+
+/* One chunk of a large message (8-byte header). */
+static int process_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
+                         size_t chunk_payload, size_t *frame_size)
+{
+    unsigned char msg_type = peer->tcp_recv_buf[2];
+    unsigned short seq, total;
+
+    if (peer->tcp_recv_len < PT_TCP_CHUNK_HEADER) return PT_FRAME_STOP;
+
+    seq = (unsigned short)(
+        ((unsigned short)peer->tcp_recv_buf[4] << 8) |
+        (unsigned short)peer->tcp_recv_buf[5]);
+    total = (unsigned short)(
+        ((unsigned short)peer->tcp_recv_buf[6] << 8) |
+        (unsigned short)peer->tcp_recv_buf[7]);
+
+    *frame_size = PT_TCP_CHUNK_HEADER + chunk_payload;
+
+    if (*frame_size > peer->tcp_recv_size) return PT_FRAME_OVERSIZE;
+    if (peer->tcp_recv_len < *frame_size) return PT_FRAME_STOP;
+
+    if (seq == 0) {
+        /* First chunk -- record stride (the first chunk's
+           payload length, which reflects the SENDER's buffer
+           size and may differ from ours on cross-platform
+           connections). */
+        peer->reassembly_type = msg_type;
+        peer->reassembly_total = total;
+        peer->reassembly_received = 0;
+        peer->reassembly_timer = ctx->current_time;
+        peer->reassembly_stride = chunk_payload;
+    }
+
+    /* TCP is ordered and the sender emits chunks 0..total-1 in
+       order, so accept only the next expected chunk of the SAME
+       message: seq == received, total unchanged, every non-final
+       chunk exactly one stride long and the last no longer.
+       Anything else (forged total, duplicate, gap) is a protocol
+       violation: drop the partial message rather than deliver a
+       wrong length or a hole. */
+    if (peer->reassembly_total > 0 && seq != 0 &&
+        (seq != peer->reassembly_received ||
+         total != peer->reassembly_total ||
+         msg_type != peer->reassembly_type ||
+         (seq == total - 1 ?
+              chunk_payload > peer->reassembly_stride :
+              chunk_payload != peer->reassembly_stride))) {
+        CLOG_WARN("Bad chunk sequence from %s, dropping message",
+                  peer->name);
+        peer->reassembly_total = 0;
+        peer->reassembly_received = 0;
+    }
+
+    if (peer->reassembly_total > 0 && seq < total &&
+        msg_type == peer->reassembly_type) {
+        if (!append_chunk(ctx, peer, msg_type, seq, total, chunk_payload)) {
+            return PT_FRAME_STOP;
+        }
+    }
+    return PT_FRAME_CONSUME;
+}
+
+/* Drop the frame at the front of the receive buffer. */
+static void consume_frame(PT_Peer_Internal *peer, size_t frame_size)
+{
+    size_t remaining = peer->tcp_recv_len - frame_size;
+    if (remaining > 0) {
+        memmove(peer->tcp_recv_buf, peer->tcp_recv_buf + frame_size,
+                remaining);
+    }
+    peer->tcp_recv_len = remaining;
+}
+
+/* One ordinary frame (4-byte header). */
+static int process_frame(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
+                         size_t payload_len, size_t *frame_size)
+{
+    unsigned char msg_type = peer->tcp_recv_buf[2];
+
+    *frame_size = PT_TCP_HEADER_SIZE + payload_len;
+
+    if (*frame_size > peer->tcp_recv_size) return PT_FRAME_OVERSIZE;
+    if (peer->tcp_recv_len < *frame_size) return PT_FRAME_STOP;
+
+    /* Internal frame types: keepalive (254) has no callback and is
+       silently consumed (receipt already updated last_tcp_activity; the
+       whole declared frame goes, so a non-zero length cannot desync the
+       stream); goodbye (255) disconnects. */
+    if (msg_type == PT_MSG_TYPE_KEEPALIVE) return PT_FRAME_CONSUME;
+
+    if (msg_type == PT_MSG_TYPE_GOODBYE) {
+        consume_frame(peer, *frame_size);
+        pt_handle_peer_disconnect(ctx, peer, PT_QUIT);
+        return PT_FRAME_STOP;
+    }
+
+    /* Dispatch message callback */
+    if (ctx->callbacks.on_message[msg_type]) {
+        ctx->callbacks.on_message[msg_type](
+            (PT_Peer *)peer,
+            peer->tcp_recv_buf + PT_TCP_HEADER_SIZE,
+            payload_len,
+            ctx->callbacks.on_message_data[msg_type]);
+    }
+    return PT_FRAME_CONSUME;
+}
+
 void pt_messaging_process_tcp_data(PT_Context_Internal *ctx,
                                    PT_Peer_Internal *peer)
 {
     while (peer->tcp_recv_len >= PT_TCP_HEADER_SIZE) {
-        unsigned short payload_len;
-        unsigned char msg_type;
-        unsigned char flags;
-        size_t frame_size;
+        size_t payload_len, frame_size = 0;
+        int next;
 
-        /* Parse header */
-        payload_len = (unsigned short)(
+        payload_len = (size_t)(unsigned short)(
             ((unsigned short)peer->tcp_recv_buf[0] << 8) |
             (unsigned short)peer->tcp_recv_buf[1]);
-        msg_type = peer->tcp_recv_buf[2];
-        flags = peer->tcp_recv_buf[3];
 
-        if (flags & PT_CHUNK_FLAG) {
-            /* Chunked frame -- need 8-byte header */
-            unsigned short seq, total;
-            size_t chunk_payload;
-
-            if (peer->tcp_recv_len < PT_TCP_CHUNK_HEADER) return;
-
-            seq = (unsigned short)(
-                ((unsigned short)peer->tcp_recv_buf[4] << 8) |
-                (unsigned short)peer->tcp_recv_buf[5]);
-            total = (unsigned short)(
-                ((unsigned short)peer->tcp_recv_buf[6] << 8) |
-                (unsigned short)peer->tcp_recv_buf[7]);
-
-            chunk_payload = (size_t)payload_len;
-            frame_size = PT_TCP_CHUNK_HEADER + chunk_payload;
-
-            if (frame_size > peer->tcp_recv_size) goto oversize;
-            if (peer->tcp_recv_len < frame_size) return;
-
-            /* Process chunk */
-            if (seq == 0) {
-                /* First chunk -- record stride (the first chunk's
-                   payload length, which reflects the SENDER's buffer
-                   size and may differ from ours on cross-platform
-                   connections). */
-                peer->reassembly_type = msg_type;
-                peer->reassembly_total = total;
-                peer->reassembly_received = 0;
-                peer->reassembly_timer = ctx->current_time;
-                peer->reassembly_stride = chunk_payload;
-            }
-
-            /* TCP is ordered and the sender emits chunks 0..total-1 in
-               order, so accept only the next expected chunk of the SAME
-               message: seq == received, total unchanged, every non-final
-               chunk exactly one stride long and the last no longer.
-               Anything else (forged total, duplicate, gap) is a protocol
-               violation: drop the partial message rather than deliver a
-               wrong length or a hole. */
-            if (peer->reassembly_total > 0 && seq != 0 &&
-                (seq != peer->reassembly_received ||
-                 total != peer->reassembly_total ||
-                 msg_type != peer->reassembly_type ||
-                 (seq == total - 1 ?
-                      chunk_payload > peer->reassembly_stride :
-                      chunk_payload != peer->reassembly_stride))) {
-                CLOG_WARN("Bad chunk sequence from %s, dropping message",
-                          peer->name);
-                peer->reassembly_total = 0;
-                peer->reassembly_received = 0;
-            }
-
-            if (peer->reassembly_total > 0 && seq < total &&
-                msg_type == peer->reassembly_type) {
-                /* Per-chunk bounds check against reassembly buffer */
-                size_t offset = (size_t)seq * peer->reassembly_stride;
-
-                if (offset + chunk_payload <=
-                    peer->reassembly_buf_size) {
-                    memcpy(peer->reassembly_buf + offset,
-                           peer->tcp_recv_buf + PT_TCP_CHUNK_HEADER,
-                           chunk_payload);
-                    peer->reassembly_received++;
-                    peer->reassembly_timer = ctx->current_time;
-                } else {
-                    /* The message can never be delivered: say so to both
-                       ends rather than lose it quietly. */
-                    pt_fire_error(ctx, peer, PT_ERR_NO_ROOM,
-                                  "Reassembly buffer too small");
-                    pt_handle_peer_disconnect(ctx, peer,
-                                              PT_DISCONNECT_ERROR);
-                    return;
-                }
-
-                /* Check if complete (guard >0 prevents false
-                   match after error path resets both to 0) */
-                if (peer->reassembly_received > 0 &&
-                    peer->reassembly_received ==
-                    peer->reassembly_total) {
-                    /* Total size = (N-1) full chunks + last chunk */
-                    size_t total_len = (size_t)(total - 1) *
-                                       peer->reassembly_stride +
-                                       chunk_payload;
-
-                    if (ctx->callbacks.on_message[msg_type]) {
-                        ctx->callbacks.on_message[msg_type](
-                            (PT_Peer *)peer,
-                            peer->reassembly_buf,
-                            total_len,
-                            ctx->callbacks.on_message_data[msg_type]);
-                    }
-                    peer->reassembly_total = 0;
-                    peer->reassembly_received = 0;
-                }
-            }
+        if (peer->tcp_recv_buf[3] & PT_CHUNK_FLAG) {
+            next = process_chunk(ctx, peer, payload_len, &frame_size);
         } else {
-            /* Normal (non-chunked) frame */
-            frame_size = PT_TCP_HEADER_SIZE + (size_t)payload_len;
-
-            if (frame_size > peer->tcp_recv_size) goto oversize;
-            if (peer->tcp_recv_len < frame_size) return;
-
-            /* Internal frame types: keepalive (254) has no callback
-             * and is silently consumed; goodbye (255) disconnects. */
-            if (msg_type == PT_MSG_TYPE_KEEPALIVE) {
-                /* No-op — receipt already updated last_tcp_activity.
-                   Consume the whole declared frame (the length is 0 from
-                   a conforming sender) so a non-zero length cannot desync
-                   the stream. */
-                goto consume;
-            }
-
-            if (msg_type == PT_MSG_TYPE_GOODBYE) {
-                /* Consume frame then disconnect */
-                size_t remaining = peer->tcp_recv_len - frame_size;
-                if (remaining > 0) {
-                    memmove(peer->tcp_recv_buf,
-                            peer->tcp_recv_buf + frame_size,
-                            remaining);
-                }
-                peer->tcp_recv_len = remaining;
-
-                pt_handle_peer_disconnect(ctx, peer, PT_QUIT);
-                return;
-            }
-
-            /* Dispatch message callback */
-            if (ctx->callbacks.on_message[msg_type]) {
-                ctx->callbacks.on_message[msg_type](
-                    (PT_Peer *)peer,
-                    peer->tcp_recv_buf + PT_TCP_HEADER_SIZE,
-                    (size_t)payload_len,
-                    ctx->callbacks.on_message_data[msg_type]);
-            }
+            next = process_frame(ctx, peer, payload_len, &frame_size);
         }
 
-        /* Consume frame from buffer */
-        consume:
+        if (next == PT_FRAME_STOP) return;
+        if (next == PT_FRAME_OVERSIZE) {
+            /* the stream would stall here for ever */
+            CLOG_WARN("Oversize frame from %s", peer->name);
+            pt_fire_error(ctx, peer, PT_ERR_NO_ROOM,
+                          "Incoming frame too large");
+            pt_handle_peer_disconnect(ctx, peer, PT_DISCONNECT_ERROR);
+            return;
+        }
+
         /* A message callback may have called PT_Disconnect, which clears
            the receive buffer: stop rather than subtract a frame that is
            no longer there (size_t underflow) or dispatch stale frames. */
         if (peer->tcp_recv_len < frame_size) return;
-        {
-            size_t remaining = peer->tcp_recv_len - frame_size;
-            if (remaining > 0) {
-                memmove(peer->tcp_recv_buf,
-                        peer->tcp_recv_buf + frame_size,
-                        remaining);
-            }
-            peer->tcp_recv_len = remaining;
-        }
+        consume_frame(peer, frame_size);
     }
-    return;
-
-oversize:
-    /* The frame cannot fit the receive buffer, so the stream would stall
-       here for ever. */
-    CLOG_WARN("Oversize frame from %s", peer->name);
-    pt_fire_error(ctx, peer, PT_ERR_NO_ROOM, "Incoming frame too large");
-    pt_handle_peer_disconnect(ctx, peer, PT_DISCONNECT_ERROR);
 }
 
 /* ------------------------------------------------------------------ */

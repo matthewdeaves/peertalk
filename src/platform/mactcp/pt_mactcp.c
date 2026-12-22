@@ -1058,6 +1058,123 @@ static void mactcp_poll_udp(PT_Context_Internal *ctx)
     mactcp_drain_udp(ctx, &g_mactcp.message_udp, 0);
 }
 
+/* An inbound connection has arrived on stream i (or its listen failed). */
+static void finish_listen(PT_Context_Internal *ctx, int i)
+{
+    TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
+
+    if (ts->open_pb.ioResult == noErr) {
+        ip_addr remote_ip;
+        PT_PlatformPeer ppeer;
+        PT_Peer_Internal *adopted;
+
+        g_mactcp.listener_count--;
+        ts->state = STREAM_CONNECTED; /* tentative */
+        remote_ip = ts->open_pb.csParam.open.remoteHost;
+
+        memset(&ppeer, 0, sizeof(ppeer));
+        ppeer.tcp_stream = ts;
+        ts->owner = NULL;
+        adopted = pt_handle_incoming_connection(ctx, remote_ip,
+                                                &ppeer);
+
+        /* Every stream-freeing path clears owner, so a non-NULL
+           owner here can only be a re-entrant on_connected that
+           released this stream and dialled another peer onto the
+           same slot (mactcp_tcp_connect set owner): keep it. */
+        if (adopted && adopted->platform_peer.tcp_stream == ts) {
+            ts->owner = adopted;
+        }
+        if (!ts->owner) {
+            abort_stream(i);
+        }
+    } else {
+        g_mactcp.listener_count--;
+        ts->state = STREAM_FREE;
+        clear_events(ts);
+    }
+}
+
+/* A dial has completed: 1 with a CONNECTED event, else 0. */
+static int open_event(int i, PT_Event *out)
+{
+    TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
+    PT_Peer_Internal *peer = ts->owner;
+
+    if (ts->open_pb.ioResult == noErr && peer) {
+        ts->state = STREAM_CONNECTED;
+        out->type = PT_EVT_CONNECTED;
+        out->peer = peer;
+        out->ok = 1;
+        return 1;
+    }
+    if (peer) {
+        /* failure: pt_complete_connect(ok=0) calls tcp_disconnect,
+           which aborts this stream — single abort, owned by core. */
+        out->type = PT_EVT_CONNECTED;
+        out->peer = peer;
+        out->ok = 0;
+        return 1;
+    }
+    /* orphan stream (no owner): abort inline, no event */
+    abort_stream(i);
+    return 0;
+}
+
+/* What an open connection has to report: 1 with *out filled, else 0. */
+static int stream_event(int i, PT_Event *out)
+{
+    TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
+    int data = ts->ev_data;
+    int closing = ts->ev_closing;
+    int terminated = ts->ev_terminated;
+    int left;
+    size_t got;
+
+    /* An ASR may run at any point here.  A byte is cleared only if it
+       was seen set, and always before the work it asks for, so an
+       event arriving later is either covered by that work or still
+       set next round. */
+    PT_ASR_WINDOW();
+    if (data) ts->ev_data = 0;
+    if (closing) ts->ev_closing = 0;
+    if (terminated) ts->ev_terminated = 0;
+
+    if (closing || terminated || ts->send_failed) {
+        /* Drain the final bytes (incl. a buffered goodbye) so
+           core's pt_drain_disconnect can choose QUIT vs ERROR.
+           If they do not all fit, deliver DATA first and close on
+           a later round. */
+        got = mactcp_recv_into_peer(ts, ts->owner, &left);
+        out->peer = ts->owner;
+        if (left && got > 0) {
+            if (closing) ts->ev_closing = 1;
+            else ts->ev_terminated = 1;
+            out->type = PT_EVT_DATA;
+            return 1;
+        }
+        CLOG_INFO("TCP close stream=%d flags=%s peer=%s", i,
+                  (terminated || ts->send_failed) ? "TERMINATED"
+                                                  : "REMOTE_CLOSE",
+                  (ts->owner && ts->owner->name[0]) ? ts->owner->name
+                                                    : "(unnamed)");
+        out->type = PT_EVT_CLOSED;
+        return 1;
+    }
+
+    if (data) {
+        got = mactcp_recv_into_peer(ts, ts->owner, &left);
+        if (left) ts->ev_data = 1;
+        if (got > 0) {
+            out->type = PT_EVT_DATA;
+            out->peer = ts->owner;
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
 /* Event iterator (mirrors posix_next_event).  Returns 1 with *out filled,
    or 0 when the round is drained.  Core owns every state transition via
    pt_apply_platform_event(); the adapter only does I/O and reports what
@@ -1078,67 +1195,17 @@ static int mactcp_next_event(PT_Context_Internal *ctx, PT_Event *out)
         TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
         if (!ts->stream) continue;
 
-        /* ---- Passive open completion (inbound accept) ---- */
         if (ts->state == STREAM_LISTENING &&
             ts->open_pb.ioResult != inProgress) {
-            if (ts->open_pb.ioResult == noErr) {
-                ip_addr remote_ip;
-                PT_PlatformPeer ppeer;
-                PT_Peer_Internal *adopted;
-
-                g_mactcp.listener_count--;
-                ts->state = STREAM_CONNECTED; /* tentative */
-                remote_ip = ts->open_pb.csParam.open.remoteHost;
-
-                memset(&ppeer, 0, sizeof(ppeer));
-                ppeer.tcp_stream = ts;
-                ts->owner = NULL;
-                adopted = pt_handle_incoming_connection(ctx, remote_ip,
-                                                        &ppeer);
-
-                /* Every stream-freeing path clears owner, so a non-NULL
-                   owner here can only be a re-entrant on_connected that
-                   released this stream and dialled another peer onto the
-                   same slot (mactcp_tcp_connect set owner): keep it. */
-                if (adopted && adopted->platform_peer.tcp_stream == ts) {
-                    ts->owner = adopted;
-                }
-                if (!ts->owner) {
-                    abort_stream(i);
-                }
-            } else {
-                g_mactcp.listener_count--;
-                ts->state = STREAM_FREE;
-                clear_events(ts);
-            }
+            finish_listen(ctx, i);
             continue; /* accept is handled inline; keep scanning */
         }
 
-        /* ---- Active open completion -> CONNECTED event ---- */
         if (ts->state == STREAM_CONNECTING &&
             ts->open_pb.ioResult != inProgress) {
-            PT_Peer_Internal *peer = ts->owner;
-
-            if (ts->open_pb.ioResult == noErr && peer) {
-                ts->state = STREAM_CONNECTED;
-                g_mactcp.ev_cursor = i + 1;
-                out->type = PT_EVT_CONNECTED;
-                out->peer = peer;
-                out->ok = 1;
-                return 1;
-            }
-            if (peer) {
-                /* failure: pt_complete_connect(ok=0) calls tcp_disconnect,
-                   which aborts this stream — single abort, owned by core. */
-                g_mactcp.ev_cursor = i + 1;
-                out->type = PT_EVT_CONNECTED;
-                out->peer = peer;
-                out->ok = 0;
-                return 1;
-            }
-            /* orphan stream (no owner): abort inline, no event */
-            abort_stream(i);
-            continue;
+            if (!open_event(i, out)) continue;
+            g_mactcp.ev_cursor = i + 1;
+            return 1;
         }
 
         /* ---- Closed by us, close under way ---- */
@@ -1149,59 +1216,9 @@ static int mactcp_next_event(PT_Context_Internal *ctx, PT_Event *out)
         }
 
         /* ---- Connected stream ---- */
-        if (ts->state != STREAM_CONNECTED) continue;
-
-        reap_sends(ts);
-
-        /* An ASR may run at any point here.  A byte is cleared only if it
-           was seen set, and always before the work it asks for, so an
-           event arriving later is either covered by that work or still
-           set next round. */
-        {
-            int data = ts->ev_data;
-            int closing = ts->ev_closing;
-            int terminated = ts->ev_terminated;
-            int left;
-            size_t got;
-
-            PT_ASR_WINDOW();
-            if (data) ts->ev_data = 0;
-            if (closing) ts->ev_closing = 0;
-            if (terminated) ts->ev_terminated = 0;
-
-            if (closing || terminated || ts->send_failed) {
-                /* Drain the final bytes (incl. a buffered goodbye) so
-                   core's pt_drain_disconnect can choose QUIT vs ERROR.
-                   If they do not all fit, deliver DATA first and close on
-                   a later round. */
-                got = mactcp_recv_into_peer(ts, ts->owner, &left);
-                g_mactcp.ev_cursor = i + 1;
-                out->peer = ts->owner;
-                if (left && got > 0) {
-                    if (closing) ts->ev_closing = 1;
-                    else ts->ev_terminated = 1;
-                    out->type = PT_EVT_DATA;
-                    return 1;
-                }
-                CLOG_INFO("TCP close stream=%d flags=%s peer=%s", i,
-                          (terminated || ts->send_failed) ? "TERMINATED"
-                                                          : "REMOTE_CLOSE",
-                          (ts->owner && ts->owner->name[0]) ? ts->owner->name
-                                                            : "(unnamed)");
-                out->type = PT_EVT_CLOSED;
-                return 1;
-            }
-
-            if (data) {
-                got = mactcp_recv_into_peer(ts, ts->owner, &left);
-                if (left) ts->ev_data = 1;
-                if (got > 0) {
-                    g_mactcp.ev_cursor = i + 1;
-                    out->type = PT_EVT_DATA;
-                    out->peer = ts->owner;
-                    return 1;
-                }
-            }
+        if (ts->state == STREAM_CONNECTED && stream_event(i, out)) {
+            g_mactcp.ev_cursor = i + 1;
+            return 1;
         }
         /* nothing for this stream this round: keep scanning */
     }
