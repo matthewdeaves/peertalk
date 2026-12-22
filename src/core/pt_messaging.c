@@ -182,6 +182,9 @@ PT_Status PT_Send(PT_Context *pub_ctx, PT_Peer *pub_peer,
 
     if (!ctx || !peer) return PT_ERR_INVALID_ARG;
     if (!data && len > 0) return PT_ERR_INVALID_ARG;
+    if (type == PT_MSG_TYPE_GOODBYE || type == PT_MSG_TYPE_KEEPALIVE) {
+        return PT_ERR_INVALID_ARG;
+    }
     if (peer->state != PT_PEER_CONNECTED) return PT_ERR_NOT_CONNECTED;
 
     transport = ctx->message_types[type];
@@ -224,6 +227,9 @@ PT_Status PT_Broadcast(PT_Context *pub_ctx, unsigned char type,
     int succeeded = 0;
 
     if (!ctx) return PT_ERR_INVALID_ARG;
+    if (type == PT_MSG_TYPE_GOODBYE || type == PT_MSG_TYPE_KEEPALIVE) {
+        return PT_ERR_INVALID_ARG;
+    }
 
     for (i = 0; i < ctx->max_peers; i++) {
         if (ctx->peers[i].in_use &&

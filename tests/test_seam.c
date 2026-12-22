@@ -2951,6 +2951,109 @@ static void test_shutdown_log_sink(PT_Context *pub)
     CHECK(g_sends_after_shutdown == 0, "no send through released streams");
 }
 
+/* ------------------------------------------------------------------ */
+/* Misuse that is cheap to refuse                                       */
+/* ------------------------------------------------------------------ */
+
+static void test_misuse(void)
+{
+    PT_PlatformOps *saved;
+    PT_Peer_Internal *p;
+
+    printf("[misuse]\n");
+    saved = install_mock_ops();
+    reset_all_peers();
+    reset_recorders();
+    p = fresh_peer(PT_PEER_DISCOVERED);
+    p->connect_start = 0;
+    p->in_use = 0;
+    CHECK(PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p) ==
+          PT_ERR_INVALID_ARG && g_connect_calls == 0,
+          "no dial from a freed slot");
+
+    p = fresh_peer(PT_PEER_CONNECTED);
+    CHECK(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p,
+                  PT_MSG_TYPE_GOODBYE, "x", 1) == PT_ERR_INVALID_ARG &&
+          PT_Send((PT_Context *)g_ctx, (PT_Peer *)p,
+                  PT_MSG_TYPE_KEEPALIVE, "x", 1) == PT_ERR_INVALID_ARG &&
+          PT_Broadcast((PT_Context *)g_ctx, PT_MSG_TYPE_GOODBYE,
+                       "x", 1) != PT_OK && g_tcp_sends == 0,
+          "the library's own message types are not sent for the app");
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+static int g_shutdowns, g_shutdowns_in_callback;
+static void (*g_real_shutdown)(PT_Context_Internal *);
+
+static void counting_shutdown(PT_Context_Internal *ctx)
+{
+    g_shutdowns++;
+    g_real_shutdown(ctx);
+}
+
+static void shut_down_from_disc(PT_Peer *peer, PT_DisconnectReason r, void *ud)
+{
+    (void)peer; (void)r;
+    PT_Shutdown((PT_Context *)ud);
+    g_shutdowns_in_callback = g_shutdowns;
+}
+
+static void shut_down_from_msg(PT_Peer *peer, const void *d, size_t n,
+                               void *ud)
+{
+    (void)peer; (void)d; (void)n;
+    g_messages++;
+    PT_Shutdown((PT_Context *)ud);
+    g_shutdowns_in_callback = g_shutdowns;
+}
+
+/* PT_Shutdown inside a callback must not free what the library is still
+   using: it takes effect as the call that ran the callback returns. */
+static void test_shutdown_inside_callback(int from_poll)
+{
+    static PT_PlatformOps ops;
+    static const unsigned char TWO[12] = {
+        0x00, 0x02, MSG_TYPE, 0x00, 'h', 'i',
+        0x00, 0x02, MSG_TYPE, 0x00, 'h', 'o' };
+    PT_Context *pub;
+    PT_Peer_Internal *p;
+
+    printf("[shutdown_inside_callback %d]\n", from_poll);
+    if (PT_Init(&pub, "seam-test") != PT_OK) { CHECK(0, "init"); return; }
+    g_ctx = (PT_Context_Internal *)pub;
+    g_real_shutdown = g_ctx->platform_ops->shutdown;
+    ops = *g_ctx->platform_ops;
+    ops.shutdown = counting_shutdown;
+    ops.tcp_disconnect = mock_tcp_disconnect;
+    ops.tcp_send = mock_tcp_send;
+    ops.next_event = mock_next_event;
+    g_ctx->platform_ops = &ops;
+    reset_recorders();
+    g_shutdowns = 0;
+    g_shutdowns_in_callback = -1;
+
+    p = fresh_peer(PT_PEER_CONNECTED);
+    g_ctx->peer_count = 1;
+    if (from_poll) {
+        PT_OnMessage(pub, MSG_TYPE, shut_down_from_msg, pub);
+        g_script[0].type = PT_EVT_DATA;
+        g_script[0].peer = p;
+        g_script[0].bytes = TWO;
+        g_script[0].len = sizeof(TWO);
+        g_script_n = 1;
+        g_script_cursor = 0;
+        PT_Poll(pub);
+        CHECK(g_messages == 1, "nothing delivered after the shutdown");
+        g_script_n = g_script_cursor = 0;
+    } else {
+        PT_OnDisconnected(pub, shut_down_from_disc, pub);
+        PT_Disconnect(pub, (PT_Peer *)p);
+    }
+    CHECK(g_shutdowns_in_callback == 0, "not torn down under the callback");
+    CHECK(g_shutdowns == 1, "torn down once the call returned");
+}
+
 int main(void)
 {
     PT_Context *pub;
@@ -3050,6 +3153,7 @@ int main(void)
     test_unannounced_times_out();
     test_empty_name();
     test_memory_accounted();
+    test_misuse();
     test_restarted_peer();
     test_posix_fd_beyond_setsize();
     test_debug_send_huge_len();
@@ -3063,6 +3167,8 @@ int main(void)
     test_send_error_paths();
 
     test_shutdown_log_sink(pub);
+    test_shutdown_inside_callback(0);
+    test_shutdown_inside_callback(1);
 
     printf("=== Summary ===\n");
     printf("Checks: %d, Failures: %d\n", g_checks, g_failures);

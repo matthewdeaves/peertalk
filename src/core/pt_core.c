@@ -550,12 +550,39 @@ PT_Status PT_Init(PT_Context **out_ctx, const char *name)
     return PT_OK;
 }
 
+/* PT_Poll, PT_Disconnect and PT_DisconnectAll run app callbacks, and a
+   callback may call PT_Shutdown.  Each brackets its work with these, and
+   the teardown waits until the outermost one returns. */
+static void pt_shutdown_now(PT_Context_Internal *ctx);
+
+static void pt_api_enter(PT_Context_Internal *ctx)
+{
+    ctx->api_depth++;
+}
+
+static void pt_api_leave(PT_Context_Internal *ctx)
+{
+    if (--ctx->api_depth == 0 && ctx->shutdown_pending) pt_shutdown_now(ctx);
+}
+
 void PT_Shutdown(PT_Context *pub_ctx)
 {
     PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
-    int i;
 
     if (!ctx) return;
+
+    if (ctx->api_depth > 0) {
+        /* no more callbacks: the app is finished with us */
+        memset(&ctx->callbacks, 0, sizeof(ctx->callbacks));
+        ctx->shutdown_pending = 1;
+        return;
+    }
+    pt_shutdown_now(ctx);
+}
+
+static void pt_shutdown_now(PT_Context_Internal *ctx)
+{
+    int i;
 
     /* Broadcast leave on the discovery channel so lobby peers
      * remove us immediately instead of waiting for the 15s timeout.
@@ -666,7 +693,7 @@ PT_Status PT_Connect(PT_Context *pub_ctx, PT_Peer *pub_peer)
     PT_Peer_Internal *peer = (PT_Peer_Internal *)pub_peer;
     PT_Status status;
 
-    if (!ctx || !peer) return PT_ERR_INVALID_ARG;
+    if (!ctx || !peer || !peer->in_use) return PT_ERR_INVALID_ARG;
 
     if (peer->state != PT_PEER_DISCOVERED &&
         peer->state != PT_PEER_DISCONNECTED) {
@@ -695,9 +722,10 @@ void PT_Disconnect(PT_Context *pub_ctx, PT_Peer *pub_peer)
     if (!ctx || !peer) return;
     if (peer->state != PT_PEER_CONNECTED) return;
 
+    pt_api_enter(ctx);
     pt_messaging_send_goodbye(ctx, peer);
-
     pt_handle_peer_disconnect(ctx, peer, PT_QUIT);
+    pt_api_leave(ctx);
 }
 
 void PT_DisconnectAll(PT_Context *pub_ctx)
@@ -708,6 +736,7 @@ void PT_DisconnectAll(PT_Context *pub_ctx)
 
     if (!ctx) return;
 
+    pt_api_enter(ctx);
     for (i = 0; i < ctx->max_peers; i++) {
         if (ctx->peers[i].in_use &&
             ctx->peers[i].state == PT_PEER_CONNECTED) {
@@ -720,6 +749,7 @@ void PT_DisconnectAll(PT_Context *pub_ctx)
     if (count > 0) {
         CLOG_INFO("Disconnected all peers (%d)", count);
     }
+    pt_api_leave(ctx);
 }
 
 /* ------------------------------------------------------------------ */
@@ -859,6 +889,7 @@ void PT_Poll(PT_Context *pub_ctx)
 
     if (!ctx) return;
 
+    pt_api_enter(ctx);
     ctx->current_time = pt_get_time();
 
     /* Discovery broadcast timer */
@@ -889,6 +920,7 @@ void PT_Poll(PT_Context *pub_ctx)
 
     /* Maintain the full mesh (no-op unless PT_EnableAutoMesh was called). */
     pt_mesh_dial_sweep(ctx);
+    pt_api_leave(ctx);
 }
 
 /* ------------------------------------------------------------------ */

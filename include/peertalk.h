@@ -8,7 +8,10 @@
  * must be called from a single thread (the main loop). Do not call
  * PT_Poll(), PT_Send(), or callback registration from different threads.
  *
- * Do not call PT_Poll() or PT_Shutdown() from inside a callback.
+ * Do not call PT_Poll() from inside a callback. PT_Shutdown() may be
+ * called from one: it takes effect when the PT_ call that ran the
+ * callback returns, so do not use ctx afterwards, and do not quit the
+ * application from inside that same callback.
  */
 
 #ifndef PEERTALK_H

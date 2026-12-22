@@ -57,9 +57,9 @@ Every function is documented inline in the single public header,
 PeerTalk gives every peer the same three things — **discovery**,
 **connections**, and **messages** — all driven from one `PT_Poll(ctx)` call in
 your main loop. No threads: callbacks fire on your own thread, from inside
-`PT_Poll`, or from a `PT_Connect`, `PT_Send` or `PT_Disconnect` call that itself
-changes a link, so you never need locks. Do not call `PT_Poll` or `PT_Shutdown`
-from a callback.
+`PT_Poll`, or from a `PT_Disconnect` or `PT_DisconnectAll` call that itself
+changes a link, so you never need locks. Do not call `PT_Poll` from a callback.
+`PT_Shutdown` from a callback takes effect when the call that ran it returns.
 
 `PT_Disconnect` returns at once; what was queued and the goodbye go out during
 later `PT_Poll` calls (up to 8 s). `PT_Shutdown` is abortive, so keep polling
