@@ -3,7 +3,7 @@
 **Branch**: `001-peertalk-sdk` | **Date**: 2026-02-28
 
 This document defines the complete public API surface of the
-PeerTalk SDK. The API is 29 functions, 4 enums, 4 callback
+PeerTalk SDK. The API is 31 functions, 4 enums, 4 callback
 typedefs, and 2 opaque types. All types are C89-compatible.
 
 ## Opaque Types
@@ -89,7 +89,7 @@ typedef void (*PT_ErrorCallback)(
 );
 ```
 
-## Functions (29 total)
+## Functions (31 total)
 
 ### Lifecycle (2)
 
@@ -126,7 +126,7 @@ void PT_StopDiscovery(PT_Context *ctx);
 - Stops broadcasting but continues listening
 - Already-discovered peers can still refresh their presence
 
-### Connections (3)
+### Connections (5)
 
 ```c
 PT_Status PT_Connect(PT_Context *ctx, PT_Peer *peer);
@@ -156,6 +156,18 @@ void PT_DisconnectAll(PT_Context *ctx);
 - No-op if no peers are connected or ctx is NULL
 - Safe to call from on_disconnected callback (re-entrant)
 
+```c
+int PT_ShouldInitiate(const PT_Context *ctx, const PT_Peer *peer);
+```
+- 1 if this node has the lower IP and so is the one that should
+  `PT_Connect` to `peer`
+
+```c
+void PT_EnableAutoMesh(PT_Context *ctx, int enable);
+```
+- Off by default. When on, `PT_Poll` keeps a connection to every
+  discovered peer and redials after a drop
+
 ### Messaging (3)
 
 ```c
@@ -166,7 +178,7 @@ void PT_RegisterMessage(
 );
 ```
 - Declares how messages of `type` should be delivered
-- `type`: 0-254 (255 is reserved for goodbye)
+- `type`: 0-253 (254 and 255 are reserved for keepalive and goodbye)
 - `transport`: PT_FAST (UDP) or PT_RELIABLE (TCP)
 - Unregistered types default to PT_RELIABLE
 

@@ -70,14 +70,13 @@
 #define PT_MAC_MAX_PEERS        7     /* 8 players */
 #define PT_MAX_IFACES           8     /* POSIX: local interfaces tracked */
 
-/* Seconds elapsed since `then`, or 0 if the clock has stepped backwards.
-   POSIX time() is wall-clock: an NTP/manual step back would otherwise make
-   every unsigned `now - then` wrap to ~4e9 and time out every peer.
-   (CLOCK_MONOTONIC is not available on the 10.4-10.7 Mac OS X targets.) */
+/* Seconds elapsed since `then`, or 0 if `then` is ahead of `now`.  The
+   platform clock only goes forward, but classic Mac's TickCount()/60 wraps,
+   and unsigned subtraction would then time out every peer. */
 #define PT_ELAPSED(now, then) ((now) >= (then) ? (now) - (then) : 0UL)
 
-/* A stored timestamp ahead of `now` (clock stepped back, or classic Mac's
-   TickCount()/60 wrapped) reads as 0 elapsed above and would freeze its
+/* A stored timestamp ahead of `now` (classic Mac's TickCount()/60
+   wrapped) reads as 0 elapsed above and would freeze its
    timer for the whole step.  Each sweep passes its stamps through this so
    the stall lasts at most one interval.  Never returns 0 for a stamp that
    was non-zero, since 0 means "unset" to the sweeps. */

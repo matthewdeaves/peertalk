@@ -385,8 +385,6 @@ static void pt_apply_platform_event(PT_Context_Internal *ctx,
 }
 
 /* ------------------------------------------------------------------ */
-/* Internal: send goodbye frame to a connected peer                    */
-/* ------------------------------------------------------------------ */
 /* Public API: Lifecycle                                               */
 /* ------------------------------------------------------------------ */
 
@@ -649,7 +647,7 @@ void PT_DisconnectAll(PT_Context *pub_ctx)
 }
 
 /* ------------------------------------------------------------------ */
-/* Public API: Messaging (stubs -- implemented in pt_messaging.c)      */
+/* Public API: Messaging                                               */
 /* ------------------------------------------------------------------ */
 
 void PT_RegisterMessage(PT_Context *pub_ctx, unsigned char type,
