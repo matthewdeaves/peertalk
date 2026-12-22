@@ -43,6 +43,8 @@ static Dgram         s_q[NUDP];
 static int           s_nq;
 static int           s_no_orderly, s_fail_accept, s_fail_bind, s_opens;
 static EndpointRef   s_listener;
+static int           s_sync_fail, s_cookie_listener;
+static long          s_stuck;   /* sequence of a call neither taken nor refused */
 static int           s_cfg_tcp, s_cfg_udp, s_cfg_listen;
 
 static void notify(EndpointRef ep, OTEventCode code)
@@ -187,7 +189,7 @@ static int s_nnames;
 OSStatus OTListen(EndpointRef ep, TCall *call)
 {
     InetAddress *a = (InetAddress *)(void *)call->addr.buf;
-    if (!ep->nlisten) return kOTNoDataErr;
+    if (s_stuck || !ep->nlisten) return kOTNoDataErr;
     OTInitInetAddress(a, 4000, ep->listen_ip[0]);
     call->sequence = (long)ep->listen_ip[0];
     ep->nlisten--;
@@ -198,7 +200,11 @@ OSStatus OTListen(EndpointRef ep, TCall *call)
 
 OSStatus OTAccept(EndpointRef listener, EndpointRef data, TCall *call)
 {
-    (void)listener;
+    if (s_sync_fail) {
+        s_sync_fail = 0;
+        s_stuck = call->sequence;
+        return kOTOutStateErr;
+    }
     reset_conn(data);
     data->dead = data->flow_blocked = 0;
     data->txlen = data->seen = 0;
@@ -271,8 +277,13 @@ OTResult OTRcv(EndpointRef ep, void *buf, OTByteCount n, OTFlags *flags)
 
 OSStatus OTSndDisconnect(EndpointRef ep, TCall *call)
 {
-    (void)call;
-    if (ep->listener_qlen) return kOTNoError;
+    if (ep->listener_qlen) {
+        if (call && s_stuck && call->sequence == s_stuck) {
+            s_stuck = 0;
+            if (ep->nlisten) notify(ep, T_LISTEN);
+        }
+        return kOTNoError;
+    }
     if (ep->connected) {
         ep->aborts++;
         ep->txlen = ep->seen;
@@ -339,6 +350,7 @@ OSStatus OTRcvUDErr(EndpointRef ep, TUDErr *e)
     return kOTNoError;
 }
 
+SInt8 OTAtomicAdd8(SInt32 toAdd, SInt8 *dest) { return *dest = (SInt8)(*dest + toAdd); }
 void OTAtomicSetBit(UInt8 *b, unsigned long bit) { *b |= (UInt8)(1u << bit); }
 int OTAtomicClearBit(UInt8 *b, unsigned long bit)
 {
@@ -480,6 +492,8 @@ OTResult OTGetEndpointState(EndpointRef ep)
     return ep->connected ? T_DATAXFER : T_IDLE;
 }
 void fake_fail_accept(void) { s_fail_accept = 1; }
+void fake_fail_accept_sync(void) { s_sync_fail = 1; }
+void fake_accept_cookie_listener(void) { s_cookie_listener = 1; }
 void fake_fail_bind(void) { s_fail_bind = 1; }
 int fake_opens(void) { return s_opens; }
 int fake_unbound(void)
@@ -489,6 +503,7 @@ int fake_unbound(void)
     return n;
 }
 void fake_udp_stall(int on) { (void)on; }
+void fake_udp_stall_for(unsigned long ticks) { (void)ticks; }
 int fake_udp_writes(int broadcast) { (void)broadcast; return 0; }
 int fake_closed_orderly(int c) { return conn_any(c)->orderly; }
 int fake_aborted(int c) { return conn_any(c)->aborts; }
@@ -518,9 +533,11 @@ void fake_advance(void)
             if (s_fail_accept) {
                 s_fail_accept = 0;
                 failed = 1;
-                /* the cookie names the endpoint of the failed accept */
+                /* the cookie is the accepting endpoint in one of Apple's
+                   descriptions and the listener in the other */
+                s_stuck = (long)ep->remote;
                 s_listener->notify(s_listener->ctx, T_ACCEPTCOMPLETE, -3155,
-                                   ep);
+                                   s_cookie_listener ? s_listener : ep);
             } else {
                 ep->connected = 1;
                 notify(ep, T_PASSCON);

@@ -2799,6 +2799,52 @@ static void fill_socket(int fd)
     }
 }
 
+/* A new link from the same peer takes the queue's memory.  A background
+   close still draining it must stop, even if the new link is gone again
+   before the next poll. */
+static void test_posix_parting_queue_reused(void)
+{
+    static char old[64], fresh[64];
+    static unsigned char wire[65536];
+    int sv[2], sw[2], i;
+    size_t got = 0;
+    ssize_t n;
+    PT_Peer_Internal *p;
+    PT_PlatformPeer incoming;
+
+    printf("[posix_parting_queue_reused]\n");
+    if (tcp_pair(sv) != 0 || tcp_pair(sw) != 0) { CHECK(0, "tcp pair"); return; }
+    fill_socket(sv[0]);
+    p = connected_on(sv[0]);
+    p->ip_addr = inet_addr("127.0.0.1");
+    memset(old, 'O', sizeof(old));
+    memset(fresh, 'N', sizeof(fresh));
+    PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, old, sizeof(old));
+    bye(p);
+
+    /* the peer dials in again; its link fails at once */
+    fill_socket(sw[0]);
+    memset(&incoming, 0, sizeof(incoming));
+    incoming.tcp_fd = sw[0];
+    pt_handle_incoming_connection(g_ctx, p->ip_addr, &incoming);
+    PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, fresh, sizeof(fresh));
+    p->tx_failed = 1;
+    bye(p);
+
+    for (i = 0; i < 400; i++) {
+        poll_posix_round();
+        while ((n = read(sv[1], wire, sizeof(wire))) > 0) {
+            ssize_t k;
+            for (k = 0; k < n; k++) got += wire[k] == 'N';
+        }
+        usleep(500);
+    }
+    CHECK(got == 0, "no byte of the new link's queue on the old one");
+    close(sv[1]);
+    close(sw[1]);
+    reset_all_peers();
+}
+
 /* The background close gives up after PT_TCP_TIMEOUT, or when the slot's
    queue memory is needed by a new link. */
 static void parting_gives_up(int by_time)
@@ -2813,7 +2859,7 @@ static void parting_gives_up(int by_time)
     bye(p);
     poll_posix_round();
     if (by_time) g_ctx->current_time += PT_TCP_TIMEOUT + 1;
-    else p->state = PT_PEER_CONNECTED;
+    else p->txq_holder = NULL;          /* as a new incoming link does */
     poll_posix_round();
     CHECK(fcntl(sv[0], F_GETFD) == -1, by_time ? "closed after 8 s"
                                   : "closed when the slot is reused");
@@ -3230,6 +3276,7 @@ int main(void)
     test_udp_drain_bounded();
     test_reused_fd();
     test_posix_parting_full_socket();
+    test_posix_parting_queue_reused();
     test_posix_parting_unread_input();
     test_posix_parting_gives_up();
     test_posix_interrupted_recv();

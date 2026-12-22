@@ -77,6 +77,7 @@ OSStatus OTSndUData(EndpointRef ep, TUnitData *udata);
 OSStatus OTRcvUData(EndpointRef ep, TUnitData *udata, OTFlags *flags);
 OSStatus OTRcvUDErr(EndpointRef ep, TUDErr *uderr);
 
+SInt8 OTAtomicAdd8(SInt32 toAdd, SInt8 *dest);
 void OTAtomicSetBit(UInt8 *byte, unsigned long bit);
 int  OTAtomicTestBit(UInt8 *byte, unsigned long bit);
 int  OTAtomicClearBit(UInt8 *byte, unsigned long bit);

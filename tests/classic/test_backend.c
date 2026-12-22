@@ -462,6 +462,37 @@ static void t_redial_while_closing(void)
           memcmp(got, "new", 3) == 0, "new connection carries only new data");
 }
 
+/* Dialling a peer again while the old link still drains waits for it, so the
+   last message and the goodbye get through. */
+static void t_connect_while_closing(void)
+{
+    static unsigned char msg[3000], got[8192];
+    int c, c2, n, frames;
+    fake_free_mem = 1500000L;
+    start();
+    c = accept_one(PEER_IP);
+    fill(msg, sizeof(msg), 5);
+    fake_set_window(c, 100);
+    PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg));
+    PT_Disconnect(ctx, g_peer);
+    CHECK(PT_Connect(ctx, g_peer) == PT_OK, "redial accepted");
+    fake_set_window(c, -1);
+    poll_n(10);
+    CHECK(wire_payload(c, got, &frames) == sizeof(msg),
+          "the old link gets the whole message");
+    n = (int)fake_sent(c, got, sizeof(got));
+    CHECK(n >= 4 && got[n - 2] == 255 && !fake_aborted(c), "and the goodbye");
+    c2 = fake_dialed(PEER_IP);
+    CHECK(c2 >= 0, "then it dials");
+    if (c2 < 0) return;
+    fake_dial_result(c2, 1);
+    poll_n(2);
+    PT_Send(ctx, g_peer, MSG_R, "new", 3);
+    poll_n(5);
+    CHECK(g_conn == 2 && wire_payload(c2, got, &frames) == 3 &&
+          memcmp(got, "new", 3) == 0, "new connection carries only new data");
+}
+
 /* Restarting discovery right after leaving does not cut the close short. */
 static void t_disconnect_then_rediscover(void)
 {
@@ -782,6 +813,32 @@ static void t_accept_fails(void)
     accept_one(PEER_IP);
     CHECK(g_conn == 1, "next one works");
 }
+
+/* The same with the listener as the cookie, and with OTAccept itself
+   failing: the call is refused so the next one is not held back. */
+static void t_accept_fails_listener_cookie(void)
+{
+    fake_accept_cookie_listener();
+    t_accept_fails();
+}
+
+static void t_two_accepts_listener_cookie(void)
+{
+    fake_accept_cookie_listener();
+    t_one_accept_of_two_fails();
+    accept_one(PEER_IP + 9);
+    CHECK(g_conn == 2, "and later callers too");
+}
+
+static void t_accept_refused_sync(void)
+{
+    start();
+    fake_fail_accept_sync();
+    accept_one(PEER_IP);
+    CHECK(g_conn == 0, "no connection reported");
+    accept_one(OTHER_IP);
+    CHECK(g_conn == 1, "the next one is not held back");
+}
 #define FIRST_POOL_CREATE 2     /* the listener is opened first */
 
 /* Aborting connections must not cost endpoints. */
@@ -920,6 +977,8 @@ static void t_recreate_fails(void)
     disc_pkt(OTHER_IP);
     poll_n(2);
     CHECK(fake_udp_pending(PT_DISC_PORT) == 0, "discovery reads again");
+    accept_one(PEER_IP);
+    CHECK(g_conn == 1, "and incoming calls are taken");
 }
 
 /* Without a system heap block the quit waits for the write instead. */
@@ -928,6 +987,7 @@ static void t_udp_no_sys_heap(void)
     fake_no_sys_heap = 1;
     start();
     accept_one(PEER_IP);
+    fake_udp_stall_for(60 * 60);
     PT_Send(ctx, g_peer, MSG_F, "x", 1);
     PT_Shutdown(ctx);
     CHECK(fake_udp_misuse == 0, "no write pending at UDPRelease");
@@ -962,6 +1022,7 @@ int main(int argc, char **argv)
         {"disconnect_backlog", t_disconnect_backlog},
         {"disconnect_silent", t_disconnect_silent},
         {"redial_while_closing", t_redial_while_closing},
+        {"connect_while_closing", t_connect_while_closing},
         {"disconnect_then_rediscover", t_disconnect_then_rediscover},
         {"no_orderly_release", t_no_orderly_release},
         {"refused_dial", t_refused_dial},
@@ -980,6 +1041,9 @@ int main(int argc, char **argv)
 #ifdef PT_PLATFORM_OT
         {"accept_fails", t_accept_fails},
         {"one_accept_of_two_fails", t_one_accept_of_two_fails},
+        {"accept_fails_listener_cookie", t_accept_fails_listener_cookie},
+        {"two_accepts_listener_cookie", t_two_accepts_listener_cookie},
+        {"accept_refused_sync", t_accept_refused_sync},
         {"rebind_fails", t_rebind_fails},
         {"abort_keeps_pool", t_abort_keeps_pool},
 #else

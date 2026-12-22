@@ -286,6 +286,7 @@ OSErr PBOpenSync(ParamBlockRec *pb)
 #define NPEND 16
 static struct { UDPiopb *pb; unsigned char copy[1500]; size_t len; } s_wr[NPEND];
 static int s_udp_stall, s_writes[2];
+static unsigned long s_stall_until;
 extern void (*fake_tick_hook)(void);
 
 static void udp_done(UDPiopb *pb)
@@ -315,6 +316,10 @@ static void udp_tick(void)
     int i;
     for (i = 0; i < NPEND && !s_wr[i].pb; i++) {}
     if (i == NPEND) return;
+    if (s_stall_until && fake_ticks >= s_stall_until) {
+        s_stall_until = 0;
+        s_udp_stall = 0;
+    }
     if (s_udp_stall) fake_ticks++;
     else udpw_complete();
 }
@@ -357,8 +362,15 @@ static OSErr udp_write(UDPiopb *pb, int async)
 }
 
 void fake_udp_stall(int on) { s_udp_stall = on; }
+void fake_udp_stall_for(unsigned long ticks)
+{
+    s_udp_stall = 1;
+    s_stall_until = fake_ticks + ticks;
+}
 int fake_udp_writes(int broadcast) { return s_writes[broadcast]; }
 void fake_fail_accept(void) {}
+void fake_fail_accept_sync(void) {}
+void fake_accept_cookie_listener(void) {}
 int fake_tcp_aborts(void) { return s_abort_calls; }
 
 static OSErr dispatch(ParmBlkPtr p, int async)

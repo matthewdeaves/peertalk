@@ -80,8 +80,9 @@ typedef struct {
     struct PT_Peer_Internal *owner; /* back-pointer to owning peer, NULL if free */
     unsigned char   sent_release, got_release;
     PT_Parting      parting;    /* valid while EP_CLOSING */
-    unsigned long   accept_ip;  /* these two while EP_ACCEPTING */
+    unsigned long   accept_ip;  /* these three while EP_ACCEPTING */
     unsigned long   accept_since;
+    long            accept_seq; /* the call, to refuse it if the accept fails */
 } OTEndpointSlot;
 
 typedef struct {
@@ -99,6 +100,7 @@ typedef struct {
     /* Listener endpoint (tilisten,tcp) */
     EndpointRef     listener_ep;
     volatile UInt8  listener_flags;
+    SInt8           lost_accepts;   /* failures that named only the listener */
 
     /* Per-peer TCP endpoints for data transfer */
     OTEndpointSlot  tcp_eps[OT_MAX_ENDPOINTS];
@@ -124,11 +126,17 @@ static OTState g_ot;
 /* Notifier callbacks (deferred task time -- set flags only)            */
 /* ------------------------------------------------------------------ */
 
-/* T_ACCEPTCOMPLETE names the accepting endpoint in its cookie.  One that
-   matches nothing is left to the accept time limit. */
+/* Apple gives T_ACCEPTCOMPLETE's cookie both as the accepting endpoint and,
+   under OTAccept, as the listener.  The second form does not say which accept
+   failed: service_accepting works that out.  A cookie that matches neither is
+   left to the accept time limit. */
 static void accept_failed(OTState *st, const void *cookie)
 {
     int i;
+    if (st->listener_ep == (EndpointRef)cookie) {
+        OTAtomicAdd8(1, &st->lost_accepts);
+        return;
+    }
     for (i = 0; i < OT_MAX_ENDPOINTS; i++) {
         if (st->tcp_eps[i].ep == (EndpointRef)cookie) {
             OTAtomicSetBit((UInt8 *)&st->tcp_eps[i].flags,
@@ -248,6 +256,7 @@ static void reset_endpoint(OTEndpointSlot *slot)
     TBind req;
     OSStatus err;
 
+    if (slot->state == EP_CLOSING) pt_parting_release(&slot->parting);
     OTSetSynchronous(slot->ep);
     OTSetBlocking(slot->ep);
     OTUnbind(slot->ep);
@@ -324,6 +333,7 @@ static void closing_step(OTEndpointSlot *slot)
             }
             pt_parting_took(&slot->parting, (size_t)res);
         }
+        pt_parting_release(&slot->parting);     /* all of it is taken */
         res = OTSndOrderlyDisconnect(slot->ep);
         if (res == kOTLookErr || res == kOTFlowErr) return;
         if (res != kOTNoError) {
@@ -337,6 +347,37 @@ static void closing_step(OTEndpointSlot *slot)
     if (slot->got_release) reset_endpoint(slot);
 }
 
+/* A call we could not accept stays outstanding, and holds back later ones,
+   until it is refused.  One already gone is refused harmlessly. */
+static void refuse_call(long sequence)
+{
+    TCall call;
+
+    memset(&call, 0, sizeof(call));
+    call.sequence = sequence;
+    if (OTSndDisconnect(g_ot.listener_ep, &call) == kOTLookErr) {
+        drain_endpoint_events(g_ot.listener_ep);
+        OTSndDisconnect(g_ot.listener_ep, &call);
+    }
+}
+
+/* Give up an accept that has not connected, if it is over. */
+static void check_accept(const PT_Context_Internal *ctx, OTEndpointSlot *slot)
+{
+    if (OTAtomicTestBit((UInt8 *)&slot->flags, EVT_BIT_ACCEPTFAIL)) {
+        refuse_call(slot->accept_seq);
+    } else if (OTAtomicTestBit((UInt8 *)&slot->flags, EVT_BIT_DISCONNECT) ||
+               PT_ELAPSED(ctx->current_time, slot->accept_since) >=
+                   PT_TCP_TIMEOUT) {
+        /* it may be the one a failure meant */
+        if (g_ot.lost_accepts > 0) OTAtomicAdd8(-1, &g_ot.lost_accepts);
+        refuse_call(slot->accept_seq);
+    } else {
+        return;
+    }
+    abort_endpoint(slot);
+}
+
 /* With an asynchronous listener OTAccept only starts the accept; the
    connection is on the data endpoint at T_PASSCON. */
 static void finish_accept(PT_Context_Internal *ctx, OTEndpointSlot *slot)
@@ -348,12 +389,7 @@ static void finish_accept(PT_Context_Internal *ctx, OTEndpointSlot *slot)
     connected = OTAtomicTestBit((UInt8 *)&slot->flags, EVT_BIT_PASSCON) ||
                 OTGetEndpointState(slot->ep) == T_DATAXFER;
     if (!connected) {
-        if (OTAtomicTestBit((UInt8 *)&slot->flags, EVT_BIT_ACCEPTFAIL) ||
-            OTAtomicTestBit((UInt8 *)&slot->flags, EVT_BIT_DISCONNECT) ||
-            PT_ELAPSED(ctx->current_time, slot->accept_since) >=
-                PT_TCP_TIMEOUT) {
-            abort_endpoint(slot);
-        }
+        check_accept(ctx, slot);
         return;
     }
 
@@ -974,6 +1010,26 @@ static void service_closing(const PT_Context_Internal *ctx)
     }
 }
 
+/* Failures that named only the listener: once there are as many as there are
+   accepts still pending, those are the ones that failed. */
+static void settle_lost_accepts(PT_Context_Internal *ctx)
+{
+    int i;
+    int pending = 0;
+
+    if (g_ot.lost_accepts <= 0) return;
+    for (i = 0; i < OT_MAX_ENDPOINTS; i++) {
+        if (g_ot.tcp_eps[i].state == EP_ACCEPTING) pending++;
+    }
+    if (pending > g_ot.lost_accepts) return;    /* some will yet connect */
+    OTAtomicAdd8(-g_ot.lost_accepts, &g_ot.lost_accepts);
+    for (i = 0; i < OT_MAX_ENDPOINTS; i++) {
+        if (g_ot.tcp_eps[i].state != EP_ACCEPTING) continue;
+        OTAtomicSetBit((UInt8 *)&g_ot.tcp_eps[i].flags, EVT_BIT_ACCEPTFAIL);
+        finish_accept(ctx, &g_ot.tcp_eps[i]);
+    }
+}
+
 static void service_accepting(PT_Context_Internal *ctx)
 {
     int i;
@@ -982,6 +1038,7 @@ static void service_accepting(PT_Context_Internal *ctx)
             finish_accept(ctx, &g_ot.tcp_eps[i]);
         }
     }
+    settle_lost_accepts(ctx);
 }
 
 /* Once a second, try again to rebind the endpoints that would not. */
@@ -1042,18 +1099,17 @@ static void accept_listening(PT_Context_Internal *ctx)
         res = OTAccept(g_ot.listener_ep, slot->ep, &call);
         if (res != kOTNoError) {
             slot->state = EP_FREE;
-            /* kOTLookErr means T_DISCONNECT arrived for this
-             * connection while we were accepting.  Drain it so
-             * the listener can process future connections. */
-            if (res == kOTLookErr) {
-                drain_endpoint_events(g_ot.listener_ep);
-            }
+            /* kOTLookErr means T_DISCONNECT arrived while we were
+             * accepting; refuse_call drains it.  Whatever the error, the
+             * call must not be left unanswered. */
+            refuse_call(call.sequence);
             continue;
         }
 
         slot->state = EP_ACCEPTING;
         slot->accept_ip = (unsigned long)remote_addr.fHost;
         slot->accept_since = ctx->current_time;
+        slot->accept_seq = call.sequence;
         finish_accept(ctx, slot);
     }
 }

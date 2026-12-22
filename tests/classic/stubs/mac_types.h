@@ -17,6 +17,8 @@ typedef char           *Ptr;
 typedef long            Size;
 typedef unsigned char  *StringPtr;
 typedef unsigned char   UInt8;
+typedef signed char     SInt8;
+typedef long            SInt32;
 typedef unsigned short  UInt16;
 typedef unsigned long   UInt32;
 

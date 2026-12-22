@@ -151,6 +151,7 @@ PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx)
             ctx->peers[i].last_tcp_send = 0;
             ctx->peers[i].connect_start = 0;
             ctx->peers[i].mesh_wait = 0;
+            ctx->peers[i].dial_held = 0;
             ctx->peers[i].inbound = 0;
             ctx->peers[i].in_use = 1;
             pt_peer_reset_rx(&ctx->peers[i]);
@@ -250,6 +251,8 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
        bytes from a replaced connection bleed into it. */
     peer->platform_peer = *ppeer;
     peer->state = PT_PEER_CONNECTED;
+    peer->txq_holder = NULL;    /* the new link takes the queue over */
+    peer->dial_held = 0;
     peer->inbound = 1;
     /* so a caller that never announces still times out after it drops */
     peer->last_seen = ctx->current_time;
@@ -302,6 +305,7 @@ static void pt_release_transport(PT_Context_Internal *ctx,
     } else if (peer->connect_start > 0) {
         pt_abort_dial(ctx, peer);
     }
+    peer->dial_held = 0;
 }
 
 /* Fire on_peer_lost and free the slot.  A callback (on_disconnected during
@@ -540,6 +544,18 @@ static int pt_has_live_transport(const PT_Context_Internal *ctx)
     return 0;
 }
 
+/* Returns the first failure. */
+static PT_Status pt_listen_all(PT_Context_Internal *ctx)
+{
+    PT_Status disc, msg, tcp;
+
+    disc = ctx->platform_ops->udp_listen(ctx, PT_DISCOVERY_PORT);
+    msg = ctx->platform_ops->udp_listen(ctx, PT_UDP_MSG_PORT);
+    tcp = ctx->platform_ops->tcp_listen(ctx);
+    if (disc != PT_OK) return disc;
+    return msg != PT_OK ? msg : tcp;
+}
+
 PT_Status PT_StartDiscovery(PT_Context *pub_ctx)
 {
     PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
@@ -563,13 +579,10 @@ PT_Status PT_StartDiscovery(PT_Context *pub_ctx)
     ctx->discovery_listening = 1;
     ctx->discovery_timer = 0;
 
-    status = ctx->platform_ops->udp_listen(ctx, PT_DISCOVERY_PORT);
-    if (status != PT_OK) return status;
-
-    status = ctx->platform_ops->udp_listen(ctx, PT_UDP_MSG_PORT);
-    if (status != PT_OK) return status;
-
-    status = ctx->platform_ops->tcp_listen(ctx);
+    /* Ask for all three whatever fails: a backend heals only what it has
+       been asked for, and a peer announced without a listener is one nobody
+       can call. */
+    status = pt_listen_all(ctx);
     if (status != PT_OK) return status;
 
     CLOG_INFO("Discovery started");
@@ -589,20 +602,9 @@ void PT_StopDiscovery(PT_Context *pub_ctx)
 /* Public API: Connections                                             */
 /* ------------------------------------------------------------------ */
 
-PT_Status PT_Connect(PT_Context *pub_ctx, PT_Peer *pub_peer)
+static PT_Status pt_dial(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
 {
-    PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
-    PT_Peer_Internal *peer = (PT_Peer_Internal *)pub_peer;
     PT_Status status;
-
-    if (!ctx || !peer || !peer->in_use) return PT_ERR_INVALID_ARG;
-
-    if (peer->state != PT_PEER_DISCOVERED &&
-        peer->state != PT_PEER_DISCONNECTED) {
-        return PT_ERR_NOT_CONNECTED;
-    }
-
-    if (peer->connect_start > 0) return PT_OK; /* already dialling */
 
     pt_peer_reset_rx(peer);
 
@@ -614,6 +616,29 @@ PT_Status PT_Connect(PT_Context *pub_ctx, PT_Peer *pub_peer)
     peer->connect_start = ctx->current_time ? ctx->current_time : 1;
     CLOG_INFO("Connecting to %s...", peer->name);
     return PT_OK;
+}
+
+PT_Status PT_Connect(PT_Context *pub_ctx, PT_Peer *pub_peer)
+{
+    PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
+    PT_Peer_Internal *peer = (PT_Peer_Internal *)pub_peer;
+
+    if (!ctx || !peer || !peer->in_use) return PT_ERR_INVALID_ARG;
+
+    if (peer->state != PT_PEER_DISCOVERED &&
+        peer->state != PT_PEER_DISCONNECTED) {
+        return PT_ERR_NOT_CONNECTED;
+    }
+
+    if (peer->connect_start > 0 || peer->dial_held) {
+        return PT_OK;   /* already dialling */
+    }
+    /* a new link reuses the queue the old one is still draining */
+    if (peer->txq_holder) {
+        peer->dial_held = 1;
+        return PT_OK;
+    }
+    return pt_dial(ctx, peer);
 }
 
 void PT_Disconnect(PT_Context *pub_ctx, PT_Peer *pub_peer)
@@ -783,6 +808,20 @@ void pt_mesh_dial_sweep(PT_Context_Internal *ctx)
     }
 }
 
+/* Make the dials PT_Connect held back, now their queues are free. */
+static void pt_dial_held(PT_Context_Internal *ctx)
+{
+    int i;
+    for (i = 0; i < ctx->max_peers; i++) {
+        PT_Peer_Internal *p = &ctx->peers[i];
+        if (!p->in_use || !p->dial_held || p->txq_holder) continue;
+        p->dial_held = 0;
+        if (pt_dial(ctx, p) != PT_OK) {
+            pt_fail_dial(ctx, p, "Connection failed");
+        }
+    }
+}
+
 /* Push queued bytes, and report peers whose link could not keep them.
    Done here, not in PT_Send, so no callback runs inside a send. */
 static void pt_flush_peers(PT_Context_Internal *ctx)
@@ -832,6 +871,7 @@ void PT_Poll(PT_Context *pub_ctx)
     pt_discovery_check_timeouts(ctx);
     pt_flush_peers(ctx);
     pt_check_peer_timeouts(ctx);
+    pt_dial_held(ctx);
 
     /* Maintain the full mesh (no-op unless PT_EnableAutoMesh was called). */
     pt_mesh_dial_sweep(ctx);

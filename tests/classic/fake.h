@@ -26,7 +26,12 @@ size_t fake_unread(int c);
 /* Bytes reach the remote application at the next fake_advance(); an abort
    before that loses them, as a reset may.  These report how we closed. */
 void   fake_fail_accept(void);               /* OT: T_ACCEPTCOMPLETE error */
+/* A failed accept leaves the call outstanding on the listener, which holds
+   back the later ones until it is rejected (OT). */
+void   fake_fail_accept_sync(void);          /* OTAccept itself fails */
+void   fake_accept_cookie_listener(void);    /* cookie = listener ("ref") */
 void   fake_udp_stall(int on);               /* MacTCP: UDPWrite hangs (ARP) */
+void   fake_udp_stall_for(unsigned long ticks); /* ... then completes */
 int    fake_udp_writes(int broadcast);       /* MacTCP: completed UDPWrites */
 int    fake_closed_orderly(int c);           /* TCPClose / orderly release */
 int    fake_aborted(int c);                  /* aborted while connected */

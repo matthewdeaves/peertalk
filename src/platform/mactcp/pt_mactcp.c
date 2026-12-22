@@ -8,6 +8,7 @@
  */
 
 #include "pt_internal.h"
+#include "../mac/pt_mac.h"
 
 #ifdef PT_PLATFORM_MACTCP
 
@@ -40,7 +41,6 @@
 /* Longest wait at quit for writes: short when what a stuck one touches can be
    left behind, long when it cannot. */
 #define UDP_QUIT_TICKS      180
-#define UDP_QUIT_APP_TICKS  1800
 #define RETRY_TICKS         60      /* between attempts to create a stream */
 
 /* Tests define this to run code where an ASR could interrupt the poll. */
@@ -103,6 +103,10 @@ typedef struct {
     UDPiopb     read_pb[2];
     char        rcv[2][UDP_BUF_SIZE];
 } UDPMemory;
+
+/* the platform layer keeps this much back for it */
+typedef char udp_memory_fits_budget[
+    sizeof(UDPMemory) <= PT_MACTCP_UDP_BYTES ? 1 : -1];
 
 /* ------------------------------------------------------------------ */
 /* Platform state                                                      */
@@ -287,6 +291,7 @@ static void abort_stream(int idx)
     if (ts->state == STREAM_LISTENING) {
         g_mactcp.listener_count--;
     }
+    if (ts->state == STREAM_CLOSING) pt_parting_release(&ts->parting);
 
     memset(&pb, 0, sizeof(pb));
     pb.ioCRefNum = g_mactcp.driver_ref;
@@ -468,21 +473,26 @@ static int open_udp(UDPStreamSlot *us, int which, unsigned short port)
     return us->stream != 0;
 }
 
-/* Wait, yielding, for every write to finish. */
-static void wait_for_writes(unsigned long limit)
+/* Wait, yielding, for every write to finish.  "Before UDPRelease is called,
+   you must make sure that all pending UDPWrite commands have been completed.
+   There is no way to abort a UDPWrite command in progress" (MacTCP
+   Programmer's Guide).  So memory that goes away with us is waited on for as
+   long as it takes; only system heap memory can be walked away from. */
+static void wait_for_writes(void)
 {
     unsigned long start = TickCount();
 
     while ((udp_writing(&g_mactcp.discovery_udp) ||
             udp_writing(&g_mactcp.message_udp)) &&
-           TickCount() - start < limit) {
+           (TickCount() - start < UDP_QUIT_TICKS ||
+            !g_mactcp.udp_mem_survives)) {
         SystemTask();
     }
 }
 
-/* Release both UDP streams.  One with a write still stuck stays open, and so
-   does its memory in the system heap: its port is then taken until restart,
-   which is better than the driver writing into freed memory. */
+/* Release both UDP streams.  With memory in the system heap, one whose write
+   is stuck stays open, and so does the memory: its port is then taken until
+   restart.  Without it, quitting waits for the write. */
 static void close_udp(void)
 {
     UDPStreamSlot *both[2];
@@ -491,8 +501,7 @@ static void close_udp(void)
     if (!g_mactcp.udp_mem) return;
     both[0] = &g_mactcp.discovery_udp;
     both[1] = &g_mactcp.message_udp;
-    wait_for_writes(g_mactcp.udp_mem_survives ? UDP_QUIT_TICKS
-                                              : UDP_QUIT_APP_TICKS);
+    wait_for_writes();
     for (i = 0; i < 2; i++) {
         if (!both[i]->stream) continue;
         if (g_mactcp.udp_mem_survives && udp_writing(both[i])) {
@@ -993,6 +1002,7 @@ static void closing_step(int idx)
             took = queue_sends(ts, ts->parting.peer, buf, run);
             if (took > 0) pt_parting_took(&ts->parting, (size_t)took);
         } else if (busy == 0) {
+            pt_parting_release(&ts->parting);   /* the buffer is done with */
             issue_close(ts);
         }
     }

@@ -399,7 +399,10 @@ static PT_Status posix_init(PT_Context_Internal *ctx)
 
 static void closing_abort(PosixClosing *c)
 {
-    if (c->fd >= 0) close(c->fd);
+    if (c->fd >= 0) {
+        close(c->fd);
+        pt_parting_release(&c->out);
+    }
     c->fd = -1;
 }
 
@@ -418,6 +421,7 @@ static int closing_send(PosixClosing *c)
         pt_parting_took(&c->out, (size_t)sent);
     }
     if (!c->shut) {
+        pt_parting_release(&c->out);    /* all of it is in the kernel */
         shutdown(c->fd, SHUT_WR);
         c->shut = 1;
     }
@@ -635,6 +639,8 @@ static void posix_tcp_disconnect(PT_Context_Internal *ctx,
     FD_CLR(fd, &g_posix.ev_readfds);
     FD_CLR(fd, &g_posix.ev_writefds);
     peer->platform_peer.tcp_fd = -1;
+    /* a slot has at most one close under way */
+    if (slot < PT_DEFAULT_MAX_PEERS) closing_abort(&g_posix.closing[slot]);
 
     /* A healthy link is closed in the background; a dial or a broken link
        is dropped. */
@@ -643,7 +649,6 @@ static void posix_tcp_disconnect(PT_Context_Internal *ctx,
         close(fd);
         return;
     }
-    closing_abort(&g_posix.closing[slot]);
     g_posix.closing[slot].fd = fd;
     g_posix.closing[slot].shut = 0;
     pt_parting_begin(&g_posix.closing[slot].out, ctx, peer);
