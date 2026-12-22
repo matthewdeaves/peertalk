@@ -40,6 +40,18 @@
 /* Platform state                                                      */
 /* ------------------------------------------------------------------ */
 
+/* A connection being closed in the background: what was queued, goodbye
+   last, then our end of stream, then whatever the far end still sends until
+   its own end.  Closing with unread input would reset the link and lose the
+   goodbye. */
+typedef struct {
+    int        fd;      /* -1 = none */
+    int        shut;    /* all sent, our side shut */
+    PT_Parting out;
+} PosixClosing;
+
+#define CLOSING_READS 8 /* per connection per poll */
+
 typedef struct {
     int discovery_fd;   /* UDP socket, port 7353 */
     int tcp_listen_fd;  /* TCP listener, port 7354 */
@@ -57,6 +69,8 @@ typedef struct {
     fd_set ev_writefds;
     int    ev_have_select;  /* select() done for this round? */
     int    ev_cursor;       /* next peer index to examine */
+
+    PosixClosing closing[PT_DEFAULT_MAX_PEERS]; /* by peer slot */
 } PosixState;
 
 #define UDP_DRAIN_MAX 32 /* datagrams per socket per poll */
@@ -270,6 +284,10 @@ static PT_Status posix_init(PT_Context_Internal *ctx)
     g_posix.tcp_listen_fd = -1;
     g_posix.udp_msg_fd = -1;
     g_posix.listening = 0;
+    {
+        int i;
+        for (i = 0; i < PT_DEFAULT_MAX_PEERS; i++) g_posix.closing[i].fd = -1;
+    }
 
     /* Discovery UDP socket (port 7353) */
     g_posix.discovery_fd = create_udp_socket(PT_DISCOVERY_PORT, 1);
@@ -314,9 +332,71 @@ static PT_Status posix_init(PT_Context_Internal *ctx)
     return PT_OK;
 }
 
+static void closing_abort(PosixClosing *c)
+{
+    if (c->fd >= 0) close(c->fd);
+    c->fd = -1;
+}
+
+/* Send what the socket takes.  0 if the link is broken. */
+static int closing_send(PosixClosing *c)
+{
+    const unsigned char *buf;
+    size_t n;
+
+    while ((n = pt_parting_next(&c->out, &buf)) > 0) {
+        ssize_t sent = send(c->fd, buf, n, MSG_NOSIGNAL);
+        if (sent < 0) {
+            return errno == EAGAIN || errno == EWOULDBLOCK ||
+                   errno == ENOBUFS || errno == EINTR;
+        }
+        pt_parting_took(&c->out, (size_t)sent);
+    }
+    if (!c->shut) {
+        shutdown(c->fd, SHUT_WR);
+        c->shut = 1;
+    }
+    return 1;
+}
+
+/* Discard input.  0 once there is nothing more to wait for: the far end has
+   finished (and so have we), or the link is broken. */
+static int closing_read(PosixClosing *c)
+{
+    unsigned char sink[512];
+    int i;
+
+    for (i = 0; i < CLOSING_READS; i++) {
+        ssize_t n = recv(c->fd, sink, sizeof(sink), 0);
+        if (n == 0) return !c->shut;
+        if (n < 0) {
+            return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
+        }
+    }
+    return 1;
+}
+
+static void service_closing(PT_Context_Internal *ctx)
+{
+    int i;
+
+    for (i = 0; i < ctx->max_peers && i < PT_DEFAULT_MAX_PEERS; i++) {
+        PosixClosing *c = &g_posix.closing[i];
+        if (c->fd < 0) continue;
+        if (pt_parting_over(&c->out, ctx) || !closing_send(c) ||
+            !closing_read(c)) {
+            closing_abort(c);
+        }
+    }
+}
+
 static void posix_shutdown(PT_Context_Internal *ctx)
 {
     int i;
+
+    for (i = 0; i < PT_DEFAULT_MAX_PEERS; i++) {
+        closing_abort(&g_posix.closing[i]);
+    }
 
     /* Close per-peer TCP connections */
     for (i = 0; i < ctx->max_peers; i++) {
@@ -481,15 +561,26 @@ static long posix_tcp_send(PT_Context_Internal *ctx,
 static void posix_tcp_disconnect(PT_Context_Internal *ctx,
                                  PT_Peer_Internal *peer)
 {
-    (void)ctx;
+    int fd = peer->platform_peer.tcp_fd;
+    int slot = (int)(peer - ctx->peers);
 
-    if (peer->platform_peer.tcp_fd >= 0) {
-        /* what select() saw for this number is not true of its next user */
-        FD_CLR(peer->platform_peer.tcp_fd, &g_posix.ev_readfds);
-        FD_CLR(peer->platform_peer.tcp_fd, &g_posix.ev_writefds);
-        close(peer->platform_peer.tcp_fd);
-        peer->platform_peer.tcp_fd = -1;
+    if (fd < 0) return;
+    /* what select() saw for this number is not true of its next user */
+    FD_CLR(fd, &g_posix.ev_readfds);
+    FD_CLR(fd, &g_posix.ev_writefds);
+    peer->platform_peer.tcp_fd = -1;
+
+    /* A healthy link is closed in the background; a dial or a broken link
+       is dropped. */
+    if (peer->state != PT_PEER_CONNECTED || peer->tx_failed ||
+        slot >= PT_DEFAULT_MAX_PEERS) {
+        close(fd);
+        return;
     }
+    closing_abort(&g_posix.closing[slot]);
+    g_posix.closing[slot].fd = fd;
+    g_posix.closing[slot].shut = 0;
+    pt_parting_begin(&g_posix.closing[slot].out, ctx, peer);
 }
 
 /* True if any peer slot holds fd.  A re-entrant on_connected can release the
@@ -661,6 +752,7 @@ static int posix_next_event(PT_Context_Internal *ctx, PT_Event *out)
     int i;
 
     if (!g_posix.ev_have_select) {
+        service_closing(ctx);
         posix_select_round(ctx);
         g_posix.ev_have_select = 1;
     }

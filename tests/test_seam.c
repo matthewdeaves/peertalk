@@ -16,6 +16,8 @@
  * core entry points and the context/peer structs.
  */
 
+#define _DEFAULT_SOURCE 1   /* usleep */
+
 #include "peertalk.h"
 #include "clog.h"
 #include "../src/core/pt_internal.h"
@@ -2531,6 +2533,176 @@ static void test_reused_fd(void)
     reset_all_peers();
 }
 
+/* A connected TCP pair on loopback with small buffers: sv[0] is ours. */
+static int tcp_pair(int sv[2])
+{
+    struct sockaddr_in a;
+    socklen_t len = sizeof(a);
+    int small = 4096, i;
+    int l = socket(AF_INET, SOCK_STREAM, 0);
+
+    memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = inet_addr("127.0.0.1");
+    if (l < 0 || bind(l, (struct sockaddr *)&a, sizeof(a)) != 0 ||
+        listen(l, 1) != 0 ||
+        getsockname(l, (struct sockaddr *)&a, &len) != 0) return -1;
+    sv[0] = socket(AF_INET, SOCK_STREAM, 0);
+    setsockopt(sv[0], SOL_SOCKET, SO_SNDBUF, &small, sizeof(small));
+    setsockopt(l, SOL_SOCKET, SO_RCVBUF, &small, sizeof(small));
+    if (connect(sv[0], (struct sockaddr *)&a, sizeof(a)) != 0) return -1;
+    sv[1] = accept(l, NULL, NULL);
+    close(l);
+    for (i = 0; i < 2; i++) {
+        fcntl(sv[i], F_SETFL, fcntl(sv[i], F_GETFL, 0) | O_NONBLOCK);
+    }
+    return sv[1] < 0 ? -1 : 0;
+}
+
+/* What the far end receives: keeps the last 10 bytes and the total. */
+typedef struct {
+    unsigned char tail[10];
+    size_t total;
+    int end;        /* 1 orderly end of stream, -1 reset, 0 still open */
+} FarEnd;
+
+static void far_read(int fd, FarEnd *f)
+{
+    unsigned char b[2048];
+    ssize_t n, i;
+
+    while (!f->end) {
+        n = read(fd, b, sizeof(b));
+        if (n == 0) f->end = 1;
+        else if (n < 0) {
+            if (errno != EAGAIN && errno != EWOULDBLOCK) f->end = -1;
+            return;
+        }
+        for (i = 0; i < n; i++) {
+            memmove(f->tail, f->tail + 1, sizeof(f->tail) - 1);
+            f->tail[sizeof(f->tail) - 1] = b[i];
+        }
+        if (n > 0) f->total += (size_t)n;
+    }
+}
+
+static void pump(int fd, FarEnd *f)
+{
+    int i;
+    for (i = 0; i < 2000 && !f->end; i++) {
+        poll_posix_round();
+        far_read(fd, f);
+        usleep(500);
+    }
+}
+
+static PT_Peer_Internal *connected_on(int fd)
+{
+    PT_Peer_Internal *p;
+
+    reset_all_peers();
+    poll_posix_round();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    p->txq_head = p->txq_len = 0;
+    p->tx_failed = 0;
+    p->platform_peer.tcp_fd = fd;
+    g_ctx->peer_count = 1;
+    reset_recorders();
+    return p;
+}
+
+static void bye(PT_Peer_Internal *p)
+{
+    PT_Disconnect((PT_Context *)g_ctx, (PT_Peer *)p);
+}
+
+/* PT_Disconnect on a full socket: the queue and the goodbye still arrive. */
+static void test_posix_parting_full_socket(void)
+{
+    static unsigned char junk[4096];
+    int sv[2];
+    size_t filled = 0;
+    ssize_t n;
+    FarEnd f;
+    PT_Peer_Internal *p;
+
+    printf("[posix_parting_full_socket]\n");
+    if (tcp_pair(sv) != 0) { CHECK(0, "tcp pair"); return; }
+    while ((n = write(sv[0], junk, sizeof(junk))) > 0) filled += (size_t)n;
+    p = connected_on(sv[0]);
+    CHECK(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, "hi", 2)
+          == PT_OK, "queued behind a full socket");
+    bye(p);
+    CHECK(p->platform_peer.tcp_fd == -1, "the slot lets go at once");
+    memset(&f, 0, sizeof(f));
+    pump(sv[1], &f);
+    CHECK(f.total == filled + sizeof(MSG_HI) + sizeof(GOODBYE),
+          "every queued byte arrives");
+    CHECK(memcmp(f.tail, MSG_HI, 6) == 0 &&
+          memcmp(f.tail + 6, GOODBYE, 4) == 0, "message, then goodbye");
+    CHECK(f.end == 1, "then an orderly end");
+    close(sv[1]);
+    reset_all_peers();
+}
+
+/* Unread inbound data at close must not reset the goodbye away. */
+static void test_posix_parting_unread_input(void)
+{
+    int sv[2];
+    FarEnd f;
+    PT_Peer_Internal *p;
+
+    printf("[posix_parting_unread_input]\n");
+    if (tcp_pair(sv) != 0) { CHECK(0, "tcp pair"); return; }
+    p = connected_on(sv[0]);
+    CHECK(write(sv[1], "unread", 6) == 6, "data on its way to us");
+    usleep(20000);
+    bye(p);
+    usleep(20000);
+    memset(&f, 0, sizeof(f));
+    pump(sv[1], &f);
+    CHECK(f.total == sizeof(GOODBYE) && f.end == 1,
+          "goodbye and an orderly end, no reset");
+    close(sv[1]);
+    reset_all_peers();
+}
+
+/* The background close gives up after PT_TCP_TIMEOUT, or when the slot's
+   queue memory is needed by a new link. */
+static void parting_gives_up(int by_time)
+{
+    static unsigned char junk[4096];
+    int sv[2], i;
+    FarEnd f;
+    PT_Peer_Internal *p;
+
+    if (tcp_pair(sv) != 0) { CHECK(0, "tcp pair"); return; }
+    while (write(sv[0], junk, sizeof(junk)) > 0) {}
+    p = connected_on(sv[0]);
+    bye(p);
+    poll_posix_round();
+    if (by_time) g_ctx->current_time += PT_TCP_TIMEOUT + 1;
+    else p->state = PT_PEER_CONNECTED;
+    poll_posix_round();
+    CHECK(fcntl(sv[0], F_GETFD) == -1, by_time ? "closed after 8 s"
+                                  : "closed when the slot is reused");
+    memset(&f, 0, sizeof(f));
+    for (i = 0; i < 2000 && !f.end; i++) {
+        far_read(sv[1], &f);
+        usleep(500);
+    }
+    CHECK(f.end != 0, "far end learns of it");
+    close(sv[1]);
+    reset_all_peers();
+}
+
+static void test_posix_parting_gives_up(void)
+{
+    printf("[posix_parting_gives_up]\n");
+    parting_gives_up(1);
+    parting_gives_up(0);
+}
+
 /* A log sink that forwards to PT_DebugSend must not reach the network once
    the backend is shut down. */
 static PT_Context *g_sink_ctx;
@@ -2724,6 +2896,9 @@ int main(void)
     test_wall_clock_jump();
     test_udp_drain_bounded();
     test_reused_fd();
+    test_posix_parting_full_socket();
+    test_posix_parting_unread_input();
+    test_posix_parting_gives_up();
     test_unannounced_times_out();
     test_empty_name();
     test_memory_accounted();
