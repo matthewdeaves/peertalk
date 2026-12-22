@@ -114,7 +114,6 @@ typedef char udp_memory_fits_budget[
 
 typedef struct {
     short         driver_ref;
-    ip_addr       local_ip;
 
     TCPStreamSlot tcp_streams[MAX_TCP_STREAMS];
     int           listen_active;
@@ -582,12 +581,11 @@ static PT_Status mactcp_init(PT_Context_Internal *ctx)
     }
 
     /* Get local IP */
-    g_mactcp.local_ip = get_my_ip(g_mactcp.driver_ref);
-    if (g_mactcp.local_ip == 0) {
+    ctx->local_ip = get_my_ip(g_mactcp.driver_ref);
+    if (ctx->local_ip == 0) {
         CLOG_ERR("Failed to get local IP");
         return PT_ERR_INIT;
     }
-    ctx->local_ip = g_mactcp.local_ip;
 
     /* Create UPPs */
     g_mactcp.tcp_upp = NewTCPNotifyUPP(tcp_asr);
@@ -609,10 +607,10 @@ static PT_Status mactcp_init(PT_Context_Internal *ctx)
     ctx->platform_state = &g_mactcp;
 
     CLOG_INFO("MacTCP initialized (IP: %lu.%lu.%lu.%lu)",
-              (g_mactcp.local_ip >> 24) & 0xFF,
-              (g_mactcp.local_ip >> 16) & 0xFF,
-              (g_mactcp.local_ip >> 8) & 0xFF,
-              g_mactcp.local_ip & 0xFF);
+              (ctx->local_ip >> 24) & 0xFF,
+              (ctx->local_ip >> 16) & 0xFF,
+              (ctx->local_ip >> 8) & 0xFF,
+              ctx->local_ip & 0xFF);
 
     init_param_blocks();
     return PT_OK;

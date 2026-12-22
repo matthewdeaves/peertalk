@@ -28,8 +28,6 @@ PUBLIC = ['include/peertalk.h']      # headers whose functions are the API
 
 # Named by nothing in the sources, and wanted all the same.
 KEPT = {
-    'pt_memcpy_isr',        # the copy a future interrupt handler must use
-                            # (.claude/rules/isr-safety.md)
     '__SLM11ConstructorDispatch', '__SLM11DestructorDispatch',
     '__SLM11ExtblDispatch', '__SLM11VTableDispatch', '__dl__FPv',
                             # ot_slm_stubs.c: the linker asks for these

@@ -535,19 +535,10 @@ static PT_Status posix_udp_send(PT_Context_Internal *ctx,
                                 unsigned short port,
                                 const void *data, size_t len)
 {
-    struct sockaddr_in addr;
-    ssize_t sent;
-
     (void)ctx;
 
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(port);
-    addr.sin_addr.s_addr = peer->ip_addr;
-
-    sent = sendto(g_posix.udp_msg_fd, data, len, 0,
-                  (struct sockaddr *)&addr, sizeof(addr));
-    return (sent >= 0) ? PT_OK : PT_ERR_SEND_FAILED;
+    return send_datagram(g_posix.udp_msg_fd, peer->ip_addr, port, data, len) ?
+        PT_OK : PT_ERR_SEND_FAILED;
 }
 
 static PT_Status posix_udp_listen(PT_Context_Internal *ctx,

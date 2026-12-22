@@ -95,8 +95,6 @@ typedef struct {
 /* ------------------------------------------------------------------ */
 
 typedef struct {
-    InetHost        local_ip;
-
     /* Listener endpoint (tilisten,tcp) */
     EndpointRef     listener_ep;
     volatile UInt8  listener_flags;
@@ -442,8 +440,12 @@ static int find_free_ep(void)
     return -1;
 }
 
-static EndpointRef create_tcp_endpoint(OTNotifyUPP notifyUPP,
-                                       void *context)
+/* An endpoint bound while still synchronous (OTBind must complete before
+   use; port 0 is any), then switched to asynchronous and non-blocking with
+   its notifier.  qlen above 0 makes it a listener. */
+static EndpointRef create_endpoint(const char *name, InetPort port,
+                                   OTQLen qlen, OTNotifyUPP notifyUPP,
+                                   void *context)
 {
     EndpointRef ep;
     OSStatus err;
@@ -451,74 +453,28 @@ static EndpointRef create_tcp_endpoint(OTNotifyUPP notifyUPP,
     TBind req;
     OTConfigurationRef config;
 
-    config = OTCreateConfiguration("tcp");
+    config = OTCreateConfiguration(name);
     if (!config) return kOTInvalidEndpointRef;
 
     ep = OTOpenEndpoint(config, 0, NULL, &err);
     if (err != kOTNoError || ep == kOTInvalidEndpointRef) {
+        CLOG_ERR("Failed to open %s: %d", name, (int)err);
         return kOTInvalidEndpointRef;
     }
 
-    /* Bind with ephemeral port while still synchronous.
-       OTBind must complete before switching to async mode. */
-    OTInitInetAddress(&addr, 0, 0);
-    req.addr.maxlen = sizeof(addr);
-    req.addr.len = sizeof(addr);
-    req.addr.buf = (unsigned char *)&addr;
-    req.qlen = 0;
-
-    err = OTBind(ep, &req, NULL);
-    if (err != kOTNoError) {
-        OTCloseProvider(ep);
-        return kOTInvalidEndpointRef;
-    }
-
-    /* Now install notifier and switch to async for runtime use */
-    err = OTInstallNotifier(ep, notifyUPP, context);
-    if (err != kOTNoError) {
-        OTCloseProvider(ep);
-        return kOTInvalidEndpointRef;
-    }
-    OTSetAsynchronous(ep);
-    OTSetNonBlocking(ep);
-
-    return ep;
-}
-
-static EndpointRef create_udp_endpoint(OTNotifyUPP notifyUPP,
-                                       void *context,
-                                       InetPort port)
-{
-    EndpointRef ep;
-    OSStatus err;
-    InetAddress addr;
-    TBind req;
-    OTConfigurationRef config;
-
-    config = OTCreateConfiguration("udp");
-    if (!config) return kOTInvalidEndpointRef;
-
-    ep = OTOpenEndpoint(config, 0, NULL, &err);
-    if (err != kOTNoError || ep == kOTInvalidEndpointRef) {
-        return kOTInvalidEndpointRef;
-    }
-
-    /* Bind while still synchronous so it completes before use */
     OTInitInetAddress(&addr, port, 0);
     req.addr.maxlen = sizeof(addr);
     req.addr.len = sizeof(addr);
     req.addr.buf = (unsigned char *)&addr;
-    req.qlen = 0;
+    req.qlen = qlen;
 
     err = OTBind(ep, &req, NULL);
-    if (err != kOTNoError) {
-        OTCloseProvider(ep);
-        return kOTInvalidEndpointRef;
+    if (err == kOTNoError) {
+        err = OTInstallNotifier(ep, notifyUPP, context);
     }
-
-    /* Now install notifier and switch to async for runtime use */
-    err = OTInstallNotifier(ep, notifyUPP, context);
     if (err != kOTNoError) {
+        CLOG_ERR("Failed to set up %s, port %u: %d", name, (unsigned)port,
+                 (int)err);
         OTCloseProvider(ep);
         return kOTInvalidEndpointRef;
     }
@@ -540,60 +496,9 @@ static int create_upps(void)
     return g_ot.listener_upp && g_ot.tcp_upp && g_ot.udp_upp;
 }
 
-/* The tilisten endpoint, bound and switched to async: 1 if it is ready.
-   release_all closes it if it is not. */
-static int open_listener(void)
-{
-    OSStatus err;
-    InetAddress addr;
-    TBind req;
-
-    /* Create listener endpoint with tilisten,tcp */
-    {
-        OTConfigurationRef lconfig = OTCreateConfiguration("tilisten,tcp");
-        if (!lconfig) {
-            CLOG_ERR("Failed to create listener config");
-            return 0;
-        }
-        g_ot.listener_ep = OTOpenEndpoint(lconfig, 0, NULL, &err);
-    }
-    if (err != kOTNoError || g_ot.listener_ep == kOTInvalidEndpointRef) {
-        CLOG_ERR("Failed to create listener endpoint: %d", (int)err);
-        return 0;
-    }
-
-    /* Bind listener synchronously before switching to async mode.
-       OTBind must complete before the endpoint can accept connections. */
-    OTInitInetAddress(&addr, PT_TCP_PORT, 0);
-    req.addr.maxlen = sizeof(addr);
-    req.addr.len = sizeof(addr);
-    req.addr.buf = (unsigned char *)&addr;
-    req.qlen = OT_TCP_QLEN;
-
-    err = OTBind(g_ot.listener_ep, &req, NULL);
-    if (err != kOTNoError) {
-        CLOG_ERR("Failed to bind listener: %d", (int)err);
-        OTCloseProvider(g_ot.listener_ep);
-        g_ot.listener_ep = kOTInvalidEndpointRef;
-        return 0;
-    }
-
-    /* Now switch to async for runtime event handling */
-    err = OTInstallNotifier(g_ot.listener_ep, g_ot.listener_upp, &g_ot);
-    if (err != kOTNoError) {
-        CLOG_ERR("Failed to install listener notifier: %d", (int)err);
-        OTCloseProvider(g_ot.listener_ep);
-        g_ot.listener_ep = kOTInvalidEndpointRef;
-        return 0;
-    }
-    OTSetAsynchronous(g_ot.listener_ep);
-    OTSetNonBlocking(g_ot.listener_ep);
-    return 1;
-}
-
 /* The data endpoints: one per peer and a spare so a restarted peer can get
    back in.  Returns how many opened; *wanted says how many were asked for.
-   Each is bound synchronously inside create_tcp_endpoint. */
+   Each is bound synchronously inside create_endpoint. */
 static int open_tcp_pool(const PT_Context_Internal *ctx, int *wanted)
 {
     int i;
@@ -602,7 +507,7 @@ static int open_tcp_pool(const PT_Context_Internal *ctx, int *wanted)
     if (count > OT_MAX_ENDPOINTS) count = OT_MAX_ENDPOINTS;
     *wanted = count;
     for (i = 0; i < count; i++) {
-        g_ot.tcp_eps[i].ep = create_tcp_endpoint(
+        g_ot.tcp_eps[i].ep = create_endpoint("tcp", 0, 0,
             g_ot.tcp_upp, &g_ot.tcp_eps[i]);
         if (g_ot.tcp_eps[i].ep == kOTInvalidEndpointRef) break;
 
@@ -649,14 +554,14 @@ static void release_all(void)
 /* The discovery (7353) and message (7355) endpoints: 1 if both opened. */
 static int open_udp_endpoints(void)
 {
-    g_ot.discovery_udp.ep = create_udp_endpoint(
-        g_ot.udp_upp, &g_ot.discovery_udp, PT_DISCOVERY_PORT);
+    g_ot.discovery_udp.ep = create_endpoint(
+        "udp", PT_DISCOVERY_PORT, 0, g_ot.udp_upp, &g_ot.discovery_udp);
     if (g_ot.discovery_udp.ep == kOTInvalidEndpointRef) {
         CLOG_ERR("Failed to create discovery UDP endpoint");
         return 0;
     }
-    g_ot.message_udp.ep = create_udp_endpoint(
-        g_ot.udp_upp, &g_ot.message_udp, PT_UDP_MSG_PORT);
+    g_ot.message_udp.ep = create_endpoint(
+        "udp", PT_UDP_MSG_PORT, 0, g_ot.udp_upp, &g_ot.message_udp);
     if (g_ot.message_udp.ep == kOTInvalidEndpointRef) {
         CLOG_ERR("Failed to create message UDP endpoint");
         return 0;
@@ -697,14 +602,17 @@ static PT_Status ot_init(PT_Context_Internal *ctx)
         CloseOpenTransport();
         return PT_ERR_INIT;
     }
-    g_ot.local_ip = info.fAddress;
-    ctx->local_ip = (unsigned long)g_ot.local_ip;
+    ctx->local_ip = (unsigned long)info.fAddress;
 
     if (!create_upps()) {
         CLOG_ERR("Failed to create OT UPPs (OOM)");
         goto fail;
     }
-    if (!open_listener()) goto fail;
+    /* release_all closes whatever did open */
+    g_ot.listener_ep = create_endpoint("tilisten,tcp", PT_TCP_PORT,
+                                       OT_TCP_QLEN, g_ot.listener_upp,
+                                       &g_ot);
+    if (g_ot.listener_ep == kOTInvalidEndpointRef) goto fail;
 
     i = open_tcp_pool(ctx, &count);
     if (i == 0) {
@@ -718,10 +626,10 @@ static PT_Status ot_init(PT_Context_Internal *ctx)
     ctx->platform_state = &g_ot;
 
     CLOG_INFO("Open Transport initialized (IP: %lu.%lu.%lu.%lu)",
-              (g_ot.local_ip >> 24) & 0xFF,
-              (g_ot.local_ip >> 16) & 0xFF,
-              (g_ot.local_ip >> 8) & 0xFF,
-              g_ot.local_ip & 0xFF);
+              (ctx->local_ip >> 24) & 0xFF,
+              (ctx->local_ip >> 16) & 0xFF,
+              (ctx->local_ip >> 8) & 0xFF,
+              ctx->local_ip & 0xFF);
 
     return PT_OK;
 
@@ -790,7 +698,6 @@ static PT_Status ot_udp_broadcast(PT_Context_Internal *ctx,
         InetInterfaceInfo info;
         if (OTInetGetInterfaceInfo(&info, kDefaultInetInterface) ==
                 kOTNoError && info.fAddress != 0) {
-            g_ot.local_ip = info.fAddress;
             ctx->local_ip = (unsigned long)info.fAddress;
         }
     }

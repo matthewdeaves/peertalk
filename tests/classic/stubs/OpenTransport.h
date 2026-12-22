@@ -34,7 +34,8 @@ typedef OTNotifyProcPtr OTNotifyUPP;
 #define T_PASSCON     0x1000
 
 typedef struct { OTByteCount maxlen, len; UInt8 *buf; } TNetbuf;
-typedef struct { TNetbuf addr; long qlen; } TBind;
+typedef UInt32 OTQLen;
+typedef struct { TNetbuf addr; OTQLen qlen; } TBind;
 typedef struct { TNetbuf addr, opt, udata; long sequence; } TCall;
 typedef struct { TNetbuf addr, opt, udata; } TUnitData;
 typedef struct { TNetbuf addr, opt; long error; } TUDErr;

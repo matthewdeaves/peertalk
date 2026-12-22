@@ -87,32 +87,6 @@ int pt_interval_due(unsigned long *next, unsigned long now,
                     unsigned long interval);
 
 /* ------------------------------------------------------------------ */
-/* ISR-safe memcpy (byte copy, no Toolbox)                             */
-/* Standard memcpy may call Toolbox routines on Classic Mac, which are  */
-/* unsafe at interrupt time (MacTCP ASR, OT notifiers).  Currently     */
-/* unused because all backends use the "set flag, process later"       */
-/* pattern — no data copying happens at interrupt time.  Kept as a     */
-/* safety utility for future interrupt handlers that need to capture   */
-/* data (e.g. copying packet payload in an ASR before it's recycled).  */
-/* See .claude/rules/isr-safety.md for full interrupt safety rules.    */
-/* ------------------------------------------------------------------ */
-
-#if defined(PT_PLATFORM_MACTCP) || defined(PT_PLATFORM_OT)
-/* static inline: kept as a documented future-ISR utility (see comment above)
-   without a -Wunused-function warning while no handler calls it yet. Safe in
-   -std=c89 here because the build never passes -pedantic (clog needs C99
-   variadic macros), so the "inline is C99" pedantic warning cannot fire. */
-static inline void pt_memcpy_isr(void *dst, const void *src, size_t n)
-{
-    unsigned char *d = (unsigned char *)dst;
-    const unsigned char *s = (const unsigned char *)src;
-    while (n-- > 0) {
-        *d++ = *s++;
-    }
-}
-#endif
-
-/* ------------------------------------------------------------------ */
 /* Forward declarations                                                */
 /* ------------------------------------------------------------------ */
 
