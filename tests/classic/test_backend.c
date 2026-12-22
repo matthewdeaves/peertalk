@@ -644,6 +644,103 @@ static void t_memory(void)
     CHECK(accepted == 7, "seven peers");
 }
 
+static void on_conn_send(PT_Peer *p, void *u)
+{
+    (void)u;
+    g_conn++;
+    g_peer = p;
+    PT_Send(ctx, p, MSG_R, "hello", 5);
+}
+
+/* A message sent from on_connected, for a connection we accepted. */
+static void t_send_on_accept(void)
+{
+    static unsigned char got[4096];
+    int c, frames;
+    start();
+    PT_OnConnected(ctx, on_conn_send, NULL);
+    c = accept_one(PEER_IP);
+    poll_n(3);
+    CHECK(g_conn == 1 && g_disc == 0, "connected and stays up");
+    CHECK(c >= 0 && wire_payload(c, got, &frames) == 5, "greeting arrives");
+}
+
+#ifdef PT_PLATFORM_OT
+/* OTAccept that fails after returning noErr. */
+static void t_accept_fails(void)
+{
+    start();
+    fake_fail_accept();
+    accept_one(PEER_IP);
+    poll_n(3);
+    CHECK(g_conn == 0, "no connection reported");
+    accept_one(PEER_IP);
+    CHECK(g_conn == 1, "next one works");
+}
+#define FIRST_POOL_CREATE 2     /* the listener is opened first */
+#else
+#define FIRST_POOL_CREATE 1
+#endif
+
+static void t_no_streams(void)
+{
+    PT_Context *c = NULL;
+    fake_fail_create = FIRST_POOL_CREATE;
+    CHECK(PT_Init(&c, "me") != PT_OK && !c, "PT_Init fails");
+    CHECK(fake_allocated == 0 && fake_open_handles() == 0, "nothing left over");
+}
+
+static void t_short_pool(void)
+{
+    fake_fail_create = FIRST_POOL_CREATE + 2;
+    start();
+    accept_one(PEER_IP);
+    accept_one(PEER_IP + 10UL);
+    accept_one(PEER_IP + 11UL);
+    poll_n(3);
+    CHECK(g_conn >= 1 && g_conn <= 2, "works with what it got");
+    PT_Shutdown(ctx);
+    CHECK(fake_allocated == 0 && fake_open_handles() == 0, "nothing left over");
+}
+
+#ifdef PT_PLATFORM_MACTCP
+/* UDPWrite to a host that does not answer ARP must not stall the loop. */
+static void t_udp_never_blocks(void)
+{
+    int c, i, ok = 0, bcast;
+    char m[4];
+    start();
+    c = accept_one(PEER_IP);
+    (void)c;
+    poll_n(2);
+    fake_udp_stall(1);
+    for (i = 0; i < 8; i++) {
+        sprintf(m, "%03d", i);
+        if (PT_Send(ctx, g_peer, MSG_F, m, 3) == PT_OK) ok++;
+    }
+    CHECK(fake_blocked == 0, "no synchronous wait");
+    CHECK(ok >= 1 && ok < 8, "a full set of blocks drops the message");
+    bcast = fake_udp_writes(1);
+    fake_udp_stall(0);
+    poll_n(2);
+    CHECK(PT_Send(ctx, g_peer, MSG_F, "end", 3) == PT_OK, "blocks come back");
+    fake_ticks += 3 * 60;
+    poll_n(2);
+    CHECK(fake_udp_writes(1) > bcast, "discovery still broadcasts");
+    CHECK(fake_udp_misuse == 0, "blocks and buffers left alone");
+}
+
+/* Releasing a UDP stream waits for the writes on it. */
+static void t_udp_release(void)
+{
+    start();
+    accept_one(PEER_IP);
+    PT_Send(ctx, g_peer, MSG_F, "x", 1);
+    PT_Shutdown(ctx);
+    CHECK(fake_udp_misuse == 0, "no write pending at UDPRelease");
+}
+#endif
+
 typedef struct { const char *name; void (*fn)(void); } Test;
 
 int main(int argc, char **argv)
@@ -680,7 +777,17 @@ int main(int argc, char **argv)
         {"remote_close", t_remote_close},
         {"shutdown", t_shutdown},
         {"failed_init", t_failed_init},
-        {"memory", t_memory}
+        {"memory", t_memory},
+        {"send_on_accept", t_send_on_accept},
+        {"no_streams", t_no_streams},
+        {"short_pool", t_short_pool},
+#ifdef PT_PLATFORM_OT
+        {"accept_fails", t_accept_fails},
+#else
+        {"udp_never_blocks", t_udp_never_blocks},
+        {"udp_release", t_udp_release},
+#endif
+
     };
     size_t i;
 

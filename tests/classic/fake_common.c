@@ -12,7 +12,12 @@ int           fake_fail_create = 0;
 int           fake_fail_init = 0;
 unsigned long fake_local_ip = 0x0A000002UL;
 
-unsigned long TickCount(void) { return fake_ticks; }
+void (*fake_tick_hook)(void);
+unsigned long TickCount(void)
+{
+    if (fake_tick_hook) fake_tick_hook();
+    return fake_ticks;
+}
 long FreeMem(void) { return fake_free_mem; }
 void MaxApplZone(void) {}
 void MoreMasters(void) {}

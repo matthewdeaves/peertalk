@@ -91,6 +91,10 @@ typedef void (*PT_ErrorCallback)(
 /* ------------------------------------------------------------------ */
 
 /* An empty name (here or in PT_SetName) is replaced with "peer". */
+/* On MacTCP and Open Transport, call PT_Shutdown on every way out of the
+   application once PT_Init has succeeded, ExitToShell included: streams and
+   endpoints left open keep calling into memory that is gone. There is no
+   exit handler to do it for you. */
 PT_Status PT_Init(PT_Context **ctx, const char *name);
 void      PT_Shutdown(PT_Context *ctx);
 

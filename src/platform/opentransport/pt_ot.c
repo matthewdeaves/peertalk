@@ -49,6 +49,7 @@
 
 /* Endpoint states */
 #define EP_FREE             0
+#define EP_ACCEPTING        1       /* OTAccept issued, not yet connected */
 #define EP_CONNECTING       2
 #define EP_CONNECTED        3
 #define EP_CLOSING          4       /* no owner; orderly close under way */
@@ -62,6 +63,7 @@
 #define EVT_BIT_CONNECT     3
 #define EVT_BIT_LISTEN      4
 #define EVT_BIT_PASSCON     5
+#define EVT_BIT_ACCEPTFAIL  6       /* on the listener */
 
 /* UDP uses same bit index */
 #define EVT_BIT_UDP_DATA    0
@@ -77,6 +79,8 @@ typedef struct {
     struct PT_Peer_Internal *owner; /* back-pointer to owning peer, NULL if free */
     unsigned char   sent_release, got_release;
     PT_Parting      parting;    /* valid while EP_CLOSING */
+    unsigned long   accept_ip;  /* these two while EP_ACCEPTING */
+    unsigned long   accept_since;
 } OTEndpointSlot;
 
 typedef struct {
@@ -122,9 +126,11 @@ static pascal void listener_notifier(void *context, OTEventCode code,
                                      OTResult result, void *cookie)
 {
     OTState *st = (OTState *)context;
-    (void)result; (void)cookie;
+    (void)cookie;
 
-    if (code == T_LISTEN) {
+    if (code == T_ACCEPTCOMPLETE && result != kOTNoError) {
+        OTAtomicSetBit((UInt8 *)&st->listener_flags, EVT_BIT_ACCEPTFAIL);
+    } else if (code == T_LISTEN) {
         OTAtomicSetBit((UInt8 *)&st->listener_flags, EVT_BIT_LISTEN);
     } else if (code == T_PASSCON) {
         OTAtomicSetBit((UInt8 *)&st->listener_flags, EVT_BIT_PASSCON);
@@ -313,6 +319,44 @@ static void closing_step(OTEndpointSlot *slot)
     }
 
     if (slot->got_release) reset_endpoint(slot);
+}
+
+/* With an asynchronous listener OTAccept only starts the accept; the
+   connection is on the data endpoint at T_PASSCON. */
+static void finish_accept(PT_Context_Internal *ctx, OTEndpointSlot *slot,
+                          int failed)
+{
+    PT_PlatformPeer ppeer;
+    PT_Peer_Internal *adopted;
+    int connected;
+
+    connected = OTAtomicTestBit((UInt8 *)&slot->flags, EVT_BIT_PASSCON) ||
+                OTGetEndpointState(slot->ep) == T_DATAXFER;
+    if (!connected) {
+        if (failed ||
+            OTAtomicTestBit((UInt8 *)&slot->flags, EVT_BIT_DISCONNECT) ||
+            PT_ELAPSED(ctx->current_time, slot->accept_since) >=
+                PT_TCP_TIMEOUT) {
+            abort_endpoint(slot);
+        }
+        return;
+    }
+
+    memset(&ppeer, 0, sizeof(ppeer));
+    ppeer.endpoint = slot;
+    slot->state = EP_CONNECTED;
+    OTAtomicClearBit((UInt8 *)&slot->flags, EVT_BIT_PASSCON);
+
+    adopted = pt_handle_incoming_connection(ctx, slot->accept_ip, &ppeer);
+
+    /* Did a peer take this endpoint (and keep it)? */
+    if (adopted && adopted->platform_peer.endpoint == slot) {
+        slot->owner = adopted;
+    }
+    if (!slot->owner) {
+        /* No room in peer table -- disconnect */
+        abort_endpoint(slot);
+    }
 }
 
 /* A peer has at most one close under way. */
@@ -541,6 +585,11 @@ static PT_Status ot_init(PT_Context_Internal *ctx)
         g_ot.tcp_eps[i].state = EP_FREE;
         g_ot.tcp_eps[i].owner = NULL;
     }
+    if (i == 0) {
+        CLOG_ERR("No TCP endpoints");
+        goto fail_tcp;
+    }
+    if (i < count) CLOG_WARN("Only %d of %d TCP endpoints", i, count);
 
     /* Create UDP discovery endpoint (port 7353) */
     g_ot.discovery_udp.ep = create_udp_endpoint(
@@ -932,6 +981,18 @@ static void ot_round_start(PT_Context_Internal *ctx)
         }
     }
 
+    /* ---- Accepts under way ---- */
+    {
+        int i;
+        int failed = OTAtomicClearBit((UInt8 *)&g_ot.listener_flags,
+                                      EVT_BIT_ACCEPTFAIL) != 0;
+        for (i = 0; i < OT_MAX_ENDPOINTS; i++) {
+            if (g_ot.tcp_eps[i].state == EP_ACCEPTING) {
+                finish_accept(ctx, &g_ot.tcp_eps[i], failed);
+            }
+        }
+    }
+
     /* ---- Handle listener T_DISCONNECT (queued connection aborted) ---- */
     if (OTAtomicClearBit((UInt8 *)&g_ot.listener_flags, EVT_BIT_DISCONNECT)) {
         /* A connection queued by tilisten was aborted before we accepted it.
@@ -982,9 +1043,9 @@ static void ot_round_start(PT_Context_Internal *ctx)
             }
 
             slot = &g_ot.tcp_eps[idx];
-            slot->state = EP_CONNECTING; /* will become CONNECTED on T_PASSCON */
+            slot->state = EP_ACCEPTING;
             slot->flags = 0;
-        
+
             res = OTAccept(g_ot.listener_ep, slot->ep, &call);
             if (res != kOTNoError) {
                 slot->state = EP_FREE;
@@ -997,38 +1058,10 @@ static void ot_round_start(PT_Context_Internal *ctx)
                 continue;
             }
 
-            /* Store remote IP temporarily so we can match on T_PASSCON.
-               Use the peer->platform_peer.events field to stash the IP
-               until passcon fires. We'll handle the actual connection
-               setup when T_PASSCON arrives on the data endpoint. */
-            OTAtomicSetBit((UInt8 *)&slot->flags, EVT_BIT_PASSCON); /* trigger immediate processing */
-
-            /* Set up the connection. tilisten serializes incoming
-               connections; kOTLookErr retry above handles the edge
-               case where T_DISCONNECT arrives between listen/accept */
-            {
-                PT_PlatformPeer ppeer;
-                PT_Peer_Internal *adopted;
-                memset(&ppeer, 0, sizeof(ppeer));
-                ppeer.endpoint = slot;
-                ppeer.events = 0;
-
-                slot->state = EP_CONNECTED;
-
-                adopted = pt_handle_incoming_connection(
-                    ctx, (unsigned long)remote_addr.fHost, &ppeer);
-
-                /* Did a peer take this endpoint (and keep it)? */
-                if (adopted && adopted->platform_peer.endpoint == slot) {
-                    slot->owner = adopted;
-                }
-
-                if (!slot->owner) {
-                    /* No room in peer table -- disconnect */
-                    OTSndDisconnect(slot->ep, NULL);
-                    reset_endpoint(slot);
-                }
-            }
+            slot->state = EP_ACCEPTING;
+            slot->accept_ip = (unsigned long)remote_addr.fHost;
+            slot->accept_since = ctx->current_time;
+            finish_accept(ctx, slot, 0);
         }
         } /* look_retries scope */
     }
@@ -1061,6 +1094,8 @@ static int ot_next_event(PT_Context_Internal *ctx, PT_Event *out)
         size_t got;
 
         if (slot->ep == kOTInvalidEndpointRef) continue;
+        /* the flags of an unfinished accept are read by finish_accept */
+        if (slot->state == EP_ACCEPTING) continue;
 
         /* Atomic test-and-clear each flag individually (R27).
            OTAtomicClearBit returns previous state; notifier flags
@@ -1200,7 +1235,7 @@ static void ot_cleanup_streams(PT_Context_Internal *ctx)
         OTEndpointSlot *slot = &g_ot.tcp_eps[i];
         if (slot->ep == kOTInvalidEndpointRef) continue;
         /* a close under way finishes, or times out, by itself */
-        if (slot->state == EP_CLOSING) continue;
+        if (slot->state == EP_CLOSING || slot->state == EP_ACCEPTING) continue;
 
         /* Drain any stale events left by the notifier after disconnect */
         drain_endpoint_events(slot->ep);

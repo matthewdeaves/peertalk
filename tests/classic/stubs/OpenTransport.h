@@ -67,6 +67,10 @@ OTResult OTSnd(EndpointRef ep, void *buf, OTByteCount n, OTFlags flags);
 OTResult OTRcv(EndpointRef ep, void *buf, OTByteCount n, OTFlags *flags);
 OSStatus OTSndDisconnect(EndpointRef ep, TCall *call);
 OSStatus OTRcvDisconnect(EndpointRef ep, TDiscon *discon);
+#define T_ACCEPTCOMPLETE 0x20000003
+#define T_IDLE           2
+#define T_DATAXFER       5
+OTResult OTGetEndpointState(EndpointRef ep);
 OSStatus OTSndOrderlyDisconnect(EndpointRef ep);
 OSStatus OTRcvOrderlyDisconnect(EndpointRef ep);
 OSStatus OTSndUData(EndpointRef ep, TUnitData *udata);
@@ -74,6 +78,7 @@ OSStatus OTRcvUData(EndpointRef ep, TUnitData *udata, OTFlags *flags);
 OSStatus OTRcvUDErr(EndpointRef ep, TUDErr *uderr);
 
 void OTAtomicSetBit(UInt8 *byte, unsigned long bit);
+int  OTAtomicTestBit(UInt8 *byte, unsigned long bit);
 int  OTAtomicClearBit(UInt8 *byte, unsigned long bit);
 
 #endif

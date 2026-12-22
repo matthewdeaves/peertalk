@@ -14,6 +14,7 @@
 #include <MacTCP.h>
 #include <Devices.h>
 #include <Memory.h>
+#include <Events.h>
 
 /* ------------------------------------------------------------------ */
 /* Constants                                                           */
@@ -33,6 +34,8 @@
 #define STREAM_CONNECTING   2
 #define STREAM_CONNECTED    3
 #define STREAM_CLOSING      4       /* no owner; orderly close under way */
+#define UDP_TX_BLOCKS       4       /* UDPWrites in flight; [0] broadcast only */
+#define UDP_TX_WAIT_TICKS   600     /* longest wait before a UDPRelease */
 
 /* Tests define this to run code where an ASR could interrupt the poll. */
 #ifndef PT_ASR_WINDOW
@@ -75,6 +78,15 @@ typedef struct {
     volatile int read_pending;  /* a callback can re-issue the read */
 } UDPStreamSlot;
 
+/* A UDPWrite in flight.  MacTCP may sit on one while ARP looks for a host,
+   so writes are asynchronous, each with its own copy of the datagram. */
+typedef struct {
+    UDPiopb     pb;
+    wdsEntry    wds[2];
+    unsigned char data[PT_UDP_HEADER_SIZE + PT_UDP_MTU_SAFE];
+    unsigned char busy;
+} UDPTxBlock;
+
 /* ------------------------------------------------------------------ */
 /* Platform state                                                      */
 /* ------------------------------------------------------------------ */
@@ -86,6 +98,7 @@ typedef struct {
     TCPStreamSlot tcp_streams[MAX_TCP_STREAMS];
     int           listen_active;
 
+    UDPTxBlock udp_tx[UDP_TX_BLOCKS];
     UDPStreamSlot discovery_udp;
     UDPStreamSlot message_udp;
 
@@ -105,6 +118,8 @@ typedef struct {
 } MacTCPState;
 
 static MacTCPState g_mactcp;
+
+static void udp_write_wait(void);
 
 /* ------------------------------------------------------------------ */
 /* ASR callbacks (interrupt time -- set flags only)                     */
@@ -393,10 +408,19 @@ static PT_Status mactcp_init(PT_Context_Internal *ctx)
             g_mactcp.tcp_streams[i].buffer,
             TCP_BUF_SIZE, g_mactcp.tcp_upp,
             (Ptr)&g_mactcp.tcp_streams[i]);
-        if (!g_mactcp.tcp_streams[i].stream) break;
+        if (!g_mactcp.tcp_streams[i].stream) {
+            DisposePtr(g_mactcp.tcp_streams[i].buffer);
+            g_mactcp.tcp_streams[i].buffer = NULL;
+            break;
+        }
         g_mactcp.tcp_streams[i].state = STREAM_FREE;
         g_mactcp.tcp_streams[i].owner = NULL;
     }
+    if (i == 0) {
+        CLOG_ERR("No TCP streams");
+        goto fail_upps;
+    }
+    if (i < count) CLOG_WARN("Only %d of %d TCP streams", i, count);
 
     /* Create UDP discovery stream (port 7353) */
     g_mactcp.discovery_udp.buffer = NewPtrClear(UDP_BUF_SIZE);
@@ -548,6 +572,8 @@ static void mactcp_cleanup_streams(PT_Context_Internal *ctx)
     g_mactcp.listener_count = 0;
     g_mactcp.listen_active = 0;
 
+    udp_write_wait();
+
     /* UDP: UDPRelease cancels pending reads per MacTCP docs line 1422.
      * Buffer ownership returns to us (line 1424) -- reuse for
      * fresh UDPCreate (zero allocation per Principle V). */
@@ -604,6 +630,8 @@ static void mactcp_shutdown(PT_Context_Internal *ctx)
         }
     }
 
+    udp_write_wait();
+
     /* UDP: UDPRelease cancels pending reads per MacTCP docs */
     mactcp_release_udp_stream(&g_mactcp.discovery_udp, &upb, "Discovery");
     mactcp_release_udp_stream(&g_mactcp.message_udp, &upb, "Message");
@@ -621,37 +649,76 @@ static void mactcp_shutdown(PT_Context_Internal *ctx)
     ctx->platform_state = NULL;
 }
 
+/* Queue a datagram without waiting.  With every block still in flight it is
+   dropped: UDP traffic is allowed to be lost. */
+static PT_Status udp_write_async(StreamPtr stream, ip_addr host,
+                                 unsigned short port,
+                                 const void *data, size_t len, int first)
+{
+    UDPTxBlock *tx = NULL;
+    int i;
+
+    if (len > sizeof(tx->data)) return PT_ERR_SEND_FAILED;
+    for (i = first; i < UDP_TX_BLOCKS; i++) {
+        if (!g_mactcp.udp_tx[i].busy ||
+            g_mactcp.udp_tx[i].pb.ioResult != inProgress) {
+            tx = &g_mactcp.udp_tx[i];
+            break;
+        }
+    }
+    if (!tx) return PT_ERR_SEND_FAILED;
+
+    memcpy(tx->data, data, len);
+    tx->wds[0].length = (unsigned short)len;
+    tx->wds[0].ptr = (Ptr)tx->data;
+    tx->wds[1].length = 0;
+    tx->wds[1].ptr = NULL;
+
+    memset(&tx->pb, 0, sizeof(tx->pb));
+    tx->pb.ioCRefNum = g_mactcp.driver_ref;
+    tx->pb.udpStream = stream;
+    tx->pb.csCode = UDPWrite;
+    tx->pb.csParam.send.remoteHost = host;
+    tx->pb.csParam.send.remotePort = port;
+    tx->pb.csParam.send.wdsPtr = (Ptr)tx->wds;
+    tx->pb.csParam.send.checkSum = 1;
+    tx->pb.ioCompletion = NULL;
+
+    tx->busy = 1;
+    PBControlAsync((ParmBlkPtr)&tx->pb);
+    if (tx->pb.ioResult == noErr || tx->pb.ioResult == inProgress)
+        return PT_OK;
+    return PT_ERR_SEND_FAILED;
+}
+
+/* "All pending UDPWrite commands" must be done before UDPRelease (MacTCP
+   Programmer's Guide); they cannot be aborted. */
+static void udp_write_wait(void)
+{
+    unsigned long start = TickCount();
+    int i;
+
+    for (i = 0; i < UDP_TX_BLOCKS; i++) {
+        while (g_mactcp.udp_tx[i].busy &&
+               g_mactcp.udp_tx[i].pb.ioResult == inProgress &&
+               TickCount() - start < UDP_TX_WAIT_TICKS) {
+        }
+        g_mactcp.udp_tx[i].busy = 0;
+    }
+}
+
 static PT_Status mactcp_udp_broadcast(PT_Context_Internal *ctx,
                                       unsigned short port,
                                       const void *data, size_t len)
 {
-    UDPiopb pb;
     const UDPStreamSlot *us;
-    wdsEntry wds[2];
-    OSErr err;
 
     (void)ctx;
 
     us = (port == PT_DISCOVERY_PORT) ?
          &g_mactcp.discovery_udp : &g_mactcp.message_udp;
 
-    wds[0].length = (unsigned short)len;
-    wds[0].ptr = (Ptr)data;
-    wds[1].length = 0;
-    wds[1].ptr = NULL;
-
-    memset(&pb, 0, sizeof(pb));
-    pb.ioCRefNum = g_mactcp.driver_ref;
-    pb.udpStream = us->stream;
-    pb.csCode = UDPWrite;
-    pb.csParam.send.remoteHost = 0xFFFFFFFF;
-    pb.csParam.send.remotePort = port;
-    pb.csParam.send.wdsPtr = (Ptr)wds;
-    pb.csParam.send.checkSum = 1;
-    pb.ioCompletion = NULL;
-
-    err = PBControlSync((ParmBlkPtr)&pb);
-    return (err == noErr) ? PT_OK : PT_ERR_SEND_FAILED;
+    return udp_write_async(us->stream, 0xFFFFFFFF, port, data, len, 0);
 }
 
 static PT_Status mactcp_udp_send(PT_Context_Internal *ctx,
@@ -659,29 +726,10 @@ static PT_Status mactcp_udp_send(PT_Context_Internal *ctx,
                                  unsigned short port,
                                  const void *data, size_t len)
 {
-    UDPiopb pb;
-    wdsEntry wds[2];
-    OSErr err;
-
     (void)ctx;
 
-    wds[0].length = (unsigned short)len;
-    wds[0].ptr = (Ptr)data;
-    wds[1].length = 0;
-    wds[1].ptr = NULL;
-
-    memset(&pb, 0, sizeof(pb));
-    pb.ioCRefNum = g_mactcp.driver_ref;
-    pb.udpStream = g_mactcp.message_udp.stream;
-    pb.csCode = UDPWrite;
-    pb.csParam.send.remoteHost = peer->ip_addr;
-    pb.csParam.send.remotePort = port;
-    pb.csParam.send.wdsPtr = (Ptr)wds;
-    pb.csParam.send.checkSum = 1;
-    pb.ioCompletion = NULL;
-
-    err = PBControlSync((ParmBlkPtr)&pb);
-    return (err == noErr) ? PT_OK : PT_ERR_SEND_FAILED;
+    return udp_write_async(g_mactcp.message_udp.stream, peer->ip_addr, port,
+                           data, len, 1);
 }
 
 static PT_Status mactcp_udp_listen(PT_Context_Internal *ctx,

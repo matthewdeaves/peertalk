@@ -22,6 +22,9 @@ void   fake_advance(void);                   /* complete what can complete */
 size_t fake_unread(int c);
 /* Bytes reach the remote application at the next fake_advance(); an abort
    before that loses them, as a reset may.  These report how we closed. */
+void   fake_fail_accept(void);               /* OT: T_ACCEPTCOMPLETE error */
+void   fake_udp_stall(int on);               /* MacTCP: UDPWrite hangs (ARP) */
+int    fake_udp_writes(int broadcast);       /* MacTCP: completed UDPWrites */
 int    fake_closed_orderly(int c);           /* TCPClose / orderly release */
 int    fake_aborted(int c);                  /* aborted while connected */
 void   fake_no_orderly_release(void);        /* OT only */

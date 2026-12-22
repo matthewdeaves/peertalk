@@ -43,6 +43,8 @@ typedef struct {
     Dgram    held;
 } UStream;
 
+static void udpw_complete(void);
+static int udp_pending_on(StreamPtr stream);
 static Stream  s_tcp[NSTREAM];
 static UStream s_udp[4];
 static Dgram   s_q[NUDP];
@@ -128,6 +130,7 @@ static OSErr control(void *p, int async)
         g->ioResult = noErr;
         return noErr;
     }
+    if (code == UDPRelease && udp_pending_on(ub->udpStream)) fake_udp_misuse++;
     if (code >= UDPCreate && code <= UDPRelease) {
         UStream *u = ub->udpStream ? &s_udp[ub->udpStream - 1] : NULL;
         ub->ioResult = noErr;
@@ -253,12 +256,83 @@ OSErr PBOpenSync(ParamBlockRec *pb)
     return noErr;
 }
 
-static OSErr udp_write(UDPiopb *pb) { pb->ioResult = noErr; return noErr; }
+#define NPEND 16
+static struct { UDPiopb *pb; unsigned char copy[1500]; size_t len; } s_wr[NPEND];
+static int s_udp_stall, s_writes[2];
+extern void (*fake_tick_hook)(void);
+
+static void udp_done(UDPiopb *pb)
+{
+    s_writes[pb->csParam.send.remoteHost == 0xFFFFFFFFUL]++;
+    pb->ioResult = noErr;
+}
+
+static void udpw_complete(void)
+{
+    int i;
+    for (i = 0; i < NPEND; i++) {
+        wdsEntry *w;
+        if (!s_wr[i].pb) continue;
+        w = (wdsEntry *)s_wr[i].pb->csParam.send.wdsPtr;
+        /* the block and its buffers must be untouched until completion */
+        if (w->length != s_wr[i].len ||
+            memcmp(w->ptr, s_wr[i].copy, s_wr[i].len)) fake_udp_misuse++;
+        udp_done(s_wr[i].pb);
+        s_wr[i].pb = NULL;
+    }
+}
+
+/* Time passes while someone waits on a write. */
+static void udp_tick(void)
+{
+    int i;
+    for (i = 0; i < NPEND && !s_wr[i].pb; i++) {}
+    if (i == NPEND) return;
+    if (s_udp_stall) fake_ticks++;
+    else udpw_complete();
+}
+
+static int udp_pending_on(StreamPtr stream)
+{
+    int i;
+    for (i = 0; i < NPEND; i++) {
+        if (s_wr[i].pb && s_wr[i].pb->udpStream == stream) return 1;
+    }
+    return 0;
+}
+
+static OSErr udp_write(UDPiopb *pb, int async)
+{
+    wdsEntry *w = (wdsEntry *)pb->csParam.send.wdsPtr;
+    int i;
+
+    fake_tick_hook = udp_tick;
+    if (!async) {
+        if (s_udp_stall) fake_blocked++;
+        udp_done(pb);
+        return noErr;
+    }
+    for (i = 0; i < NPEND; i++) {
+        if (s_wr[i].pb == pb) { fake_udp_misuse++; return noErr; }
+    }
+    for (i = 0; i < NPEND && s_wr[i].pb; i++) {}
+    if (i == NPEND || w->length > sizeof(s_wr[i].copy))
+        return pb->ioResult = -1;
+    s_wr[i].pb = pb;
+    s_wr[i].len = w->length;
+    memcpy(s_wr[i].copy, w->ptr, w->length);
+    pb->ioResult = inProgress;
+    return noErr;
+}
+
+void fake_udp_stall(int on) { s_udp_stall = on; }
+int fake_udp_writes(int broadcast) { return s_writes[broadcast]; }
+void fake_fail_accept(void) {}
 
 static OSErr dispatch(ParmBlkPtr p, int async)
 {
     TCPiopb *head = (TCPiopb *)p;
-    if (head->csCode == UDPWrite) return udp_write((UDPiopb *)p);
+    if (head->csCode == UDPWrite) return udp_write((UDPiopb *)p, async);
     return control(p, async);
 }
 
@@ -359,6 +433,7 @@ size_t fake_unread(int c) { return s_tcp[c].rxlen; }
 void fake_advance(void)
 {
     int i;
+    if (!s_udp_stall) udpw_complete();
     for (i = 0; i < NSTREAM; i++) {
         Stream *s = &s_tcp[i];
         if (!s->used) continue;

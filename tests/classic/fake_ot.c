@@ -26,7 +26,7 @@ struct FakeEP {
     int           nseg, armed;
     unsigned char tx[TXCAP];
     size_t        txlen, seen;
-    int           orderly, aborts, peer_released;
+    int           orderly, aborts, peer_released, accepting;
     long          window;
     int           flow_blocked, godata_inline;
     int           pend;      /* T_CONNECT / T_DISCONNECT / T_ORDREL bits */
@@ -40,7 +40,8 @@ typedef struct { int port; size_t len; InetHost ip; unsigned char d[1600]; } Dgr
 static struct FakeEP s_ep[NEP];
 static Dgram         s_q[NUDP];
 static int           s_nq;
-static int           s_no_orderly;
+static int           s_no_orderly, s_fail_accept;
+static EndpointRef   s_listener;
 static int           s_cfg_tcp, s_cfg_udp, s_cfg_listen;
 
 static void notify(EndpointRef ep, OTEventCode code)
@@ -138,7 +139,7 @@ OTResult OTLook(EndpointRef ep)
 
 static void reset_conn(EndpointRef ep)
 {
-    ep->connected = ep->connecting = 0;
+    ep->connected = ep->connecting = ep->accepting = 0;
     ep->nseg = 0;
     ep->pend = 0;
 }
@@ -191,7 +192,9 @@ OSStatus OTAccept(EndpointRef listener, EndpointRef data, TCall *call)
     data->txlen = data->seen = 0;
     data->orderly = data->aborts = data->peer_released = 0;
     data->window = -1;
-    data->connected = 1;
+    data->connected = 0;
+    data->accepting = 1;
+    s_listener = listener;
     data->remote = (InetHost)call->sequence;
     {
         int i;
@@ -330,6 +333,10 @@ int OTAtomicClearBit(UInt8 *b, unsigned long bit)
     *b &= (UInt8)~(1u << bit);
     return was;
 }
+int OTAtomicTestBit(UInt8 *b, unsigned long bit)
+{
+    return (*b >> bit) & 1;
+}
 
 /* ---- script ---- */
 
@@ -455,6 +462,13 @@ void fake_set_window(int c, long bytes)
     EndpointRef ep = conn(c);
     ep->window = bytes;
 }
+OTResult OTGetEndpointState(EndpointRef ep)
+{
+    return ep->connected ? T_DATAXFER : T_IDLE;
+}
+void fake_fail_accept(void) { s_fail_accept = 1; }
+void fake_udp_stall(int on) { (void)on; }
+int fake_udp_writes(int broadcast) { (void)broadcast; return 0; }
 int fake_closed_orderly(int c) { return conn_any(c)->orderly; }
 int fake_aborted(int c) { return conn_any(c)->aborts; }
 void fake_no_orderly_release(void) { s_no_orderly = 1; }
@@ -477,6 +491,17 @@ void fake_advance(void)
     for (i = 0; i < NEP; i++) {
         EndpointRef ep = &s_ep[i];
         if (!ep->dead) ep->seen = ep->txlen;
+        if (ep->used && ep->accepting) {
+            ep->accepting = 0;
+            if (s_fail_accept) {
+                s_fail_accept = 0;
+                s_listener->notify(s_listener->ctx, T_ACCEPTCOMPLETE, -3155,
+                                   NULL);
+            } else {
+                ep->connected = 1;
+                notify(ep, T_PASSCON);
+            }
+        }
         if (ep->used && ep->flow_blocked && !ep->dead && ep->window != 0) {
             ep->flow_blocked = 0;
             notify(ep, T_GODATA);
