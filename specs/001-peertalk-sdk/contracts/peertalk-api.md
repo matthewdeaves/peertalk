@@ -181,7 +181,8 @@ PT_Status PT_Send(
 ```
 - Sends a message to a specific peer
 - Transport determined by registered type
-- For PT_RELIABLE: chunks automatically if len > buffer size
+- For PT_RELIABLE: chunks automatically if len > buffer size; fails
+  with PT_ERR_NO_ROOM if len > PT_MAX_MESSAGE_SIZE (4096)
 - For PT_FAST: fails with PT_ERR_SEND_FAILED if len > ~1400
 - Returns: PT_OK on success
 

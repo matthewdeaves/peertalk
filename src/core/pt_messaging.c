@@ -121,9 +121,8 @@ static PT_Status send_reliable(PT_Context_Internal *ctx,
     size_t wire;
     unsigned short seq;
 
+    if (len > PT_MAX_MESSAGE_SIZE) return PT_ERR_NO_ROOM;
     if (peer->tx_failed) return PT_ERR_SEND_FAILED;
-
-    if (len > peer->txq_size) return PT_ERR_SEND_FAILED;
     if (len > max_single) chunks = (len + max_chunk - 1) / max_chunk;
     wire = len + chunks * (len > max_single ? PT_TCP_CHUNK_HEADER
                                             : PT_TCP_HEADER_SIZE);
@@ -251,9 +250,8 @@ PT_Status PT_Broadcast(PT_Context *pub_ctx, unsigned char type,
 #define PT_FRAME_OVERSIZE 2   /* it can never fit */
 
 /* Add the chunk at the front of the receive buffer to the message being
-   reassembled, and deliver it when complete.  Returns 0 if the link was
-   dropped. */
-static int append_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
+   reassembled, and deliver it when complete. */
+static void append_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
                         unsigned char msg_type, unsigned short seq,
                         unsigned short total, size_t chunk_payload)
 {
@@ -268,13 +266,14 @@ static int append_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
         peer->reassembly_received++;
         peer->reassembly_timer = ctx->current_time;
     } else {
-        /* The message can never be delivered: say so to both
-           ends rather than lose it quietly. */
+        /* Only a sender with another limit does this.  Report it and
+           drop the one message (its other chunks no longer match): a
+           dropped link would be redialled and sent the same again. */
+        peer->reassembly_total = 0;
+        peer->reassembly_received = 0;
         pt_fire_error(ctx, peer, PT_ERR_NO_ROOM,
-                      "Reassembly buffer too small");
-        pt_handle_peer_disconnect(ctx, peer,
-                                  PT_DISCONNECT_ERROR);
-        return 0;
+                      "Incoming message too large");
+        return;
     }
 
     /* Check if complete (guard >0 prevents false
@@ -297,7 +296,6 @@ static int append_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
         peer->reassembly_total = 0;
         peer->reassembly_received = 0;
     }
-    return 1;
 }
 
 /* Drop a partial message that this chunk does not continue. */
@@ -363,9 +361,7 @@ static int process_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
 
     if (peer->reassembly_total > 0 && seq < total &&
         msg_type == peer->reassembly_type) {
-        if (!append_chunk(ctx, peer, msg_type, seq, total, chunk_payload)) {
-            return PT_FRAME_STOP;
-        }
+        append_chunk(ctx, peer, msg_type, seq, total, chunk_payload);
     }
     return PT_FRAME_CONSUME;
 }

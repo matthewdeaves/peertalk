@@ -149,6 +149,12 @@ void      PT_EnableAutoMesh(PT_Context *ctx, int enable);
 /* Messaging (3)                                                       */
 /* ------------------------------------------------------------------ */
 
+/* The largest reliable message, the same between any two peers: a 4 MB
+   Mac has to be able to receive it. PT_Send and PT_Broadcast refuse a
+   longer one with PT_ERR_NO_ROOM and queue nothing. Fast messages are
+   limited to 1400 bytes. */
+#define PT_MAX_MESSAGE_SIZE 4096
+
 void      PT_RegisterMessage(PT_Context *ctx, unsigned char type,
                              PT_Transport transport);
 

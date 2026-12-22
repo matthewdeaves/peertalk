@@ -396,12 +396,11 @@ exchange.
   Performa 6400 (Open Transport).
 - **SC-004**: The SDK operates with zero memory allocation
   after initialization on all platforms, verified by test.
-- **SC-005**: Reliable messages up to 64 KB are delivered
-  complete and in order on platforms with sufficient memory.
-  The maximum message size is limited by the receiver's
-  reassembly buffer, which scales with available RAM (4 KB on
-  a 4 MB Mac, 64 KB on 8+ MB systems). Messages exceeding the
-  receiver's buffer are discarded and the error callback fires.
+- **SC-005**: Reliable messages up to PT_MAX_MESSAGE_SIZE
+  (4 KB) are delivered complete and in order between any two
+  peers. A longer one is refused by PT_Send with
+  PT_ERR_NO_ROOM. One limit for every platform, so that what a
+  sender may send every receiver, a 4 MB Mac included, can take.
 - **SC-006**: Fast messages at 30-60 Hz are delivered with
   under 16ms average latency on a local LAN, suitable for
   real-time game position updates.

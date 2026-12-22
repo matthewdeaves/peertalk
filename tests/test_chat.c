@@ -20,19 +20,14 @@ static int g_msgs_received = 0;
 static int g_integrity_ok = 1;
 static PT_Peer *g_peer = NULL;
 
-/* Test messages of increasing sizes */
-#ifdef PT_PLATFORM_POSIX
+/* Test messages of increasing sizes, up to the limit */
 static const size_t test_sizes[] = {
-    10, 100, 500, 1000, 2000, 4000, 8000, 16000, 32000, 65000
-};
-#define NUM_TEST_SIZES 10
-#else
-/* Classic Mac: limited reassembly buffer, no malloc after init */
-static const size_t test_sizes[] = {
-    10, 100, 500, 1000, 2000, 4000
+    10, 100, 500, 1000, 2000, PT_MAX_MESSAGE_SIZE
 };
 #define NUM_TEST_SIZES 6
-#define CHAT_SEND_BUF_SIZE 4096
+#ifndef PT_PLATFORM_POSIX
+/* Classic Mac: no malloc after init */
+#define CHAT_SEND_BUF_SIZE PT_MAX_MESSAGE_SIZE
 #endif
 
 static int g_size_index = 0;

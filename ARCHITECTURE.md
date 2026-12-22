@@ -278,7 +278,7 @@ graph LR
         subgraph peer0 ["Per-Peer Buffers (x N)"]
             tr["tcp_recv<br/><i>4,100 - 8,192</i>"]
             ts["tcp_send<br/><i>1,024 - 4,096</i>"]
-            rb["reassembly<br/><i>4,096 - 65,536</i>"]
+            rb["reassembly<br/><i>4,096</i>"]
             tq["send queue<br/><i>5,632 - 74,752</i>"]
             md["metadata<br/><i>128</i>"]
         end

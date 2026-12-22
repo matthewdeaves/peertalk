@@ -59,13 +59,14 @@
 #define PT_DEFAULT_MAX_PEERS    32
 #define PT_DEFAULT_TCP_RECV     8192
 #define PT_DEFAULT_TCP_SEND     4096
-#define PT_DEFAULT_REASSEMBLY   65536
+#define PT_DEFAULT_BACKLOG      65536 /* sizes the send queue */
 
 /* Global overhead for memory sizing */
 #define PT_GLOBAL_OVERHEAD      1024
 /* Per-peer queue of framed reliable bytes the transport has not taken yet.
-   Holds at least one message as large as the reassembly buffer. */
-#define PT_TXQ_SIZE(reasm)      ((reasm) + (reasm) / 8 + 1024)
+   Holds at least one message of PT_MAX_MESSAGE_SIZE with its chunk
+   headers, so the backlog passed here must not be smaller than that. */
+#define PT_TXQ_SIZE(backlog)    ((backlog) + (backlog) / 8 + 1024)
 #define PT_MAC_MAX_PEERS        7     /* 8 players */
 #define PT_MAX_IFACES           8     /* POSIX: local interfaces tracked */
 #define PT_PEER_METADATA        128

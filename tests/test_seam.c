@@ -1086,7 +1086,8 @@ static void test_chunk_total_one(void)
 }
 
 /* A chunk whose offset+payload exceeds the reassembly buffer must fire
-   PT_ERR_NO_ROOM and abort reassembly -- never overrun the buffer. */
+   PT_ERR_NO_ROOM and drop that message only -- never overrun the buffer,
+   and never drop the link (the app would redial and be sent it again). */
 static void test_chunk_oversize_rejected(void)
 {
     static const unsigned char C0[12] = {
@@ -1111,8 +1112,43 @@ static void test_chunk_oversize_rejected(void)
     CHECK(g_last_error == PT_ERR_NO_ROOM, "error code is NO_ROOM");
     CHECK(g_messages == 0, "no message delivered");
     CHECK(p->reassembly_total == 0, "reassembly aborted");
+    CHECK(p->state == PT_PEER_CONNECTED, "link kept");
 
     p->reassembly_buf_size = saved_size;
+    stage_bytes(p, MSG_HI, sizeof(MSG_HI));
+    pt_messaging_process_tcp_data(g_ctx, p);
+    CHECK(g_messages == 1, "the next message still arrives");
+}
+
+/* One size limit for every peer: what PT_Send takes, any peer can receive. */
+static void test_message_size_limit(void)
+{
+    static unsigned char big[PT_MAX_MESSAGE_SIZE + 1];
+    PT_Peer_Internal *p;
+    PT_PlatformOps *saved;
+    int i;
+
+    printf("[message_size_limit]\n");
+    saved = install_mock_ops();
+    reset_all_peers();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    g_ctx->peer_count = 1;
+    g_ctx->message_types[MSG_TYPE] = PT_RELIABLE;
+    reset_recorders();
+
+    CHECK(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, big,
+                  PT_MAX_MESSAGE_SIZE + 1) == PT_ERR_NO_ROOM,
+          "one byte too many is refused");
+    CHECK(g_tcp_sends == 0 && p->txq_len == 0, "nothing queued");
+    CHECK(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, big,
+                  PT_MAX_MESSAGE_SIZE) == PT_OK, "the limit itself is sent");
+    for (i = 0; i < g_ctx->max_peers; i++)
+        if (g_ctx->peers[i].reassembly_buf_size != PT_MAX_MESSAGE_SIZE) break;
+    CHECK(i == g_ctx->max_peers, "every peer can take exactly that");
+    CHECK(p->state == PT_PEER_CONNECTED, "link unaffected");
+
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
 }
 
 /* Chunk reassembly must accept only the next expected chunk of the SAME
@@ -2946,6 +2982,7 @@ int main(void)
     test_chunk_last_full_stride();
     test_chunk_total_one();
     test_chunk_oversize_rejected();
+    test_message_size_limit();
     test_chunk_forged_total();
     test_chunk_duplicate();
     test_chunk_out_of_order();

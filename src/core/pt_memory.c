@@ -48,13 +48,13 @@ void pt_platform_peer_clear(PT_PlatformPeer *p)
 }
 
 static size_t pt_memory_calculate_size(int max_peers, size_t tcp_recv,
-                                       size_t tcp_send, size_t reassembly)
+                                       size_t tcp_send, size_t backlog)
 {
     size_t per_peer;
     size_t peers_array;
 
-    per_peer = PT_PEER_METADATA + tcp_recv + tcp_send + reassembly +
-               PT_TXQ_SIZE(reassembly);
+    per_peer = PT_PEER_METADATA + tcp_recv + tcp_send + PT_MAX_MESSAGE_SIZE +
+               PT_TXQ_SIZE(backlog);
     peers_array = (size_t)max_peers * sizeof(PT_Peer_Internal);
     return PT_GLOBAL_OVERHEAD + peers_array + ((size_t)max_peers * per_peer);
 }
@@ -88,7 +88,7 @@ static void mac_size_from_memory(long avail,
                                  int *out_max_peers,
                                  size_t *out_tcp_recv,
                                  size_t *out_tcp_send,
-                                 size_t *out_reassembly)
+                                 size_t *out_backlog)
 {
     size_t per_peer;
     long budget;
@@ -97,12 +97,12 @@ static void mac_size_from_memory(long avail,
         /* 8 MB+ free: generous sizing */
         *out_tcp_recv = 8192;
         *out_tcp_send = 4096;
-        *out_reassembly = 65536;
+        *out_backlog = 65536;
     } else if (avail >= 2L * 1024L * 1024L) {
         /* 2-8 MB free: medium sizing */
         *out_tcp_recv = 4100;
         *out_tcp_send = 2048;
-        *out_reassembly = 16384;
+        *out_backlog = 16384;
     } else {
         /* < 2 MB free: conservative sizing.
          * tcp_recv must be >= 4100 to hold a complete chunk frame from
@@ -110,7 +110,7 @@ static void mac_size_from_memory(long avail,
          * Without this, chunked messages from POSIX peers time out. (R21) */
         *out_tcp_recv = 4100;
         *out_tcp_send = 1024;
-        *out_reassembly = 4096;
+        *out_backlog = 4096;
     }
 
     /* Subtract fixed platform overhead from available budget */
@@ -120,8 +120,8 @@ static void mac_size_from_memory(long avail,
     /* Include platform per-peer overhead in the per-peer cost */
     per_peer = sizeof(PT_Peer_Internal) + PT_PEER_METADATA +
                *out_tcp_recv + *out_tcp_send +
-               PT_MAC_PEER_HEADROOM + *out_reassembly +
-               PT_TXQ_SIZE(*out_reassembly) +
+               PT_MAC_PEER_HEADROOM + PT_MAX_MESSAGE_SIZE +
+               PT_TXQ_SIZE(*out_backlog) +
                PT_PLATFORM_PER_PEER_OVERHEAD;
 
     *out_max_peers = (int)(((size_t)budget - PT_GLOBAL_OVERHEAD) / per_peer);
@@ -134,7 +134,7 @@ static void mac_size_from_memory(long avail,
 
 int pt_memory_allocate(PT_Context_Internal *ctx,
                        int max_peers, size_t tcp_recv,
-                       size_t tcp_send, size_t reassembly)
+                       size_t tcp_send, size_t backlog)
 {
     size_t total;
     unsigned char *block;
@@ -151,16 +151,16 @@ int pt_memory_allocate(PT_Context_Internal *ctx,
         long avail = (free_mem * 3) / 4; /* use 75% conservatively */
         CLOG_INFO("FreeMem() = %ld, using %ld for PeerTalk", free_mem, avail);
         mac_size_from_memory(avail, &max_peers, &tcp_recv,
-                             &tcp_send, &reassembly);
+                             &tcp_send, &backlog);
         CLOG_INFO("Mac sizing: %d peers, tcp_recv=%lu, tcp_send=%lu, "
-                  "reassembly=%lu",
+                  "backlog=%lu",
                   max_peers, (unsigned long)tcp_recv,
-                  (unsigned long)tcp_send, (unsigned long)reassembly);
+                  (unsigned long)tcp_send, (unsigned long)backlog);
     }
 #endif
 
     total = pt_memory_calculate_size(max_peers, tcp_recv, tcp_send,
-                                     reassembly);
+                                     backlog);
 
     block = (unsigned char *)pt_sys_alloc(total);
     if (!block) {
@@ -191,14 +191,14 @@ int pt_memory_allocate(PT_Context_Internal *ctx,
         ptr += tcp_send;
 
         ctx->peers[i].reassembly_buf = ptr;
-        ctx->peers[i].reassembly_buf_size = reassembly;
+        ctx->peers[i].reassembly_buf_size = PT_MAX_MESSAGE_SIZE;
         ctx->peers[i].reassembly_total = 0;
         ctx->peers[i].reassembly_received = 0;
-        ptr += reassembly;
+        ptr += PT_MAX_MESSAGE_SIZE;
 
         ctx->peers[i].txq = ptr;
-        ctx->peers[i].txq_size = PT_TXQ_SIZE(reassembly);
-        ptr += PT_TXQ_SIZE(reassembly);
+        ctx->peers[i].txq_size = PT_TXQ_SIZE(backlog);
+        ptr += PT_TXQ_SIZE(backlog);
 
         /* Skip metadata padding */
         ptr += PT_PEER_METADATA;

@@ -74,6 +74,8 @@ for a moment after a disconnect before shutting down.
 - **Messages** — register a message type as `PT_RELIABLE` (TCP, ordered — game
   events, chat) or `PT_FAST` (UDP — positions, anything you'd rather drop than
   wait for), then `PT_Send` to one peer or `PT_Broadcast` to all.
+  A reliable message may be up to `PT_MAX_MESSAGE_SIZE` (4096 bytes), a fast
+  one up to 1400, between any two peers.
 
 Peer identity is deterministic: peers are ranked by IP address, so every
 machine independently agrees on who is "player 0" — no host, no negotiation.

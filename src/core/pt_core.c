@@ -524,7 +524,7 @@ PT_Status PT_Init(PT_Context **out_ctx, const char *name)
     /* Allocate memory (Classic Mac overrides sizes via FreeMem) */
     if (pt_memory_allocate(ctx, PT_DEFAULT_MAX_PEERS,
                            PT_DEFAULT_TCP_RECV, PT_DEFAULT_TCP_SEND,
-                           PT_DEFAULT_REASSEMBLY) != 0) {
+                           PT_DEFAULT_BACKLOG) != 0) {
         pt_sys_free(ctx);
         return PT_ERR_INIT;
     }
