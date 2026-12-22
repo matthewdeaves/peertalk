@@ -485,6 +485,137 @@ static EndpointRef create_udp_endpoint(OTNotifyUPP notifyUPP,
 
 /* ------------------------------------------------------------------ */
 /* PT_PlatformOps implementation                                       */
+static int create_upps(void)
+{
+    g_ot.listener_upp = NewOTNotifyUPP(listener_notifier);
+    g_ot.tcp_upp = NewOTNotifyUPP(tcp_notifier);
+    g_ot.udp_upp = NewOTNotifyUPP(udp_notifier);
+    return g_ot.listener_upp && g_ot.tcp_upp && g_ot.udp_upp;
+}
+
+/* The tilisten endpoint, bound and switched to async: 1 if it is ready.
+   init_cleanup closes it if it is not. */
+static int open_listener(void)
+{
+    OSStatus err;
+    InetAddress addr;
+    TBind req;
+
+    /* Create listener endpoint with tilisten,tcp */
+    {
+        OTConfigurationRef lconfig = OTCreateConfiguration("tilisten,tcp");
+        if (!lconfig) {
+            CLOG_ERR("Failed to create listener config");
+            return 0;
+        }
+        g_ot.listener_ep = OTOpenEndpoint(lconfig, 0, NULL, &err);
+    }
+    if (err != kOTNoError || g_ot.listener_ep == kOTInvalidEndpointRef) {
+        CLOG_ERR("Failed to create listener endpoint: %d", (int)err);
+        return 0;
+    }
+
+    /* Bind listener synchronously before switching to async mode.
+       OTBind must complete before the endpoint can accept connections. */
+    OTInitInetAddress(&addr, PT_TCP_PORT, 0);
+    req.addr.maxlen = sizeof(addr);
+    req.addr.len = sizeof(addr);
+    req.addr.buf = (unsigned char *)&addr;
+    req.qlen = OT_TCP_QLEN;
+
+    err = OTBind(g_ot.listener_ep, &req, NULL);
+    if (err != kOTNoError) {
+        CLOG_ERR("Failed to bind listener: %d", (int)err);
+        OTCloseProvider(g_ot.listener_ep);
+        g_ot.listener_ep = kOTInvalidEndpointRef;
+        return 0;
+    }
+
+    /* Now switch to async for runtime event handling */
+    err = OTInstallNotifier(g_ot.listener_ep, g_ot.listener_upp, &g_ot);
+    if (err != kOTNoError) {
+        CLOG_ERR("Failed to install listener notifier: %d", (int)err);
+        OTCloseProvider(g_ot.listener_ep);
+        g_ot.listener_ep = kOTInvalidEndpointRef;
+        return 0;
+    }
+    OTSetAsynchronous(g_ot.listener_ep);
+    OTSetNonBlocking(g_ot.listener_ep);
+    return 1;
+}
+
+/* The data endpoints: one per peer and a spare so a restarted peer can get
+   back in.  Returns how many opened; *wanted says how many were asked for.
+   Each is bound synchronously inside create_tcp_endpoint. */
+static int open_tcp_pool(const PT_Context_Internal *ctx, int *wanted)
+{
+    int i;
+    int count = ctx->max_peers + 1;
+
+    if (count > OT_MAX_ENDPOINTS) count = OT_MAX_ENDPOINTS;
+    *wanted = count;
+    for (i = 0; i < count; i++) {
+        g_ot.tcp_eps[i].ep = create_tcp_endpoint(
+            g_ot.tcp_upp, &g_ot.tcp_eps[i]);
+        if (g_ot.tcp_eps[i].ep == kOTInvalidEndpointRef) break;
+
+        g_ot.tcp_eps[i].state = EP_FREE;
+        g_ot.tcp_eps[i].owner = NULL;
+    }
+    return i;
+}
+
+static void close_endpoint(EndpointRef *ep)
+{
+    if (*ep != kOTInvalidEndpointRef) {
+        OTCloseProvider(*ep);
+        *ep = kOTInvalidEndpointRef;
+    }
+}
+
+static void dispose_upp(OTNotifyUPP *upp)
+{
+    if (*upp) {
+        DisposeOTNotifyUPP(*upp);
+        *upp = NULL;
+    }
+}
+
+/* Undo a failed ot_init, however far it got. */
+static void init_cleanup(void)
+{
+    int i;
+
+    close_endpoint(&g_ot.message_udp.ep);
+    close_endpoint(&g_ot.discovery_udp.ep);
+    for (i = 0; i < OT_MAX_ENDPOINTS; i++) {
+        close_endpoint(&g_ot.tcp_eps[i].ep);
+    }
+    close_endpoint(&g_ot.listener_ep);
+    dispose_upp(&g_ot.listener_upp);
+    dispose_upp(&g_ot.tcp_upp);
+    dispose_upp(&g_ot.udp_upp);
+    CloseOpenTransport();
+}
+
+/* The discovery (7353) and message (7355) endpoints: 1 if both opened. */
+static int open_udp_endpoints(void)
+{
+    g_ot.discovery_udp.ep = create_udp_endpoint(
+        g_ot.udp_upp, &g_ot.discovery_udp, PT_DISCOVERY_PORT);
+    if (g_ot.discovery_udp.ep == kOTInvalidEndpointRef) {
+        CLOG_ERR("Failed to create discovery UDP endpoint");
+        return 0;
+    }
+    g_ot.message_udp.ep = create_udp_endpoint(
+        g_ot.udp_upp, &g_ot.message_udp, PT_UDP_MSG_PORT);
+    if (g_ot.message_udp.ep == kOTInvalidEndpointRef) {
+        CLOG_ERR("Failed to create message UDP endpoint");
+        return 0;
+    }
+    return 1;
+}
+
 /* ------------------------------------------------------------------ */
 
 static PT_Status ot_init(PT_Context_Internal *ctx)
@@ -493,11 +624,6 @@ static PT_Status ot_init(PT_Context_Internal *ctx)
     int i;
     int count;
     InetInterfaceInfo info;
-    InetAddress addr;
-    TBind req;
-    OTNotifyUPP listener_upp;
-    OTNotifyUPP tcp_upp;
-    OTNotifyUPP udp_upp;
 
     memset(&g_ot, 0, sizeof(g_ot));
 
@@ -526,93 +652,20 @@ static PT_Status ot_init(PT_Context_Internal *ctx)
     g_ot.local_ip = info.fAddress;
     ctx->local_ip = (unsigned long)g_ot.local_ip;
 
-    /* Create UPPs and store for later disposal */
-    listener_upp = NewOTNotifyUPP(listener_notifier);
-    tcp_upp = NewOTNotifyUPP(tcp_notifier);
-    udp_upp = NewOTNotifyUPP(udp_notifier);
-    if (!listener_upp || !tcp_upp || !udp_upp) {
+    if (!create_upps()) {
         CLOG_ERR("Failed to create OT UPPs (OOM)");
-        goto fail_upps;
+        goto fail;
     }
-    g_ot.listener_upp = listener_upp;
-    g_ot.tcp_upp = tcp_upp;
-    g_ot.udp_upp = udp_upp;
+    if (!open_listener()) goto fail;
 
-    /* Create listener endpoint with tilisten,tcp */
-    {
-        OTConfigurationRef lconfig = OTCreateConfiguration("tilisten,tcp");
-        if (!lconfig) {
-            CLOG_ERR("Failed to create listener config");
-            goto fail_upps;
-        }
-        g_ot.listener_ep = OTOpenEndpoint(lconfig, 0, NULL, &err);
-    }
-    if (err != kOTNoError || g_ot.listener_ep == kOTInvalidEndpointRef) {
-        CLOG_ERR("Failed to create listener endpoint: %d", (int)err);
-        goto fail_upps;
-    }
-
-    /* Bind listener synchronously before switching to async mode.
-       OTBind must complete before the endpoint can accept connections. */
-    OTInitInetAddress(&addr, PT_TCP_PORT, 0);
-    req.addr.maxlen = sizeof(addr);
-    req.addr.len = sizeof(addr);
-    req.addr.buf = (unsigned char *)&addr;
-    req.qlen = OT_TCP_QLEN;
-
-    err = OTBind(g_ot.listener_ep, &req, NULL);
-    if (err != kOTNoError) {
-        CLOG_ERR("Failed to bind listener: %d", (int)err);
-        OTCloseProvider(g_ot.listener_ep);
-        g_ot.listener_ep = kOTInvalidEndpointRef;
-        goto fail_upps;
-    }
-
-    /* Now switch to async for runtime event handling */
-    err = OTInstallNotifier(g_ot.listener_ep, listener_upp, &g_ot);
-    if (err != kOTNoError) {
-        CLOG_ERR("Failed to install listener notifier: %d", (int)err);
-        OTCloseProvider(g_ot.listener_ep);
-        g_ot.listener_ep = kOTInvalidEndpointRef;
-        goto fail_upps;
-    }
-    OTSetAsynchronous(g_ot.listener_ep);
-    OTSetNonBlocking(g_ot.listener_ep);
-
-    /* Create TCP endpoint pool for data transfer: one per peer and a
-       spare so a restarted peer can get back in.
-       Each endpoint is bound synchronously inside create_tcp_endpoint. */
-    count = ctx->max_peers + 1;
-    if (count > OT_MAX_ENDPOINTS) count = OT_MAX_ENDPOINTS;
-    for (i = 0; i < count; i++) {
-        g_ot.tcp_eps[i].ep = create_tcp_endpoint(
-            tcp_upp, &g_ot.tcp_eps[i]);
-        if (g_ot.tcp_eps[i].ep == kOTInvalidEndpointRef) break;
-
-        g_ot.tcp_eps[i].state = EP_FREE;
-        g_ot.tcp_eps[i].owner = NULL;
-    }
+    i = open_tcp_pool(ctx, &count);
     if (i == 0) {
         CLOG_ERR("No TCP endpoints");
-        goto fail_tcp;
+        goto fail;
     }
     if (i < count) CLOG_WARN("Only %d of %d TCP endpoints", i, count);
 
-    /* Create UDP discovery endpoint (port 7353) */
-    g_ot.discovery_udp.ep = create_udp_endpoint(
-        udp_upp, &g_ot.discovery_udp, PT_DISCOVERY_PORT);
-    if (g_ot.discovery_udp.ep == kOTInvalidEndpointRef) {
-        CLOG_ERR("Failed to create discovery UDP endpoint");
-        goto fail_tcp;
-    }
-
-    /* Create UDP message endpoint (port 7355) */
-    g_ot.message_udp.ep = create_udp_endpoint(
-        udp_upp, &g_ot.message_udp, PT_UDP_MSG_PORT);
-    if (g_ot.message_udp.ep == kOTInvalidEndpointRef) {
-        CLOG_ERR("Failed to create message UDP endpoint");
-        goto fail_disc_udp;
-    }
+    if (!open_udp_endpoints()) goto fail;
 
     ctx->platform_state = &g_ot;
 
@@ -624,34 +677,8 @@ static PT_Status ot_init(PT_Context_Internal *ctx)
 
     return PT_OK;
 
-fail_disc_udp:
-    OTCloseProvider(g_ot.discovery_udp.ep);
-    g_ot.discovery_udp.ep = kOTInvalidEndpointRef;
-fail_tcp:
-    for (i = 0; i < OT_MAX_ENDPOINTS; i++) {
-        if (g_ot.tcp_eps[i].ep != kOTInvalidEndpointRef) {
-            OTCloseProvider(g_ot.tcp_eps[i].ep);
-            g_ot.tcp_eps[i].ep = kOTInvalidEndpointRef;
-        }
-    }
-    if (g_ot.listener_ep != kOTInvalidEndpointRef) {
-        OTCloseProvider(g_ot.listener_ep);
-        g_ot.listener_ep = kOTInvalidEndpointRef;
-    }
-fail_upps:
-    if (g_ot.listener_upp) {
-        DisposeOTNotifyUPP(g_ot.listener_upp);
-        g_ot.listener_upp = NULL;
-    }
-    if (g_ot.tcp_upp) {
-        DisposeOTNotifyUPP(g_ot.tcp_upp);
-        g_ot.tcp_upp = NULL;
-    }
-    if (g_ot.udp_upp) {
-        DisposeOTNotifyUPP(g_ot.udp_upp);
-        g_ot.udp_upp = NULL;
-    }
-    CloseOpenTransport();
+fail:
+    init_cleanup();
     return PT_ERR_INIT;
 }
 
@@ -1088,12 +1115,109 @@ static void ot_round_start(PT_Context_Internal *ctx)
     poll_udp(ctx, &g_ot.message_udp, 0);
 }
 
+/* A dial has been confirmed: the CONNECTED event.  Any other indication
+   taken in the same pass is put back for the next round. */
+static void connected_event(OTEndpointSlot *slot, int had_discon,
+                            int had_ordrel, PT_Event *out)
+{
+    OTResult res = OTRcvConnect(slot->ep, NULL);
+
+    out->type = PT_EVT_CONNECTED;
+    out->peer = slot->owner;
+    if (res == kOTNoError && slot->owner) {
+        slot->state = EP_CONNECTED;
+        out->ok = 1;
+        /* Look for data next round: it may have come with (or
+           ahead of) the confirmation, and so may a close. */
+        OTAtomicSetBit((UInt8 *)&slot->flags, EVT_BIT_DATA);
+        if (had_discon) {
+            OTAtomicSetBit((UInt8 *)&slot->flags,
+                           EVT_BIT_DISCONNECT);
+        }
+        if (had_ordrel) {
+            OTAtomicSetBit((UInt8 *)&slot->flags, EVT_BIT_ORDREL);
+        }
+    } else {
+        /* core's pt_complete_connect(ok=0) calls ot_tcp_disconnect,
+           which drains + OTSndDisconnect + resets the endpoint. */
+        out->ok = 0;
+    }
+}
+
+/* A connected endpoint is closing: fill in the DATA or CLOSED event.
+   Drain the final bytes (incl. a buffered goodbye) into the peer buffer,
+   consume the OT indication, then report CLOSED.  Core's
+   pt_drain_disconnect parses the buffer (QUIT) or fires ERROR.  If they do
+   not all fit, deliver DATA and close next round. */
+static void closed_event(OTEndpointSlot *slot, int had_discon, PT_Event *out)
+{
+    int left;
+    size_t got;
+    PT_Peer_Internal *peer = slot->owner;
+
+    got = ot_recv_into_peer(slot, peer, &left);
+    out->peer = peer;
+    if (left && got > 0) {
+        OTAtomicSetBit((UInt8 *)&slot->flags, had_discon ?
+                       EVT_BIT_DISCONNECT : EVT_BIT_ORDREL);
+        out->type = PT_EVT_DATA;
+        return;
+    }
+    if (had_discon) {
+        OTRcvDisconnect(slot->ep, NULL);
+    } else {
+        OTRcvOrderlyDisconnect(slot->ep);
+        slot->got_release = 1;
+        if (OTSndOrderlyDisconnect(slot->ep) == kOTNoError) {
+            slot->sent_release = 1;
+        }
+    }
+    out->type = PT_EVT_CLOSED;
+}
+
+/* Data is waiting: 1 with a DATA event if any could be taken. */
+static int data_event(OTEndpointSlot *slot, PT_Event *out)
+{
+    int left;
+    size_t got;
+
+    got = ot_recv_into_peer(slot, slot->owner, &left);
+    if (left) OTAtomicSetBit((UInt8 *)&slot->flags, EVT_BIT_DATA);
+    if (got > 0) {
+        out->type = PT_EVT_DATA;
+        out->peer = slot->owner;
+        return 1;
+    }
+    return 0;
+}
+
+/* What an endpoint with a dial under way has to report. */
+static int dialing_event(OTEndpointSlot *slot, int had_data, int had_discon,
+                         int had_ordrel, int had_connect, PT_Event *out)
+{
+    /* ---- Active connect completion -> CONNECTED event ---- */
+    if (had_connect) {
+        connected_event(slot, had_discon, had_ordrel, out);
+        return 1;
+    }
+    if (had_discon) {
+        /* dial refused */
+        OTRcvDisconnect(slot->ep, NULL);
+        out->type = PT_EVT_CONNECTED;
+        out->peer = slot->owner;
+        out->ok = 0;
+        return 1;
+    }
+    if (had_data) {
+        OTAtomicSetBit((UInt8 *)&slot->flags, EVT_BIT_DATA);
+    }
+    return 0;
+}
+
 /* What one endpoint has to report: 1 with *out filled, else 0. */
 static int ot_slot_event(OTEndpointSlot *slot, PT_Event *out)
 {
     int had_data, had_discon, had_ordrel, had_connect;
-    int left;
-    size_t got;
 
     if (slot->ep == kOTInvalidEndpointRef) return 0;
     /* the flags of an unfinished accept are read by finish_accept */
@@ -1114,91 +1238,18 @@ static int ot_slot_event(OTEndpointSlot *slot, PT_Event *out)
         return 0;
     }
 
-    /* ---- Active connect completion -> CONNECTED event ---- */
-    if (slot->state == EP_CONNECTING && had_connect) {
-        OTResult res = OTRcvConnect(slot->ep, NULL);
-
-        out->type = PT_EVT_CONNECTED;
-        out->peer = slot->owner;
-        if (res == kOTNoError && slot->owner) {
-            slot->state = EP_CONNECTED;
-            out->ok = 1;
-            /* Look for data next round: it may have come with (or
-               ahead of) the confirmation, and so may a close. */
-            OTAtomicSetBit((UInt8 *)&slot->flags, EVT_BIT_DATA);
-            if (had_discon) {
-                OTAtomicSetBit((UInt8 *)&slot->flags,
-                               EVT_BIT_DISCONNECT);
-            }
-            if (had_ordrel) {
-                OTAtomicSetBit((UInt8 *)&slot->flags, EVT_BIT_ORDREL);
-            }
-        } else {
-            /* core's pt_complete_connect(ok=0) calls ot_tcp_disconnect,
-               which drains + OTSndDisconnect + resets the endpoint. */
-            out->ok = 0;
-        }
-        return 1;
-    }
-
     if (slot->state == EP_CONNECTING) {
-        if (had_discon) {
-            /* dial refused */
-            OTRcvDisconnect(slot->ep, NULL);
-            out->type = PT_EVT_CONNECTED;
-            out->peer = slot->owner;
-            out->ok = 0;
-            return 1;
-        }
-        if (had_data) {
-            OTAtomicSetBit((UInt8 *)&slot->flags, EVT_BIT_DATA);
-        }
-        return 0;
+        return dialing_event(slot, had_data, had_discon, had_ordrel,
+                             had_connect, out);
     }
-
     if (slot->state != EP_CONNECTED) return 0;
 
-    /* ---- Disconnect / orderly release -> single CLOSED event ----
-       Drain final bytes (incl. a buffered goodbye) into the peer
-       buffer, consume the OT indication, then report CLOSED.  Core's
-       pt_drain_disconnect parses the buffer (QUIT) or fires ERROR.
-       If they do not all fit, deliver DATA and close next round. */
     if (had_discon || had_ordrel) {
-        PT_Peer_Internal *peer = slot->owner;
-
-        got = ot_recv_into_peer(slot, peer, &left);
-        out->peer = peer;
-        if (left && got > 0) {
-            OTAtomicSetBit((UInt8 *)&slot->flags, had_discon ?
-                           EVT_BIT_DISCONNECT : EVT_BIT_ORDREL);
-            out->type = PT_EVT_DATA;
-            return 1;
-        }
-        if (had_discon) {
-            OTRcvDisconnect(slot->ep, NULL);
-        } else {
-            OTRcvOrderlyDisconnect(slot->ep);
-            slot->got_release = 1;
-            if (OTSndOrderlyDisconnect(slot->ep) == kOTNoError) {
-                slot->sent_release = 1;
-            }
-        }
-        out->type = PT_EVT_CLOSED;
+        closed_event(slot, had_discon, out);
         return 1;
     }
 
-    /* ---- Data available -> DATA event ---- */
-    if (had_data) {
-        got = ot_recv_into_peer(slot, slot->owner, &left);
-        if (left) OTAtomicSetBit((UInt8 *)&slot->flags, EVT_BIT_DATA);
-        if (got > 0) {
-            out->type = PT_EVT_DATA;
-            out->peer = slot->owner;
-            return 1;
-        }
-    }
-
-    return 0;
+    return had_data ? data_event(slot, out) : 0;
 }
 
 /* Event-driven seam: hand core one platform event per call, draining the

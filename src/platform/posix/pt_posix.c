@@ -182,6 +182,40 @@ static unsigned long get_route_ip(void)
     return addr.sin_addr.s_addr;
 }
 
+/* An interface that is up, IPv4 and not the loopback. */
+static int usable_iface(const struct ifaddrs *ifa)
+{
+    return ifa->ifa_addr && ifa->ifa_netmask &&
+           ifa->ifa_addr->sa_family == AF_INET &&
+           (ifa->ifa_flags & IFF_UP) && !(ifa->ifa_flags & IFF_LOOPBACK);
+}
+
+/* Record an interface's address, and its broadcast address unless one on
+   the same subnet is listed already (net[] holds those subnets). */
+static void add_iface(PT_Context_Internal *ctx, const struct ifaddrs *ifa,
+                      in_addr_t ip, in_addr_t *net, int primary)
+{
+    struct sockaddr_in sin;
+    in_addr_t mask;
+    int i;
+
+    if (ctx->own_count >= PT_MAX_IFACES) return;
+    memcpy(&sin, ifa->ifa_netmask, sizeof(sin));
+    mask = sin.sin_addr.s_addr;
+
+    ctx->own_ip[ctx->own_count] = (unsigned long)ip;
+    ctx->own_mask[ctx->own_count] = (unsigned long)mask;
+    ctx->own_count++;
+
+    if (!(ifa->ifa_flags & IFF_BROADCAST)) return;
+    for (i = 0; i < g_posix.bcast_count; i++) {
+        if (net[i] == (ip & mask)) return;
+    }
+    net[g_posix.bcast_count] = ip & mask;
+    if (primary) g_posix.bcast_primary = 1;
+    g_posix.bcast[g_posix.bcast_count++] = ip | ~mask;
+}
+
 /* Record every address this host has and one broadcast address per subnet,
    the default route's first.  Without a default route the first interface
    supplies the local IP. */
@@ -191,7 +225,7 @@ static void scan_interfaces(PT_Context_Internal *ctx)
     struct ifaddrs *ifa;
     unsigned long primary = get_route_ip();
     in_addr_t net[PT_MAX_IFACES];
-    int pass, i;
+    int pass;
 
     ctx->own_count = 0;
     g_posix.bcast_count = 0;
@@ -205,32 +239,13 @@ static void scan_interfaces(PT_Context_Internal *ctx)
     for (pass = 0; pass < 2; pass++) {
         for (ifa = list; ifa; ifa = ifa->ifa_next) {
             struct sockaddr_in sin;
-            in_addr_t ip, mask;
+            in_addr_t ip;
 
-            if (!ifa->ifa_addr || !ifa->ifa_netmask ||
-                ifa->ifa_addr->sa_family != AF_INET) continue;
-            if (!(ifa->ifa_flags & IFF_UP) ||
-                (ifa->ifa_flags & IFF_LOOPBACK)) continue;
-
+            if (!usable_iface(ifa)) continue;
             memcpy(&sin, ifa->ifa_addr, sizeof(sin));
             ip = sin.sin_addr.s_addr;
-            memcpy(&sin, ifa->ifa_netmask, sizeof(sin));
-            mask = sin.sin_addr.s_addr;
             if ((pass == 0) != ((unsigned long)ip == primary)) continue;
-            if (ctx->own_count >= PT_MAX_IFACES) break;
-
-            ctx->own_ip[ctx->own_count] = (unsigned long)ip;
-            ctx->own_mask[ctx->own_count] = (unsigned long)mask;
-            ctx->own_count++;
-
-            if (!(ifa->ifa_flags & IFF_BROADCAST)) continue;
-            for (i = 0; i < g_posix.bcast_count; i++) {
-                if (net[i] == (ip & mask)) break;
-            }
-            if (i < g_posix.bcast_count) continue;
-            net[g_posix.bcast_count] = ip & mask;
-            if (pass == 0) g_posix.bcast_primary = 1;
-            g_posix.bcast[g_posix.bcast_count++] = ip | ~mask;
+            add_iface(ctx, ifa, ip, net, pass == 0);
         }
     }
     if (list) freeifaddrs(list);
@@ -490,6 +505,120 @@ static int fd_held_by_peer(const PT_Context_Internal *ctx, int fd)
     return 0;
 }
 
+static void watch_fd(int fd, fd_set *set, int *maxfd)
+{
+    FD_SET(fd, set);
+    if (fd > *maxfd) *maxfd = fd;
+}
+
+/* Fill the fd sets for this round; returns the highest fd, or -1. */
+static int watch_sockets(const PT_Context_Internal *ctx)
+{
+    int maxfd = -1;
+    int i;
+
+    if (ctx->discovery_listening && g_posix.discovery_fd >= 0) {
+        watch_fd(g_posix.discovery_fd, &g_posix.ev_readfds, &maxfd);
+    }
+    if (g_posix.listening && g_posix.tcp_listen_fd >= 0) {
+        watch_fd(g_posix.tcp_listen_fd, &g_posix.ev_readfds, &maxfd);
+    }
+    if (g_posix.udp_msg_fd >= 0) {
+        watch_fd(g_posix.udp_msg_fd, &g_posix.ev_readfds, &maxfd);
+    }
+    for (i = 0; i < ctx->max_peers; i++) {
+        int fd = ctx->peers[i].platform_peer.tcp_fd;
+        if (!ctx->peers[i].in_use || fd < 0) continue;
+        if (ctx->peers[i].state == PT_PEER_CONNECTED) {
+            watch_fd(fd, &g_posix.ev_readfds, &maxfd);
+        } else if (ctx->peers[i].connect_start > 0) {
+            watch_fd(fd, &g_posix.ev_writefds, &maxfd);
+        }
+    }
+    return maxfd;
+}
+
+/* Discovery datagrams, a bounded number per poll. */
+static void drain_discovery(PT_Context_Internal *ctx)
+{
+    int i;
+
+    if (g_posix.discovery_fd < 0 ||
+        !FD_ISSET(g_posix.discovery_fd, &g_posix.ev_readfds)) return;
+
+    for (i = 0; i < UDP_DRAIN_MAX; i++) {
+        unsigned char buf[PT_DISCOVERY_MAX + 16];
+        struct sockaddr_in from;
+        socklen_t fromlen = sizeof(from);
+        ssize_t n;
+
+        n = recvfrom(g_posix.discovery_fd, buf, sizeof(buf), 0,
+                     (struct sockaddr *)&from, &fromlen);
+        if (n <= 0) break;
+        pt_discovery_receive(ctx, buf, (size_t)n,
+                             from.sin_addr.s_addr);
+    }
+}
+
+/* One inbound TCP connection. */
+static void accept_inbound(PT_Context_Internal *ctx)
+{
+    if (!g_posix.listening || g_posix.tcp_listen_fd < 0 ||
+        !FD_ISSET(g_posix.tcp_listen_fd, &g_posix.ev_readfds)) return;
+
+    struct sockaddr_in from;
+    socklen_t fromlen = sizeof(from);
+    int newfd;
+    int opt = 1;
+
+    newfd = accept(g_posix.tcp_listen_fd,
+                   (struct sockaddr *)&from, &fromlen);
+    if (newfd >= 0 && !fd_fits_select(newfd)) newfd = -1;
+    if (newfd >= 0) {
+        PT_PlatformPeer ppeer;
+        const PT_Peer_Internal *accepted;
+
+        make_nonblocking(newfd);
+        set_nosigpipe(newfd);
+        setsockopt(newfd, IPPROTO_TCP, TCP_NODELAY, &opt, sizeof(opt));
+
+        memset(&ppeer, 0, sizeof(ppeer));
+        ppeer.tcp_fd = newfd;
+
+        accepted = pt_handle_incoming_connection(
+            ctx, from.sin_addr.s_addr, &ppeer);
+
+        /* Verify the fd was adopted by a peer; if not, close it
+           to avoid fd leak when connection is rejected (T069). */
+        if ((!accepted || accepted->platform_peer.tcp_fd != newfd) &&
+            !fd_held_by_peer(ctx, newfd)) {
+            close(newfd);
+        }
+    }
+}
+
+/* UDP message datagrams, a bounded number per poll. */
+static void drain_messages(PT_Context_Internal *ctx)
+{
+    int i;
+
+    if (g_posix.udp_msg_fd < 0 ||
+        !FD_ISSET(g_posix.udp_msg_fd, &g_posix.ev_readfds)) return;
+
+    for (i = 0; i < UDP_DRAIN_MAX; i++) {
+        unsigned char buf[2048];
+        struct sockaddr_in from;
+        socklen_t fromlen = sizeof(from);
+        ssize_t n;
+
+        n = recvfrom(g_posix.udp_msg_fd, buf, sizeof(buf), 0,
+                     (struct sockaddr *)&from, &fromlen);
+        if (n <= 0) break;
+        pt_messaging_process_udp_data(ctx, buf, (size_t)n,
+                                      from.sin_addr.s_addr);
+    }
+}
+
 /* Build fd sets, run one non-blocking select(), and handle everything
    that is NOT a per-peer lifecycle transition inline: discovery and UDP
    datagrams (handed straight to core helpers, no duplicated state) and
@@ -497,39 +626,14 @@ static int fd_held_by_peer(const PT_Context_Internal *ctx, int fd)
    per-peer connect/data/close transitions are left for the iterator. */
 static void posix_select_round(PT_Context_Internal *ctx)
 {
-    int maxfd = -1;
-    int i, ret;
+    int maxfd, ret;
     struct timeval tv;
 
     FD_ZERO(&g_posix.ev_readfds);
     FD_ZERO(&g_posix.ev_writefds);
     g_posix.ev_cursor = 0;
 
-    if (ctx->discovery_listening && g_posix.discovery_fd >= 0) {
-        FD_SET(g_posix.discovery_fd, &g_posix.ev_readfds);
-        if (g_posix.discovery_fd > maxfd) maxfd = g_posix.discovery_fd;
-    }
-    if (g_posix.listening && g_posix.tcp_listen_fd >= 0) {
-        FD_SET(g_posix.tcp_listen_fd, &g_posix.ev_readfds);
-        if (g_posix.tcp_listen_fd > maxfd) maxfd = g_posix.tcp_listen_fd;
-    }
-    if (g_posix.udp_msg_fd >= 0) {
-        FD_SET(g_posix.udp_msg_fd, &g_posix.ev_readfds);
-        if (g_posix.udp_msg_fd > maxfd) maxfd = g_posix.udp_msg_fd;
-    }
-    for (i = 0; i < ctx->max_peers; i++) {
-        int fd = ctx->peers[i].platform_peer.tcp_fd;
-        if (ctx->peers[i].in_use && fd >= 0) {
-            if (ctx->peers[i].state == PT_PEER_CONNECTED) {
-                FD_SET(fd, &g_posix.ev_readfds);
-                if (fd > maxfd) maxfd = fd;
-            } else if (ctx->peers[i].connect_start > 0) {
-                FD_SET(fd, &g_posix.ev_writefds);
-                if (fd > maxfd) maxfd = fd;
-            }
-        }
-    }
-
+    maxfd = watch_sockets(ctx);
     if (maxfd < 0) return;
 
     tv.tv_sec = 0;
@@ -542,73 +646,9 @@ static void posix_select_round(PT_Context_Internal *ctx)
         return;
     }
 
-    /* Discovery datagrams, a bounded number per poll */
-    if (g_posix.discovery_fd >= 0 &&
-        FD_ISSET(g_posix.discovery_fd, &g_posix.ev_readfds)) {
-        for (i = 0; i < UDP_DRAIN_MAX; i++) {
-            unsigned char buf[PT_DISCOVERY_MAX + 16];
-            struct sockaddr_in from;
-            socklen_t fromlen = sizeof(from);
-            ssize_t n;
-
-            n = recvfrom(g_posix.discovery_fd, buf, sizeof(buf), 0,
-                         (struct sockaddr *)&from, &fromlen);
-            if (n <= 0) break;
-            pt_discovery_receive(ctx, buf, (size_t)n,
-                                 from.sin_addr.s_addr);
-        }
-    }
-
-    /* Inbound TCP connection */
-    if (g_posix.listening && g_posix.tcp_listen_fd >= 0 &&
-        FD_ISSET(g_posix.tcp_listen_fd, &g_posix.ev_readfds)) {
-        struct sockaddr_in from;
-        socklen_t fromlen = sizeof(from);
-        int newfd;
-        int opt = 1;
-
-        newfd = accept(g_posix.tcp_listen_fd,
-                       (struct sockaddr *)&from, &fromlen);
-        if (newfd >= 0 && !fd_fits_select(newfd)) newfd = -1;
-        if (newfd >= 0) {
-            PT_PlatformPeer ppeer;
-            const PT_Peer_Internal *accepted;
-
-            make_nonblocking(newfd);
-            set_nosigpipe(newfd);
-            setsockopt(newfd, IPPROTO_TCP, TCP_NODELAY, &opt, sizeof(opt));
-
-            memset(&ppeer, 0, sizeof(ppeer));
-            ppeer.tcp_fd = newfd;
-
-            accepted = pt_handle_incoming_connection(
-                ctx, from.sin_addr.s_addr, &ppeer);
-
-            /* Verify the fd was adopted by a peer; if not, close it
-               to avoid fd leak when connection is rejected (T069). */
-            if ((!accepted || accepted->platform_peer.tcp_fd != newfd) &&
-                !fd_held_by_peer(ctx, newfd)) {
-                close(newfd);
-            }
-        }
-    }
-
-    /* UDP message datagrams, likewise */
-    if (g_posix.udp_msg_fd >= 0 &&
-        FD_ISSET(g_posix.udp_msg_fd, &g_posix.ev_readfds)) {
-        for (i = 0; i < UDP_DRAIN_MAX; i++) {
-            unsigned char buf[2048];
-            struct sockaddr_in from;
-            socklen_t fromlen = sizeof(from);
-            ssize_t n;
-
-            n = recvfrom(g_posix.udp_msg_fd, buf, sizeof(buf), 0,
-                         (struct sockaddr *)&from, &fromlen);
-            if (n <= 0) break;
-            pt_messaging_process_udp_data(ctx, buf, (size_t)n,
-                                          from.sin_addr.s_addr);
-        }
-    }
+    drain_discovery(ctx);
+    accept_inbound(ctx);
+    drain_messages(ctx);
 }
 
 /* Event iterator: on the first call of a round, run the select() and

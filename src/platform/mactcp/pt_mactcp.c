@@ -364,6 +364,108 @@ static void issue_udp_read(UDPStreamSlot *us, short driverRef)
 
 /* ------------------------------------------------------------------ */
 /* PT_PlatformOps implementation                                       */
+/* The stream pool: one per peer slot plus the listener.  Returns how many
+   opened; *wanted says how many were asked for. */
+static int open_tcp_pool(const PT_Context_Internal *ctx, int *wanted)
+{
+    int i;
+    int count = ctx->max_peers + 1;
+
+    if (count > MAX_TCP_STREAMS) count = MAX_TCP_STREAMS;
+    *wanted = count;
+    for (i = 0; i < count; i++) {
+        TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
+
+        ts->buffer = NewPtrClear(TCP_BUF_SIZE);
+        if (!ts->buffer) break;
+        ts->stream = create_tcp_stream(g_mactcp.driver_ref, ts->buffer,
+                                       TCP_BUF_SIZE, g_mactcp.tcp_upp,
+                                       (Ptr)ts);
+        if (!ts->stream) {
+            DisposePtr(ts->buffer);
+            ts->buffer = NULL;
+            break;
+        }
+        ts->state = STREAM_FREE;
+        ts->owner = NULL;
+    }
+    return i;
+}
+
+/* One UDP stream and its buffer: 1 if it opened. */
+static int open_udp(UDPStreamSlot *us, unsigned short port)
+{
+    us->buffer = NewPtrClear(UDP_BUF_SIZE);
+    if (!us->buffer) return 0;
+    us->stream = create_udp_stream(g_mactcp.driver_ref, us->buffer,
+                                   UDP_BUF_SIZE, g_mactcp.udp_upp,
+                                   (Ptr)us, port);
+    return us->stream != 0;
+}
+
+static void close_udp(UDPStreamSlot *us)
+{
+    if (us->stream) {
+        UDPiopb upb;
+        memset(&upb, 0, sizeof(upb));
+        upb.ioCRefNum = g_mactcp.driver_ref;
+        upb.udpStream = us->stream;
+        upb.csCode = UDPRelease;
+        PBControlSync((ParmBlkPtr)&upb);
+        us->stream = 0;
+    }
+    if (us->buffer) {
+        DisposePtr(us->buffer);
+        us->buffer = NULL;
+    }
+}
+
+/* Undo a failed mactcp_init, however far it got. */
+static void init_cleanup(void)
+{
+    int j;
+    TCPiopb pb;
+
+    close_udp(&g_mactcp.message_udp);
+    close_udp(&g_mactcp.discovery_udp);
+    for (j = 0; j < MAX_TCP_STREAMS; j++) {
+        if (g_mactcp.tcp_streams[j].stream) {
+            memset(&pb, 0, sizeof(pb));
+            pb.ioCRefNum = g_mactcp.driver_ref;
+            pb.tcpStream = g_mactcp.tcp_streams[j].stream;
+            pb.csCode = TCPRelease;
+            PBControlSync((ParmBlkPtr)&pb);
+            g_mactcp.tcp_streams[j].stream = 0;
+        }
+        if (g_mactcp.tcp_streams[j].buffer) {
+            DisposePtr(g_mactcp.tcp_streams[j].buffer);
+            g_mactcp.tcp_streams[j].buffer = NULL;
+        }
+    }
+    if (g_mactcp.tcp_upp) {
+        DisposeTCPNotifyUPP(g_mactcp.tcp_upp);
+        g_mactcp.tcp_upp = NULL;
+    }
+    if (g_mactcp.udp_upp) {
+        DisposeUDPNotifyUPP(g_mactcp.udp_upp);
+        g_mactcp.udp_upp = NULL;
+    }
+}
+
+/* Reusable param blocks for the poll loop: only stream, buffer and length
+   change per call. */
+static void init_param_blocks(void)
+{
+    g_mactcp.recv_pb.ioCRefNum = g_mactcp.driver_ref;
+    g_mactcp.recv_pb.csCode = TCPRcv;
+    g_mactcp.recv_pb.ioCompletion = NULL;
+    g_mactcp.status_pb.ioCRefNum = g_mactcp.driver_ref;
+    g_mactcp.status_pb.csCode = TCPStatus;
+    g_mactcp.status_pb.ioCompletion = NULL;
+    g_mactcp.bfr_ret_pb.ioCRefNum = g_mactcp.driver_ref;
+    g_mactcp.bfr_ret_pb.csCode = UDPBfrReturn;
+}
+
 /* ------------------------------------------------------------------ */
 
 static PT_Status mactcp_init(PT_Context_Internal *ctx)
@@ -394,53 +496,18 @@ static PT_Status mactcp_init(PT_Context_Internal *ctx)
     g_mactcp.udp_upp = NewUDPNotifyUPP(udp_asr);
     if (!g_mactcp.tcp_upp || !g_mactcp.udp_upp) {
         CLOG_ERR("Failed to create UPPs (OOM)");
-        goto fail_upps;
+        goto fail;
     }
 
-    /* Create TCP stream pool: one per peer slot plus the listener */
-    count = ctx->max_peers + 1;
-    if (count > MAX_TCP_STREAMS) count = MAX_TCP_STREAMS;
-    for (i = 0; i < count; i++) {
-        g_mactcp.tcp_streams[i].buffer = NewPtrClear(TCP_BUF_SIZE);
-        if (!g_mactcp.tcp_streams[i].buffer) break;
-        g_mactcp.tcp_streams[i].stream = create_tcp_stream(
-            g_mactcp.driver_ref,
-            g_mactcp.tcp_streams[i].buffer,
-            TCP_BUF_SIZE, g_mactcp.tcp_upp,
-            (Ptr)&g_mactcp.tcp_streams[i]);
-        if (!g_mactcp.tcp_streams[i].stream) {
-            DisposePtr(g_mactcp.tcp_streams[i].buffer);
-            g_mactcp.tcp_streams[i].buffer = NULL;
-            break;
-        }
-        g_mactcp.tcp_streams[i].state = STREAM_FREE;
-        g_mactcp.tcp_streams[i].owner = NULL;
-    }
+    i = open_tcp_pool(ctx, &count);
     if (i == 0) {
         CLOG_ERR("No TCP streams");
-        goto fail_upps;
+        goto fail;
     }
     if (i < count) CLOG_WARN("Only %d of %d TCP streams", i, count);
 
-    /* Create UDP discovery stream (port 7353) */
-    g_mactcp.discovery_udp.buffer = NewPtrClear(UDP_BUF_SIZE);
-    if (!g_mactcp.discovery_udp.buffer) goto fail_tcp;
-    g_mactcp.discovery_udp.stream = create_udp_stream(
-        g_mactcp.driver_ref, g_mactcp.discovery_udp.buffer,
-        UDP_BUF_SIZE, g_mactcp.udp_upp,
-        (Ptr)&g_mactcp.discovery_udp,
-        PT_DISCOVERY_PORT);
-    if (!g_mactcp.discovery_udp.stream) goto fail_disc_buf;
-
-    /* Create UDP message stream (port 7355) */
-    g_mactcp.message_udp.buffer = NewPtrClear(UDP_BUF_SIZE);
-    if (!g_mactcp.message_udp.buffer) goto fail_disc_udp;
-    g_mactcp.message_udp.stream = create_udp_stream(
-        g_mactcp.driver_ref, g_mactcp.message_udp.buffer,
-        UDP_BUF_SIZE, g_mactcp.udp_upp,
-        (Ptr)&g_mactcp.message_udp,
-        PT_UDP_MSG_PORT);
-    if (!g_mactcp.message_udp.stream) goto fail_msg_buf;
+    if (!open_udp(&g_mactcp.discovery_udp, PT_DISCOVERY_PORT) ||
+        !open_udp(&g_mactcp.message_udp, PT_UDP_MSG_PORT)) goto fail;
 
     ctx->platform_state = &g_mactcp;
 
@@ -450,63 +517,11 @@ static PT_Status mactcp_init(PT_Context_Internal *ctx)
               (g_mactcp.local_ip >> 8) & 0xFF,
               g_mactcp.local_ip & 0xFF);
 
-    /* Pre-init reusable param blocks for hot-path poll operations.
-       Only stream, buffer, and length change per call. */
-    g_mactcp.recv_pb.ioCRefNum = g_mactcp.driver_ref;
-    g_mactcp.recv_pb.csCode = TCPRcv;
-    g_mactcp.recv_pb.ioCompletion = NULL;
-    g_mactcp.status_pb.ioCRefNum = g_mactcp.driver_ref;
-    g_mactcp.status_pb.csCode = TCPStatus;
-    g_mactcp.status_pb.ioCompletion = NULL;
-    g_mactcp.bfr_ret_pb.ioCRefNum = g_mactcp.driver_ref;
-    g_mactcp.bfr_ret_pb.csCode = UDPBfrReturn;
-
+    init_param_blocks();
     return PT_OK;
 
-fail_msg_buf:
-    DisposePtr(g_mactcp.message_udp.buffer);
-    g_mactcp.message_udp.buffer = NULL;
-fail_disc_udp:
-    {
-        UDPiopb upb;
-        memset(&upb, 0, sizeof(upb));
-        upb.ioCRefNum = g_mactcp.driver_ref;
-        upb.udpStream = g_mactcp.discovery_udp.stream;
-        upb.csCode = UDPRelease;
-        PBControlSync((ParmBlkPtr)&upb);
-        g_mactcp.discovery_udp.stream = 0;
-    }
-fail_disc_buf:
-    DisposePtr(g_mactcp.discovery_udp.buffer);
-    g_mactcp.discovery_udp.buffer = NULL;
-fail_tcp:
-    {
-        int j;
-        TCPiopb pb;
-        for (j = 0; j < MAX_TCP_STREAMS; j++) {
-            if (g_mactcp.tcp_streams[j].stream) {
-                memset(&pb, 0, sizeof(pb));
-                pb.ioCRefNum = g_mactcp.driver_ref;
-                pb.tcpStream = g_mactcp.tcp_streams[j].stream;
-                pb.csCode = TCPRelease;
-                PBControlSync((ParmBlkPtr)&pb);
-                g_mactcp.tcp_streams[j].stream = 0;
-            }
-            if (g_mactcp.tcp_streams[j].buffer) {
-                DisposePtr(g_mactcp.tcp_streams[j].buffer);
-                g_mactcp.tcp_streams[j].buffer = NULL;
-            }
-        }
-    }
-fail_upps:
-    if (g_mactcp.tcp_upp) {
-        DisposeTCPNotifyUPP(g_mactcp.tcp_upp);
-        g_mactcp.tcp_upp = NULL;
-    }
-    if (g_mactcp.udp_upp) {
-        DisposeUDPNotifyUPP(g_mactcp.udp_upp);
-        g_mactcp.udp_upp = NULL;
-    }
+fail:
+    init_cleanup();
     return PT_ERR_INIT;
 }
 
@@ -1121,6 +1136,33 @@ static int open_event(int i, PT_Event *out)
     return 0;
 }
 
+/* A connected stream is ending: fill in the DATA or CLOSED event. */
+static void close_event(int i, int closing, int terminated, PT_Event *out)
+{
+    TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
+    int left;
+    size_t got;
+
+    /* Drain the final bytes (incl. a buffered goodbye) so
+       core's pt_drain_disconnect can choose QUIT vs ERROR.
+       If they do not all fit, deliver DATA first and close on
+       a later round. */
+    got = mactcp_recv_into_peer(ts, ts->owner, &left);
+    out->peer = ts->owner;
+    if (left && got > 0) {
+        if (closing) ts->ev_closing = 1;
+        else ts->ev_terminated = 1;
+        out->type = PT_EVT_DATA;
+        return;
+    }
+    CLOG_INFO("TCP close stream=%d flags=%s peer=%s", i,
+              (terminated || ts->send_failed) ? "TERMINATED"
+                                              : "REMOTE_CLOSE",
+              (ts->owner && ts->owner->name[0]) ? ts->owner->name
+                                                : "(unnamed)");
+    out->type = PT_EVT_CLOSED;
+}
+
 /* What an open connection has to report: 1 with *out filled, else 0. */
 static int stream_event(int i, PT_Event *out)
 {
@@ -1141,24 +1183,7 @@ static int stream_event(int i, PT_Event *out)
     if (terminated) ts->ev_terminated = 0;
 
     if (closing || terminated || ts->send_failed) {
-        /* Drain the final bytes (incl. a buffered goodbye) so
-           core's pt_drain_disconnect can choose QUIT vs ERROR.
-           If they do not all fit, deliver DATA first and close on
-           a later round. */
-        got = mactcp_recv_into_peer(ts, ts->owner, &left);
-        out->peer = ts->owner;
-        if (left && got > 0) {
-            if (closing) ts->ev_closing = 1;
-            else ts->ev_terminated = 1;
-            out->type = PT_EVT_DATA;
-            return 1;
-        }
-        CLOG_INFO("TCP close stream=%d flags=%s peer=%s", i,
-                  (terminated || ts->send_failed) ? "TERMINATED"
-                                                  : "REMOTE_CLOSE",
-                  (ts->owner && ts->owner->name[0]) ? ts->owner->name
-                                                    : "(unnamed)");
-        out->type = PT_EVT_CLOSED;
+        close_event(i, closing, terminated, out);
         return 1;
     }
 

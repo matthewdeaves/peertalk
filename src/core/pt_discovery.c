@@ -80,6 +80,79 @@ void pt_discovery_broadcast_leave(PT_Context_Internal *ctx)
 
 /* ------------------------------------------------------------------ */
 /* Discovery receive                                                   */
+/* Is this a discovery packet we understand?  Sets the sender's name. */
+static int parse_discovery(const unsigned char *pkt, size_t len,
+                           const char **name, size_t *namelen)
+{
+    const char *nul;
+
+    /* Validate minimum size: header + at least 1 byte name + null */
+    if (len < PT_DISCOVERY_HEADER + 2) return 0;
+
+    /* Validate magic */
+    if (pkt[0] != PT_MAGIC_0 || pkt[1] != PT_MAGIC_1 ||
+        pkt[2] != PT_MAGIC_2 || pkt[3] != PT_MAGIC_3) return 0;
+
+    /* Validate version */
+    if (pkt[4] != PT_WIRE_VERSION) return 0;
+
+    /* Extract name — must find null terminator within received bytes */
+    *name = (const char *)(pkt + PT_DISCOVERY_HEADER);
+    nul = (const char *)memchr(*name, '\0', len - PT_DISCOVERY_HEADER);
+    if (!nul) return 0; /* no null terminator — discard */
+    *namelen = (size_t)(nul - *name);
+    return *namelen != 0 && *namelen <= PT_NAME_MAX;
+}
+
+static void notify_discovered(PT_Context_Internal *ctx,
+                              PT_Peer_Internal *peer)
+{
+    if (ctx->callbacks.on_peer_discovered) {
+        ctx->callbacks.on_peer_discovered(
+            (PT_Peer *)peer,
+            ctx->callbacks.on_peer_discovered_data);
+    }
+}
+
+/* Another announcement from a peer we already have. */
+static void refresh_peer(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
+                         const char *name, size_t namelen)
+{
+    /* Update last_seen */
+    peer->last_seen = ctx->current_time;
+    /* Update name if it changed (rare) */
+    if (strcmp(peer->name, name) != 0) {
+        memcpy(peer->name, name, namelen + 1);
+    }
+    /* Re-fire on_discovered for disconnected peers (R43) */
+    if (peer->state == PT_PEER_DISCONNECTED) {
+        peer->state = PT_PEER_DISCOVERED;
+        CLOG_INFO("Re-discovered disconnected peer: %s", peer->name);
+        notify_discovered(ctx, peer);
+    }
+}
+
+static void add_peer(PT_Context_Internal *ctx, unsigned long source_ip,
+                     const char *name, size_t namelen)
+{
+    PT_Peer_Internal *peer = pt_alloc_peer(ctx);
+    if (!peer) {
+        pt_fire_error(ctx, NULL, PT_ERR_NO_ROOM,
+                      "No peer slots for discovered peer");
+        return;
+    }
+
+    peer->ip_addr = source_ip;
+    pt_format_ip(source_ip, peer->addr_str);
+    memcpy(peer->name, name, namelen + 1);
+    peer->last_seen = ctx->current_time;
+    peer->state = PT_PEER_DISCOVERED;
+    ctx->peer_count++;
+
+    CLOG_INFO("Discovered peer: %s", peer->name);
+    notify_discovered(ctx, peer);
+}
+
 /* ------------------------------------------------------------------ */
 
 void pt_discovery_receive(PT_Context_Internal *ctx,
@@ -91,25 +164,7 @@ void pt_discovery_receive(PT_Context_Internal *ctx,
     size_t namelen;
     PT_Peer_Internal *peer;
 
-    /* Validate minimum size: header + at least 1 byte name + null */
-    if (len < PT_DISCOVERY_HEADER + 2) return;
-
-    /* Validate magic */
-    if (pkt[0] != PT_MAGIC_0 || pkt[1] != PT_MAGIC_1 ||
-        pkt[2] != PT_MAGIC_2 || pkt[3] != PT_MAGIC_3) return;
-
-    /* Validate version */
-    if (pkt[4] != PT_WIRE_VERSION) return;
-
-    /* Extract name — must find null terminator within received bytes */
-    name = (const char *)(pkt + PT_DISCOVERY_HEADER);
-    {
-        size_t name_region = len - PT_DISCOVERY_HEADER;
-        const char *nul = (const char *)memchr(name, '\0', name_region);
-        if (!nul) return; /* no null terminator — discard */
-        namelen = (size_t)(nul - name);
-    }
-    if (namelen == 0 || namelen > PT_NAME_MAX) return;
+    if (!parse_discovery(pkt, len, &name, &namelen)) return;
 
     /* Filter own IP */
     if (pt_is_own_ip(ctx, source_ip)) return;
@@ -132,46 +187,9 @@ void pt_discovery_receive(PT_Context_Internal *ctx,
     /* Find existing peer or create new one */
     peer = pt_find_peer_by_ip(ctx, source_ip);
     if (peer) {
-        /* Update last_seen */
-        peer->last_seen = ctx->current_time;
-        /* Update name if it changed (rare) */
-        if (strcmp(peer->name, name) != 0) {
-            memcpy(peer->name, name, namelen + 1);
-        }
-        /* Re-fire on_discovered for disconnected peers (R43) */
-        if (peer->state == PT_PEER_DISCONNECTED) {
-            peer->state = PT_PEER_DISCOVERED;
-            CLOG_INFO("Re-discovered disconnected peer: %s", peer->name);
-            if (ctx->callbacks.on_peer_discovered) {
-                ctx->callbacks.on_peer_discovered(
-                    (PT_Peer *)peer,
-                    ctx->callbacks.on_peer_discovered_data);
-            }
-        }
-        return;
-    }
-
-    /* New peer -- allocate slot */
-    peer = pt_alloc_peer(ctx);
-    if (!peer) {
-        pt_fire_error(ctx, NULL, PT_ERR_NO_ROOM,
-                      "No peer slots for discovered peer");
-        return;
-    }
-
-    peer->ip_addr = source_ip;
-    pt_format_ip(source_ip, peer->addr_str);
-    memcpy(peer->name, name, namelen + 1);
-    peer->last_seen = ctx->current_time;
-    peer->state = PT_PEER_DISCOVERED;
-    ctx->peer_count++;
-
-    CLOG_INFO("Discovered peer: %s", peer->name);
-
-    if (ctx->callbacks.on_peer_discovered) {
-        ctx->callbacks.on_peer_discovered(
-            (PT_Peer *)peer,
-            ctx->callbacks.on_peer_discovered_data);
+        refresh_peer(ctx, peer, name, namelen);
+    } else {
+        add_peer(ctx, source_ip, name, namelen);
     }
 }
 

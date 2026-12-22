@@ -300,6 +300,32 @@ static int append_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
     return 1;
 }
 
+/* Drop a partial message that this chunk does not continue. */
+static void check_chunk_order(PT_Peer_Internal *peer, unsigned char msg_type,
+                              unsigned short seq, unsigned short total,
+                              size_t chunk_payload)
+{
+    /* TCP is ordered and the sender emits chunks 0..total-1 in
+       order, so accept only the next expected chunk of the SAME
+       message: seq == received, total unchanged, every non-final
+       chunk exactly one stride long and the last no longer.
+       Anything else (forged total, duplicate, gap) is a protocol
+       violation: drop the partial message rather than deliver a
+       wrong length or a hole. */
+    if (peer->reassembly_total > 0 && seq != 0 &&
+        (seq != peer->reassembly_received ||
+         total != peer->reassembly_total ||
+         msg_type != peer->reassembly_type ||
+         (seq == total - 1 ?
+              chunk_payload > peer->reassembly_stride :
+              chunk_payload != peer->reassembly_stride))) {
+        CLOG_WARN("Bad chunk sequence from %s, dropping message",
+                  peer->name);
+        peer->reassembly_total = 0;
+        peer->reassembly_received = 0;
+    }
+}
+
 /* One chunk of a large message (8-byte header). */
 static int process_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
                          size_t chunk_payload, size_t *frame_size)
@@ -333,25 +359,7 @@ static int process_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
         peer->reassembly_stride = chunk_payload;
     }
 
-    /* TCP is ordered and the sender emits chunks 0..total-1 in
-       order, so accept only the next expected chunk of the SAME
-       message: seq == received, total unchanged, every non-final
-       chunk exactly one stride long and the last no longer.
-       Anything else (forged total, duplicate, gap) is a protocol
-       violation: drop the partial message rather than deliver a
-       wrong length or a hole. */
-    if (peer->reassembly_total > 0 && seq != 0 &&
-        (seq != peer->reassembly_received ||
-         total != peer->reassembly_total ||
-         msg_type != peer->reassembly_type ||
-         (seq == total - 1 ?
-              chunk_payload > peer->reassembly_stride :
-              chunk_payload != peer->reassembly_stride))) {
-        CLOG_WARN("Bad chunk sequence from %s, dropping message",
-                  peer->name);
-        peer->reassembly_total = 0;
-        peer->reassembly_received = 0;
-    }
+    check_chunk_order(peer, msg_type, seq, total, chunk_payload);
 
     if (peer->reassembly_total > 0 && seq < total &&
         msg_type == peer->reassembly_type) {
