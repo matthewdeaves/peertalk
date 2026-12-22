@@ -3293,22 +3293,27 @@ static void test_shutdown_inside_callback(int from_poll)
 
 unsigned short seam_port[3];
 
-/* A port nothing is using just now. */
-static unsigned short free_port(int type)
+/* Ports the system says are free.  Every probe socket is held until all are
+   picked, so that no two can be the same. */
+static void pick_ports(void)
 {
-    struct sockaddr_in sa;
-    socklen_t len = sizeof(sa);
-    int fd = socket(AF_INET, type, 0);
-    unsigned short port = 0;
+    static const int type[3] = {SOCK_DGRAM, SOCK_STREAM, SOCK_DGRAM};
+    int fd[3];
+    int i;
 
-    memset(&sa, 0, sizeof(sa));
-    sa.sin_family = AF_INET;
-    if (bind(fd, (struct sockaddr *)&sa, sizeof(sa)) == 0 &&
-        getsockname(fd, (struct sockaddr *)&sa, &len) == 0) {
-        port = ntohs(sa.sin_port);
+    for (i = 0; i < 3; i++) {
+        struct sockaddr_in sa;
+        socklen_t len = sizeof(sa);
+
+        fd[i] = socket(AF_INET, type[i], 0);
+        memset(&sa, 0, sizeof(sa));
+        sa.sin_family = AF_INET;
+        if (bind(fd[i], (struct sockaddr *)&sa, sizeof(sa)) == 0 &&
+            getsockname(fd[i], (struct sockaddr *)&sa, &len) == 0) {
+            seam_port[i] = ntohs(sa.sin_port);
+        }
     }
-    close(fd);
-    return port;
+    for (i = 0; i < 3; i++) close(fd[i]);
 }
 
 int main(void)
@@ -3319,9 +3324,7 @@ int main(void)
 
     printf("=== test_seam (event-seam unit tests) ===\n");
 
-    seam_port[0] = free_port(SOCK_DGRAM);
-    seam_port[1] = free_port(SOCK_STREAM);
-    seam_port[2] = free_port(SOCK_DGRAM);
+    pick_ports();
     if (PT_Init(&pub, "seam-test") != PT_OK) {
         printf("*** FAIL: PT_Init failed ***\n");
         return 1;
