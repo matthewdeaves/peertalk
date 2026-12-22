@@ -914,6 +914,10 @@ static void mactcp_drain_udp(PT_Context_Internal *ctx, UDPStreamSlot *us,
                                               src_addr);
             }
 
+            /* The callback restarted discovery: the old buffer went with
+               the old stream and read_pb is already reading again. */
+            if (us->read_pending) return;
+
             g_mactcp.bfr_ret_pb.udpStream = us->stream;
             g_mactcp.bfr_ret_pb.csParam.receive.rcvBuff = data_ptr;
             PBControlSync((ParmBlkPtr)&g_mactcp.bfr_ret_pb);

@@ -33,6 +33,8 @@ typedef struct {
 
 typedef struct { int port; size_t len; ip_addr ip; unsigned char d[1600]; } Dgram;
 
+int fake_udp_misuse;
+
 typedef struct {
     int      used, port;
     UDPiopb *read_pb;
@@ -131,7 +133,13 @@ static OSErr control(void *p, int async)
             }
             return ub->ioResult = -1;
         }
+        if (code == UDPBfrReturn) {
+            /* only the buffer this stream is holding may come back */
+            if (ub->csParam.receive.rcvBuff != (Ptr)u->held.d) fake_udp_misuse++;
+            u->held.len = 0;
+        }
         if (code == UDPRead) {
+            if (u->read_pb) fake_udp_misuse++; /* block already queued */
             u->read_pb = ub;
             ub->ioResult = inProgress;
             udp_complete(u);

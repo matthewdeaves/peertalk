@@ -297,6 +297,32 @@ static void t_stale_terminate(void)
     CHECK(g_conn == 1 && g_disc == 0, "the next connection stays up");
 }
 
+/* A callback run from inside a datagram restarts discovery. */
+static int g_restarts, g_found;
+
+static void restart_on_peer(PT_Peer *p, void *u)
+{
+    (void)p; (void)u;
+    g_found++;
+    if (!g_restarts++) {
+        PT_StopDiscovery(ctx);
+        PT_StartDiscovery(ctx);
+    }
+}
+
+static void t_restart_in_datagram(void)
+{
+    start();
+    PT_OnPeerDiscovered(ctx, restart_on_peer, NULL);
+    announce(OTHER_IP);
+    poll_n(3);
+    CHECK(g_restarts == 1, "restarted from the callback");
+    CHECK(fake_udp_misuse == 0, "old buffer and read block left alone");
+    announce(PEER_IP);
+    poll_n(3);
+    CHECK(g_found == 2, "discovery still receives");
+}
+
 #endif
 
 /* Item 7: a burst of datagrams is drained, not one per poll. */
@@ -440,6 +466,7 @@ int main(int argc, char **argv)
         {"dead_send", t_dead_send},
         {"asr_race", t_asr_race},
         {"stale_terminate", t_stale_terminate},
+        {"restart_in_datagram", t_restart_in_datagram},
 #endif
         {"send_then_disconnect", t_send_then_disconnect},
         {"refused_dial", t_refused_dial},
