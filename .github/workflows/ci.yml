@@ -23,7 +23,14 @@ jobs:
         run: cmake -B build && cmake --build build
 
       - name: Test
-        run: ./build/test_clog_minimal
+        run: |
+          ./build/test_clog_minimal
+          ./build/test_seam
+          sh tools/check-layers.sh
+
+      - name: Test classic backends against fakes (Linux)
+        if: runner.os == 'Linux'
+        run: CLOG_DIR="$PWD/build/_deps/clog-src" tests/classic/run.sh
 
   static-analysis:
     runs-on: ubuntu-latest

@@ -21,8 +21,9 @@ jobs:
           mkdir -p pkg/include pkg/lib
           cp include/peertalk.h pkg/include/
           cp build/libpeertalk.a pkg/lib/
-          cp LICENSE pkg/
-          tar czf libpeertalk-posix-linux-x86_64.tar.gz -C pkg include lib LICENSE
+          cp build/_deps/clog-build/libclog.a pkg/lib/
+          cp README.md LICENSE pkg/
+          tar czf libpeertalk-posix-linux-x86_64.tar.gz -C pkg include lib README.md LICENSE
 
       - name: Package SDK source
         run: |
@@ -31,6 +32,7 @@ jobs:
             src/core/ \
             src/platform/ \
             CMakeLists.txt \
+            README.md \
             LICENSE
 
       - name: Generate release notes
@@ -48,6 +50,7 @@ jobs:
             echo ""
             echo "**Pre-built POSIX library** (\`libpeertalk-posix-linux-x86_64.tar.gz\`):"
             echo "- \`lib/libpeertalk.a\` — static library for Linux x86_64"
+            echo "- \`lib/libclog.a\` — the logging library it links against"
             echo "- \`include/peertalk.h\` — public header"
             echo ""
             echo "**SDK source** (\`peertalk-sdk-source.tar.gz\`):"
