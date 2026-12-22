@@ -95,7 +95,7 @@ typedef struct {
     StreamPtr   stream;
     UDPiopb    *read_pb;        /* UDP_READS of them, used in turn */
     int         next_read;      /* the oldest */
-    volatile unsigned int epoch; /* counts restarts; a callback can cause one */
+    volatile int released;      /* set by a release, perhaps in a callback */
     Ptr         buffer;
     unsigned short buffer_len;
     unsigned short port;
@@ -429,7 +429,7 @@ static void udp_release(UDPStreamSlot *us)
     PBControlSync((ParmBlkPtr)&upb);
     us->stream = 0;
     us->reading = 0;
-    us->epoch++;
+    us->released = 1;
 }
 
 /* Carry a restart as far as it can go without waiting. */
@@ -1133,8 +1133,8 @@ static void mactcp_drain_udp(PT_Context_Internal *ctx, UDPStreamSlot *us,
             Ptr data_ptr = pb->csParam.receive.rcvBuff;
             unsigned short data_len = pb->csParam.receive.rcvBuffLen;
             ip_addr src_addr = pb->csParam.receive.remoteHost;
-            unsigned int epoch = us->epoch;
 
+            us->released = 0;
             if (discovery) {
                 pt_discovery_receive(ctx, data_ptr, data_len, src_addr);
             } else {
@@ -1144,7 +1144,7 @@ static void mactcp_drain_udp(PT_Context_Internal *ctx, UDPStreamSlot *us,
 
             /* The callback restarted discovery: the old buffer went with
                the old stream, and any new reads are already out. */
-            if (us->epoch != epoch) return;
+            if (us->released) return;
 
             g_mactcp.bfr_ret_pb.udpStream = us->stream;
             g_mactcp.bfr_ret_pb.csParam.receive.rcvBuff = data_ptr;
