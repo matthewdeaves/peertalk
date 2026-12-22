@@ -191,6 +191,9 @@ and restarted, one frozen) is a working example.
 - `PT_Send` with `PT_RELIABLE` returning `PT_OK` means the message is delivered
   or the peer is reported disconnected. The application does not retry or
   acknowledge.
+- A new connection from an already connected peer (crossed dials, or a restart)
+  replaces the old one and is reported as `on_disconnected` (error) followed by
+  `on_connected`, because messages queued on the old one are lost.
 - A peer that goes silent is disconnected after 8 s. Call `PT_Poll` at least
   every few seconds, or the other side drops you.
 

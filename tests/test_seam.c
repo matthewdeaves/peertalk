@@ -496,9 +496,10 @@ static void test_tiebreak_swap_outbound_for_incoming(void)
     CHECK(g_disconnect_calls == 1, "old outbound transport closed");
     CHECK(p->platform_peer.tcp_fd == 42, "incoming socket adopted");
     CHECK(p->inbound == 1, "peer now marked inbound");
-    CHECK(p->state == PT_PEER_CONNECTED, "still CONNECTED (no flap)");
-    CHECK(g_connected == 0, "on_connected NOT re-fired");
-    CHECK(g_disconnected == 0, "on_disconnected NOT fired");
+    CHECK(p->state == PT_PEER_CONNECTED, "CONNECTED on the new link");
+    /* anything queued on the old link is gone, so the app must hear of it */
+    CHECK(g_disconnected == 1, "loss of the old link reported");
+    CHECK(g_connected == 1, "new link reported");
 
     /* Fabricated fds are not real sockets -- clear so PT_Shutdown's
        disconnect sweep does not close() an unrelated descriptor. */

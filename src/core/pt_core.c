@@ -259,11 +259,11 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
                                                 const PT_PlatformPeer *ppeer)
 {
     PT_Peer_Internal *peer;
-    int swap = 0;   /* replacing a live transport -- do not re-fire callbacks */
 
     peer = pt_find_peer_by_ip(ctx, peer_ip);
 
-    /* T020: peer already connected. */
+    /* T020: peer already connected.  Two cases replace the link, and both
+       report it: whatever was queued on the old one is lost. */
     if (peer && peer->state == PT_PEER_CONNECTED) {
         /* Deterministic simultaneous-connect rule: the connection dialed
            BY THE LOWER-IP PEER wins.  The connect_start tiebreaker below
@@ -274,27 +274,26 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
            ours -- so blindly rejecting here leaves each side holding a
            DIFFERENT connection and BOTH abort (~200ms later, reason 2),
            looping forever on slow links.  Adopt the incoming instead. */
-        if (!peer->inbound && pt_ip_cmp(pt_local_ip_for(ctx, peer_ip), peer_ip) > 0) {
+        if (!peer->inbound &&
+            pt_ip_cmp(pt_local_ip_for(ctx, peer_ip), peer_ip) > 0) {
             CLOG_INFO("Tiebreaker: replacing our outbound with incoming "
                       "(lower IP wins)");
-            ctx->platform_ops->tcp_disconnect(ctx, peer);
-            swap = 1;
         } else if (peer->last_tcp_activity > 0 &&
                    PT_ELAPSED(ctx->current_time, peer->last_tcp_activity) >
                    PT_KEEPALIVE_INTERVAL + 1) {
             /* A live peer sends at least a keepalive per interval: this one
                restarted and the old connection is a corpse. */
             CLOG_INFO("%s reconnected, dropping the old link", peer->name);
-            pt_handle_peer_disconnect(ctx, peer, PT_DISCONNECT_ERROR);
         } else {
             CLOG_INFO("Rejecting duplicate incoming from %s "
                       "(already connected)", peer->name);
             return NULL;
         }
+        pt_handle_peer_disconnect(ctx, peer, PT_DISCONNECT_ERROR);
     }
 
     /* T021/T022: IP tiebreaker -- our outbound still in progress */
-    if (!swap && peer && peer->connect_start > 0) {
+    if (peer && peer->connect_start > 0) {
         if (pt_ip_cmp(pt_local_ip_for(ctx, peer_ip), peer_ip) == 0) {
             /* T022: Same IP (loopback) -- accept incoming */
             CLOG_INFO("Same-IP peer, accepting incoming");
@@ -333,10 +332,8 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
         ctx->peer_count++;
     }
 
-    /* Accept (or, on a swap, adopt) the connection.  Reset the receive
-       and reassembly state so an adopted transport starts as clean as a
-       freshly allocated one -- no bytes from the replaced connection can
-       bleed into the new one. */
+    /* Accept the connection, with clean receive and reassembly state so no
+       bytes from a replaced connection bleed into it. */
     peer->platform_peer = *ppeer;
     peer->state = PT_PEER_CONNECTED;
     peer->inbound = 1;
@@ -345,16 +342,10 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
     pt_peer_reset_rx(peer);
     peer->connect_start = 0;
 
-    if (swap) {
-        /* Transport swapped underneath an already-connected peer; the app
-           already saw on_connected, so stay silent. */
-        CLOG_INFO("Incoming TCP connection adopted (replaced our outbound)");
-    } else {
-        CLOG_INFO("Incoming TCP connection accepted");
-        if (ctx->callbacks.on_connected) {
-            ctx->callbacks.on_connected((PT_Peer *)peer,
-                                        ctx->callbacks.on_connected_data);
-        }
+    CLOG_INFO("Incoming TCP connection accepted");
+    if (ctx->callbacks.on_connected) {
+        ctx->callbacks.on_connected((PT_Peer *)peer,
+                                    ctx->callbacks.on_connected_data);
     }
     return peer;
 }
