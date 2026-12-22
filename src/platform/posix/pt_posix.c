@@ -12,6 +12,7 @@
 
 #ifdef PT_PLATFORM_POSIX
 
+#include <sys/types.h>    /* the 10.3.9 SDK wants it before sys/socket.h */
 #include <sys/socket.h>
 #include <sys/select.h>
 #include <sys/time.h>
