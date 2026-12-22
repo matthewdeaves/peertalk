@@ -61,6 +61,10 @@ your main loop. No threads: callbacks fire on your own thread, from inside
 changes a link, so you never need locks. Do not call `PT_Poll` or `PT_Shutdown`
 from a callback.
 
+`PT_Disconnect` returns at once; what was queued and the goodbye go out during
+later `PT_Poll` calls (up to 8 s). `PT_Shutdown` is abortive, so keep polling
+for a moment after a disconnect before shutting down.
+
 - **Discovery** — each peer announces itself over UDP broadcast. You get an
   `on_discovered` callback when one appears and `on_peer_lost` when it leaves.
 - **Connections** — call `PT_Connect` to open a TCP link to a peer, or call

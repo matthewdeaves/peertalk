@@ -59,6 +59,9 @@ typedef struct {
             Ptr wdsPtr;
         } send;
         struct {
+            signed char ulpTimeoutValue, ulpTimeoutAction, validityFlags;
+        } close;
+        struct {
             signed char commandTimeoutValue;
             unsigned char markFlag, urgentFlag;
             Ptr rcvBuff; unsigned short rcvBuffLen;

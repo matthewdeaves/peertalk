@@ -27,7 +27,9 @@ typedef struct {
     unsigned char rx[RXCAP];
     size_t        rxlen;
     unsigned char tx[TXCAP];
-    size_t        txlen;
+    size_t        txlen, seen;
+    TCPiopb      *close_pb;
+    int           closed, aborts, peer_closed;
     long          window;
 } Stream;
 
@@ -68,6 +70,8 @@ static void fail_pending(Stream *s)
     s->open_pb = NULL;
     for (i = 0; i < s->nsend; i++) s->send_pb[i]->ioResult = connectionTerminated;
     s->nsend = 0;
+    if (s->close_pb) s->close_pb->ioResult = connectionTerminated;
+    s->close_pb = NULL;
 }
 
 /* Sends complete in order as far as the window allows. */
@@ -83,6 +87,10 @@ static void pump_sends(Stream *s)
         pb->ioResult = noErr;
         s->nsend--;
         memmove(s->send_pb, s->send_pb + 1, sizeof(s->send_pb[0]) * (size_t)s->nsend);
+    }
+    if (s->close_pb && !s->nsend && !s->dead) {
+        s->close_pb->ioResult = noErr;
+        s->close_pb = NULL;
     }
 }
 
@@ -174,13 +182,14 @@ static OSErr control(void *p, int async)
     case TCPActiveOpen:
         s->open_pb = pb;
         s->connected = s->dead = 0;
-        s->rxlen = s->txlen = 0;
+        s->rxlen = s->txlen = s->seen = 0;
+        s->closed = s->aborts = s->peer_closed = 0;
         s->window = -1;
         s->remote = pb->csParam.open.remoteHost;
         pb->ioResult = inProgress;
         break;
     case TCPSend:
-        if (!s->connected) return pb->ioResult = connectionClosing;
+        if (!s->connected || s->closed) return pb->ioResult = connectionClosing;
         if (s->nsend >= NSEND) return pb->ioResult = -1;
         pb->ioResult = inProgress;
         s->send_pb[s->nsend++] = pb;
@@ -190,6 +199,14 @@ static OSErr control(void *p, int async)
             s->nsend--;
             return pb->ioResult = commandTimeout;
         }
+        break;
+    case TCPClose:
+        if (!s->connected) return pb->ioResult = connectionClosing;
+        if (!async) fake_blocked++;
+        s->closed = 1;
+        pb->ioResult = inProgress;
+        s->close_pb = pb;
+        pump_sends(s);
         break;
     case TCPRcv: {
         size_t n = pb->csParam.receive.rcvBuffLen;
@@ -213,6 +230,10 @@ static OSErr control(void *p, int async)
     case TCPAbort:
         /* "You are also given a terminate notification." */
         if (s->connected || s->open_pb) notify(s, TCPTerminate);
+        if (s->connected && !s->peer_closed) {
+            s->aborts++;
+            s->txlen = s->seen;
+        }
         fail_pending(s);
         s->connected = 0;
         s->rxlen = 0;
@@ -294,6 +315,7 @@ void fake_stale_data_flag(int c) { notify(&s_tcp[c], TCPDataArrival); }
 
 void fake_close(int c, int orderly)
 {
+    if (orderly) s_tcp[c].peer_closed = 1;
     notify(&s_tcp[c], orderly ? TCPClosing : TCPTerminate);
 }
 
@@ -328,14 +350,21 @@ size_t fake_sent(int c, unsigned char *out, size_t cap)
 }
 
 void fake_set_window(int c, long bytes) { s_tcp[c].window = bytes; }
+int fake_closed_orderly(int c) { return s_tcp[c].closed; }
+int fake_aborted(int c) { return s_tcp[c].aborts; }
+void fake_no_orderly_release(void) {}
 void fake_set_peer_dead(int c) { s_tcp[c].dead = 1; }
 size_t fake_unread(int c) { return s_tcp[c].rxlen; }
 
 void fake_advance(void)
 {
     int i;
-    for (i = 0; i < NSTREAM; i++)
-        if (s_tcp[i].used) pump_sends(&s_tcp[i]);
+    for (i = 0; i < NSTREAM; i++) {
+        Stream *s = &s_tcp[i];
+        if (!s->used) continue;
+        if (!s->dead) s->seen = s->txlen;
+        pump_sends(s);
+    }
 }
 
 void fake_udp(int port, const void *data, size_t len, unsigned long ip)

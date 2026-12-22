@@ -105,6 +105,10 @@ void      PT_StopDiscovery(PT_Context *ctx);
 /* Connections (5)                                                     */
 /* ------------------------------------------------------------------ */
 
+/* PT_Disconnect and PT_DisconnectAll do not block. What is queued, then a
+   goodbye, is sent in the background by later PT_Poll calls, for up to 8 s.
+   PT_Shutdown is abortive, so after a disconnect keep calling PT_Poll for a
+   moment (half a second on a healthy LAN) before shutting down. */
 PT_Status PT_Connect(PT_Context *ctx, PT_Peer *peer);
 void      PT_Disconnect(PT_Context *ctx, PT_Peer *peer);
 void      PT_DisconnectAll(PT_Context *ctx);

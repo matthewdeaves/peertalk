@@ -32,7 +32,7 @@
 #define STREAM_LISTENING    1
 #define STREAM_CONNECTING   2
 #define STREAM_CONNECTED    3
-#define STREAM_CLOSING      4       /* no owner; sends still in flight */
+#define STREAM_CLOSING      4       /* no owner; orderly close under way */
 
 /* Tests define this to run code where an ASR could interrupt the poll. */
 #ifndef PT_ASR_WINDOW
@@ -62,6 +62,9 @@ typedef struct {
     unsigned char send_busy[SEND_PBS];
     unsigned char send_failed;
     const struct PT_Peer_Internal *send_from; /* whose buffer is in flight */
+    unsigned char close_sent;   /* TCPClose issued, in send_pb[0] */
+    unsigned char peer_closed;  /* the peer's FIN has arrived */
+    PT_Parting  parting;        /* valid while STREAM_CLOSING */
     struct PT_Peer_Internal *owner; /* back-pointer to owning peer, NULL if free */
 } TCPStreamSlot;
 
@@ -69,7 +72,7 @@ typedef struct {
     StreamPtr   stream;
     UDPiopb     read_pb;
     Ptr         buffer;
-    int         read_pending;
+    volatile int read_pending;  /* a callback can re-issue the read */
 } UDPStreamSlot;
 
 /* ------------------------------------------------------------------ */
@@ -224,6 +227,8 @@ static void clear_events(TCPStreamSlot *ts)
     ts->ev_data = 0;
     ts->ev_closing = 0;
     ts->ev_terminated = 0;
+    ts->close_sent = 0;
+    ts->peer_closed = 0;
 }
 
 static void reset_send_state(TCPStreamSlot *ts)
@@ -523,7 +528,8 @@ static void mactcp_cleanup_streams(PT_Context_Internal *ctx)
      * fresh TCPCreate (zero allocation per Principle V). */
     for (i = 0; i < MAX_TCP_STREAMS; i++) {
         TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
-        if (ts->stream) {
+        /* a close under way finishes, or times out, by itself */
+        if (ts->stream && ts->state != STREAM_CLOSING) {
             memset(&pb, 0, sizeof(pb));
             pb.ioCRefNum = g_mactcp.driver_ref;
             pb.tcpStream = ts->stream;
@@ -762,29 +768,14 @@ static PT_Status mactcp_tcp_connect(PT_Context_Internal *ctx,
 /* Hand up to len bytes to MacTCP without waiting.  Returns how many were
    taken (0 while both sends are in flight) or -1 if the link is broken.
    Each PB owns half of the peer's send buffer until it completes. */
-static long mactcp_tcp_send(PT_Context_Internal *ctx,
-                            PT_Peer_Internal *peer,
-                            const void *data, size_t len)
+/* Start TCPSends for as much of src as the free send blocks can take, using
+   the peer's send buffer.  Returns the bytes taken, -1 if the link broke. */
+static long queue_sends(TCPStreamSlot *ts, const PT_Peer_Internal *peer,
+                        const unsigned char *src, size_t len)
 {
-    TCPStreamSlot *ts;
-    const unsigned char *src = (const unsigned char *)data;
     size_t half = peer->tcp_send_size / 2;
     size_t taken = 0;
     int i;
-
-    (void)ctx;
-
-    ts = (TCPStreamSlot *)peer->platform_peer.tcp_stream;
-    if (!ts || ts->state != STREAM_CONNECTED) return -1;
-
-    /* A closed connection may still be sending out of this peer slot's
-       buffer; stop it before overwriting. */
-    for (i = 0; i < MAX_TCP_STREAMS; i++) {
-        if (g_mactcp.tcp_streams[i].state == STREAM_CLOSING &&
-            g_mactcp.tcp_streams[i].send_from == peer) {
-            abort_stream(i);
-        }
-    }
 
     reap_sends(ts);
     if (ts->send_failed) return -1;
@@ -824,26 +815,112 @@ static long mactcp_tcp_send(PT_Context_Internal *ctx,
     return (long)taken;
 }
 
-static void mactcp_tcp_disconnect(PT_Context_Internal *ctx,
-                                  PT_Peer_Internal *peer)
+static long mactcp_tcp_send(PT_Context_Internal *ctx,
+                            PT_Peer_Internal *peer,
+                            const void *data, size_t len)
 {
     TCPStreamSlot *ts;
+    int i;
 
     (void)ctx;
 
     ts = (TCPStreamSlot *)peer->platform_peer.tcp_stream;
+    if (!ts || ts->state != STREAM_CONNECTED) return -1;
+
+    /* A closed connection may still be sending out of this peer slot's
+       buffer; stop it before overwriting. */
+    for (i = 0; i < MAX_TCP_STREAMS; i++) {
+        const TCPStreamSlot *old = &g_mactcp.tcp_streams[i];
+        if (old->state == STREAM_CLOSING && !old->close_sent &&
+            (old->send_from == peer || old->parting.peer == peer)) {
+            abort_stream(i);
+        }
+    }
+
+    return queue_sends(ts, peer, (const unsigned char *)data, len);
+}
+
+/* Async TCPClose.  It completes, like a send, when our FIN is acknowledged,
+   so it uses the first send block, which is idle by now. */
+static void issue_close(TCPStreamSlot *ts)
+{
+    TCPiopb *pb = &ts->send_pb[0];
+
+    memset(pb, 0, sizeof(*pb));
+    pb->ioCRefNum = g_mactcp.driver_ref;
+    pb->tcpStream = ts->stream;
+    pb->csCode = TCPClose;
+    pb->csParam.close.ulpTimeoutValue = SEND_ULP_SECONDS;
+    pb->csParam.close.ulpTimeoutAction = 1;          /* abort */
+    pb->csParam.close.validityFlags = 0xC0;
+    pb->ioCompletion = NULL;
+
+    ts->send_busy[0] = 1;
+    ts->close_sent = 1;
+    PBControlAsync((ParmBlkPtr)pb);
+}
+
+/* One non-blocking step of an orderly close: send what is left, TCPClose,
+   wait for the peer to close too.  TCPAbort only then, or on failure: an
+   abort resets the connection and can cost the peer data it has not read. */
+static void closing_step(int idx)
+{
+    TCPStreamSlot *ts = &g_mactcp.tcp_streams[idx];
+    const unsigned char *buf;
+    size_t run;
+    long took;
+    int busy;
+
+    if (ts->ev_closing) {
+        ts->ev_closing = 0;
+        ts->peer_closed = 1;
+    }
+
+    busy = reap_sends(ts);
+    if (!ts->send_failed && !ts->close_sent && busy < SEND_PBS) {
+        run = pt_parting_next(&ts->parting, &buf);
+        if (run > 0) {
+            took = queue_sends(ts, ts->parting.peer, buf, run);
+            if (took > 0) pt_parting_took(&ts->parting, (size_t)took);
+        } else if (busy == 0) {
+            issue_close(ts);
+        }
+    }
+
+    if (ts->send_failed || ts->ev_terminated ||
+        (ts->close_sent && ts->peer_closed && reap_sends(ts) == 0)) {
+        abort_stream(idx);
+    }
+}
+
+static void mactcp_tcp_disconnect(PT_Context_Internal *ctx,
+                                  PT_Peer_Internal *peer)
+{
+    TCPStreamSlot *ts;
+    int i, idx;
+
+    ts = (TCPStreamSlot *)peer->platform_peer.tcp_stream;
     if (!ts) return;
     peer->platform_peer.tcp_stream = NULL;
+    idx = (int)(ts - g_mactcp.tcp_streams);
 
-    /* Aborting now would discard data still being sent (the goodbye):
-       let those sends finish first.  Their ULP timeout bounds the wait. */
-    if (ts->state == STREAM_CONNECTED && reap_sends(ts) > 0 &&
-        !ts->send_failed) {
+    /* A peer has at most one close under way. */
+    for (i = 0; i < MAX_TCP_STREAMS; i++) {
+        if (g_mactcp.tcp_streams[i].state == STREAM_CLOSING &&
+            g_mactcp.tcp_streams[i].parting.peer == peer) {
+            abort_stream(i);
+        }
+    }
+
+    if (ts->state == STREAM_CONNECTED && !ts->send_failed &&
+        !ts->ev_terminated) {
+        pt_parting_begin(&ts->parting, ctx, peer);
         ts->state = STREAM_CLOSING;
         ts->owner = NULL;
-        return;
+        closing_step(idx);
+    } else {
+        abort_stream(idx);      /* a dial, or the link is already gone */
     }
-    abort_stream((int)(ts - g_mactcp.tcp_streams));
 }
 
 static unsigned short unread_bytes(const TCPStreamSlot *ts)
@@ -1016,12 +1093,10 @@ static int mactcp_next_event(PT_Context_Internal *ctx, PT_Event *out)
             continue;
         }
 
-        /* ---- Closed by us, sends still going out ---- */
+        /* ---- Closed by us, close under way ---- */
         if (ts->state == STREAM_CLOSING) {
-            if (reap_sends(ts) == 0 || ts->send_failed ||
-                ts->ev_terminated) {
-                abort_stream(i);
-            }
+            if (pt_parting_over(&ts->parting, ctx)) abort_stream(i);
+            else closing_step(i);
             continue;
         }
 

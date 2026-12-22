@@ -36,6 +36,38 @@ void pt_txq_flush(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
     if (peer->txq_len == 0) peer->txq_head = 0;
 }
 
+void pt_parting_begin(PT_Parting *p, const PT_Context_Internal *ctx,
+                      const PT_Peer_Internal *peer)
+{
+    p->peer = peer;
+    p->head = peer->txq_head;
+    p->left = peer->txq_len;
+    p->since = ctx->current_time;
+}
+
+size_t pt_parting_next(const PT_Parting *p, const unsigned char **buf)
+{
+    size_t run = p->peer->txq_size - p->head;
+
+    if (run > p->left) run = p->left;
+    *buf = p->peer->txq + p->head;
+    return run;
+}
+
+void pt_parting_took(PT_Parting *p, size_t n)
+{
+    p->head += n;
+    if (p->head >= p->peer->txq_size) p->head -= p->peer->txq_size;
+    p->left -= n;
+}
+
+int pt_parting_over(const PT_Parting *p, const PT_Context_Internal *ctx)
+{
+    if (PT_ELAPSED(ctx->current_time, p->since) >= PT_TCP_TIMEOUT) return 1;
+    return p->left > 0 && (p->peer->state == PT_PEER_CONNECTED ||
+                           p->peer->connect_start > 0);
+}
+
 /* Append to the ring.  The caller has checked the space. */
 static void txq_put(PT_Peer_Internal *peer, const void *data, size_t len)
 {

@@ -371,9 +371,108 @@ static void t_send_then_disconnect(void)
     c = accept_one(PEER_IP);
     PT_Send(ctx, g_peer, MSG_R, "bye", 3);
     PT_Disconnect(ctx, g_peer);
+    poll_n(3);
     n = fake_sent(c, w, sizeof(w));
     CHECK(wire_payload(c, got, &frames) == 3 && n >= 4 && w[n - 2] == 255,
-          "message and goodbye both on the wire");
+          "message and goodbye both reach the peer");
+    CHECK(fake_closed_orderly(c) && !fake_aborted(c),
+          "closed in order, not aborted");
+    fake_close(c, 1);
+    poll_n(3);
+    CHECK(!fake_aborted(c) && g_disc == 1, "release from the peer ends it");
+}
+
+/* What was still queued at PT_Disconnect goes out before the close. */
+static void t_disconnect_backlog(void)
+{
+    static unsigned char msg[3000], got[8192], w[8192];
+    int c, frames;
+    size_t n;
+    fake_free_mem = 1500000L;
+    start();
+    c = accept_one(PEER_IP);
+    fill(msg, sizeof(msg), 3);
+    fake_set_window(c, 100);
+    PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg));
+    PT_Disconnect(ctx, g_peer);
+    poll_n(3);
+    fake_set_window(c, -1);
+    poll_n(20);
+    n = fake_sent(c, w, sizeof(w));
+    CHECK(wire_payload(c, got, &frames) == (long)sizeof(msg) &&
+          memcmp(got, msg, sizeof(msg)) == 0 && n >= 4 && w[n - 2] == 255,
+          "queued bytes and goodbye all sent");
+    CHECK(fake_closed_orderly(c) && !fake_aborted(c), "then closed in order");
+}
+
+/* A peer that never answers the close is reset after 8 s. */
+static void t_disconnect_silent(void)
+{
+    int c, c2;
+    start();
+    c = accept_one(PEER_IP);
+    PT_Disconnect(ctx, g_peer);
+    fake_ticks += 6 * 60;
+    poll_n(3);
+    CHECK(!fake_aborted(c), "still waiting at 6 s");
+    fake_ticks += 4 * 60;
+    poll_n(3);
+    CHECK(fake_aborted(c) == 1, "reset at 10 s");
+    c2 = accept_one(OTHER_IP);
+    CHECK(c2 >= 0 && g_conn == 2, "slot usable again");
+}
+
+/* A redial while the old connection is still draining gets none of the old
+   bytes. */
+static void t_redial_while_closing(void)
+{
+    static unsigned char msg[3000], got[8192];
+    int c, c2, frames;
+    fake_free_mem = 1500000L;
+    start();
+    c = accept_one(PEER_IP);
+    fill(msg, sizeof(msg), 5);
+    fake_set_window(c, 100);
+    PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg));
+    PT_Disconnect(ctx, g_peer);
+    c2 = accept_one(PEER_IP);
+    PT_Send(ctx, g_peer, MSG_R, "new", 3);
+    poll_n(5);
+    CHECK(c2 >= 0 && g_conn == 2 && wire_payload(c2, got, &frames) == 3 &&
+          memcmp(got, "new", 3) == 0, "new connection carries only new data");
+}
+
+/* Restarting discovery right after leaving does not cut the close short. */
+static void t_disconnect_then_rediscover(void)
+{
+    static unsigned char got[4096];
+    int c, frames;
+    start();
+    c = accept_one(PEER_IP);
+    PT_Send(ctx, g_peer, MSG_R, "bye", 3);
+    PT_DisconnectAll(ctx);
+    PT_StartDiscovery(ctx);
+    poll_n(3);
+    CHECK(wire_payload(c, got, &frames) == 3 && !fake_aborted(c),
+          "last message survives the restart");
+}
+
+/* No orderly release: fall back to the abortive close. */
+static void t_no_orderly_release(void)
+{
+    int c, c2;
+    fake_no_orderly_release();
+    start();
+    c = accept_one(PEER_IP);
+    PT_Disconnect(ctx, g_peer);
+    poll_n(3);
+#ifdef PT_PLATFORM_OT
+    CHECK(fake_aborted(c) == 1, "aborted at once");
+#else
+    (void)c;
+#endif
+    c2 = accept_one(OTHER_IP);
+    CHECK(c2 >= 0 && g_conn == 2, "slot usable again");
 }
 
 /* A refused dial is reported at once, not after the connect timeout. */
@@ -568,6 +667,11 @@ int main(int argc, char **argv)
         {"restart_in_datagram", t_restart_in_datagram},
 #endif
         {"send_then_disconnect", t_send_then_disconnect},
+        {"disconnect_backlog", t_disconnect_backlog},
+        {"disconnect_silent", t_disconnect_silent},
+        {"redial_while_closing", t_redial_while_closing},
+        {"disconnect_then_rediscover", t_disconnect_then_rediscover},
+        {"no_orderly_release", t_no_orderly_release},
         {"refused_dial", t_refused_dial},
         {"discovery_restart", t_discovery_restart},
         {"double_connect", t_double_connect},

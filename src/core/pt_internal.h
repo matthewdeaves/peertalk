@@ -339,6 +339,25 @@ void      pt_discovery_check_timeouts(PT_Context_Internal *ctx);
 
 /* pt_messaging.c */
 void      pt_txq_flush(PT_Context_Internal *ctx, PT_Peer_Internal *peer);
+
+/* What a connection closed by us still has to send.  A backend that closes
+   in the background takes this at tcp_disconnect, before core resets the
+   peer, and reads the remaining bytes from the queue's own memory. */
+typedef struct {
+    const PT_Peer_Internal *peer;
+    size_t         head, left;
+    unsigned long  since;       /* when the close began */
+} PT_Parting;
+
+void      pt_parting_begin(PT_Parting *p, const PT_Context_Internal *ctx,
+                           const PT_Peer_Internal *peer);
+/* Next contiguous run still to send; 0 when there is none. */
+size_t    pt_parting_next(const PT_Parting *p, const unsigned char **buf);
+void      pt_parting_took(PT_Parting *p, size_t n);
+/* 1 if the close must be cut short: it has had PT_TCP_TIMEOUT seconds, or
+   the queue memory it still reads belongs to a new connection. */
+int       pt_parting_over(const PT_Parting *p,
+                          const PT_Context_Internal *ctx);
 void      pt_messaging_send_goodbye(PT_Context_Internal *ctx,
                                     PT_Peer_Internal *peer);
 void      pt_messaging_send_keepalive(PT_Context_Internal *ctx,

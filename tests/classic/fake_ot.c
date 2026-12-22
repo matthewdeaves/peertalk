@@ -25,7 +25,8 @@ struct FakeEP {
     size_t        seglen[NSEG];
     int           nseg, armed;
     unsigned char tx[TXCAP];
-    size_t        txlen;
+    size_t        txlen, seen;
+    int           orderly, aborts, peer_released;
     long          window;
     int           flow_blocked, godata_inline;
     int           pend;      /* T_CONNECT / T_DISCONNECT / T_ORDREL bits */
@@ -39,6 +40,7 @@ typedef struct { int port; size_t len; InetHost ip; unsigned char d[1600]; } Dgr
 static struct FakeEP s_ep[NEP];
 static Dgram         s_q[NUDP];
 static int           s_nq;
+static int           s_no_orderly;
 static int           s_cfg_tcp, s_cfg_udp, s_cfg_listen;
 
 static void notify(EndpointRef ep, OTEventCode code)
@@ -147,7 +149,8 @@ OSStatus OTConnect(EndpointRef ep, TCall *snd, TCall *rcv)
     (void)rcv;
     reset_conn(ep);
     ep->dead = ep->flow_blocked = 0;
-    ep->txlen = 0;
+    ep->txlen = ep->seen = 0;
+    ep->orderly = ep->aborts = ep->peer_released = 0;
     ep->window = -1;
     ep->remote = a->fHost;
     ep->connecting = 1;
@@ -185,7 +188,8 @@ OSStatus OTAccept(EndpointRef listener, EndpointRef data, TCall *call)
     (void)listener;
     reset_conn(data);
     data->dead = data->flow_blocked = 0;
-    data->txlen = 0;
+    data->txlen = data->seen = 0;
+    data->orderly = data->aborts = data->peer_released = 0;
     data->window = -1;
     data->connected = 1;
     data->remote = (InetHost)call->sequence;
@@ -206,7 +210,7 @@ OTResult OTSnd(EndpointRef ep, void *buf, OTByteCount n, OTFlags flags)
     size_t take = n;
     (void)flags;
     if (ep->pend & (T_DISCONNECT | T_ORDREL)) return kOTLookErr;
-    if (!ep->connected) return kOTOutStateErr;
+    if (!ep->connected || ep->orderly) return kOTOutStateErr;
     if (ep->window >= 0 && (long)take > ep->window) take = (size_t)ep->window;
     if (ep->dead) take = 0;
     if (take == 0) {
@@ -253,7 +257,14 @@ OTResult OTRcv(EndpointRef ep, void *buf, OTByteCount n, OTFlags *flags)
 OSStatus OTSndDisconnect(EndpointRef ep, TCall *call)
 {
     (void)call;
-    if (!ep->listener_qlen) reset_conn(ep);
+    if (ep->listener_qlen) return kOTNoError;
+    if (ep->connected) {
+        ep->aborts++;
+        ep->txlen = ep->seen;
+    } else if (!ep->connecting) {
+        return kOTOutStateErr;
+    }
+    reset_conn(ep);
     return kOTNoError;
 }
 OSStatus OTRcvDisconnect(EndpointRef ep, TDiscon *d)
@@ -262,10 +273,19 @@ OSStatus OTRcvDisconnect(EndpointRef ep, TDiscon *d)
     reset_conn(ep);
     return kOTNoError;
 }
-OSStatus OTSndOrderlyDisconnect(EndpointRef ep) { (void)ep; return 0; }
+OSStatus OTSndOrderlyDisconnect(EndpointRef ep)
+{
+    if (s_no_orderly) return -3151; /* kOTNotSupportedErr */
+    if (!ep->connected || ep->orderly) return kOTOutStateErr;
+    ep->orderly = 1;
+    if (ep->peer_released) ep->connected = 0;
+    return kOTNoError;
+}
 OSStatus OTRcvOrderlyDisconnect(EndpointRef ep)
 {
     ep->pend &= ~T_ORDREL;
+    ep->peer_released = 1;
+    if (ep->orderly) ep->connected = 0;
     return kOTNoError;
 }
 
@@ -344,6 +364,13 @@ static EndpointRef conn(int c)
         }
     }
     return NULL;
+}
+
+/* conn() for an endpoint that may no longer be connected. */
+static EndpointRef conn_any(int c)
+{
+    EndpointRef ep = conn(c);
+    return ep;
 }
 
 int fake_incoming(unsigned long ip)
@@ -428,6 +455,9 @@ void fake_set_window(int c, long bytes)
     EndpointRef ep = conn(c);
     ep->window = bytes;
 }
+int fake_closed_orderly(int c) { return conn_any(c)->orderly; }
+int fake_aborted(int c) { return conn_any(c)->aborts; }
+void fake_no_orderly_release(void) { s_no_orderly = 1; }
 void fake_set_peer_dead(int c) { conn(c)->dead = 1; }
 size_t fake_unread(int c)
 {
@@ -446,6 +476,7 @@ void fake_advance(void)
     int i;
     for (i = 0; i < NEP; i++) {
         EndpointRef ep = &s_ep[i];
+        if (!ep->dead) ep->seen = ep->txlen;
         if (ep->used && ep->flow_blocked && !ep->dead && ep->window != 0) {
             ep->flow_blocked = 0;
             notify(ep, T_GODATA);
