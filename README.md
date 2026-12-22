@@ -161,4 +161,4 @@ you. [csend](https://github.com/matthewdeaves/csend) is a chat app built on
 PeerTalk. Classic Mac builds use
 [Retro68](https://github.com/matthewdeaves/Retro68).
 
-MIT licence.
+[0BSD](LICENSE): use it for anything, no credit needed.
