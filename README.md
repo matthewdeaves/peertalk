@@ -196,6 +196,17 @@ namespace fails in `PT_Init`. `tools/mesh-test.sh` (three peers, one killed
 and restarted, one frozen) is a working example. It needs Docker and runs for
 over a minute, so it is a gate to run locally before a release, not part of CI.
 
+It and `tools/two-peer-test.sh` need a local image with a compiler and CMake.
+Make one from a pinned public base:
+
+```bash
+docker build -t pt-dev - <<'END'
+FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
+RUN apt-get update && apt-get install -y build-essential cmake
+END
+CLOG_DIR=/path/to/clog tools/mesh-test.sh pt-dev
+```
+
 ## Link health and delivery
 
 - `PT_Send` with `PT_RELIABLE` returning `PT_OK` means the message is delivered
