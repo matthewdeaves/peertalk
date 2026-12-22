@@ -533,6 +533,72 @@ static void t_cancel_redial(void)
     PT_Shutdown(ctx);
 }
 
+/* A PT_Connect held behind an old link that will not drain. */
+static int held_dial(void)
+{
+    static unsigned char msg[3000];
+    int c;
+
+    fake_free_mem = 1500000L;
+    start();
+    c = accept_one(PEER_IP);
+    fill(msg, sizeof(msg), 5);
+    fake_set_window(c, 0);
+    PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg));
+    PT_Disconnect(ctx, g_peer);
+    CHECK(PT_Connect(ctx, g_peer) == PT_OK, "redial accepted");
+    poll_n(3);
+    CHECK(fake_dialed(PEER_IP) < 0, "and held");
+    return c;
+}
+
+/* The peer gets in first: that link serves, and nothing is dialled. */
+static void t_held_dial_incoming(void)
+{
+    unsigned char one[16];
+    int c, i;
+
+    held_dial();
+    c = accept_one(PEER_IP);
+    CHECK(g_conn == 2, "the incoming link connects");
+    for (i = 0; i < 2; i++) {       /* past the old close's 8 s */
+        fake_ticks += 5 * 60;
+        fake_feed(c, one, frame(one, MSG_R, "on", 2));
+        poll_n(3);
+    }
+    CHECK(fake_dialed(PEER_IP) < 0, "nothing is dialled");
+    CHECK(g_errs == 0 && g_disc == 1 && g_conn == 2, "and it stays up");
+    PT_Shutdown(ctx);
+}
+
+static void t_held_dial_no_drain(void)
+{
+    held_dial();
+    fake_ticks += 6 * 60;
+    poll_n(3);
+    CHECK(fake_dialed(PEER_IP) < 0, "still held at 6 s");
+    fake_ticks += 4 * 60;
+    poll_n(3);
+    CHECK(fake_dialed(PEER_IP) >= 0, "dialled once the close gives up");
+    PT_Shutdown(ctx);
+}
+
+static void t_held_dial_fails(void)
+{
+    int c2;
+
+    held_dial();
+    fake_ticks += 10 * 60;
+    poll_n(3);
+    c2 = fake_dialed(PEER_IP);
+    CHECK(c2 >= 0 && g_errs == 0, "dialled");
+    if (c2 < 0) return;
+    fake_dial_result(c2, 0);
+    poll_n(3);
+    CHECK(g_errs == 1, "on_error reports the failure");
+    PT_Shutdown(ctx);
+}
+
 /* Restarting discovery right after leaving does not cut the close short. */
 static void t_disconnect_then_rediscover(void)
 {
@@ -1171,6 +1237,9 @@ int main(int argc, char **argv)
         {"leave_then_end", t_leave_then_end},
         {"leave_mid_round", t_leave_mid_round},
         {"cancel_redial", t_cancel_redial},
+        {"held_dial_incoming", t_held_dial_incoming},
+        {"held_dial_no_drain", t_held_dial_no_drain},
+        {"held_dial_fails", t_held_dial_fails},
 #ifdef PT_PLATFORM_OT
         {"udp_error", t_udp_error},
         {"godata_race", t_godata_race},
