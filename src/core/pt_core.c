@@ -827,9 +827,12 @@ static void pt_flush_peers(PT_Context_Internal *ctx)
     for (i = 0; i < ctx->max_peers; i++) {
         PT_Peer_Internal *p = &ctx->peers[i];
         if (!p->in_use || p->state != PT_PEER_CONNECTED) continue;
-        pt_txq_flush(ctx, p);
+        /* a send that fails now is acted on next poll, after UDP has been
+           read: the peer may have said it was leaving */
         if (p->tx_failed) {
             pt_handle_peer_disconnect(ctx, p, PT_DISCONNECT_ERROR);
+        } else {
+            pt_txq_flush(ctx, p);
         }
     }
 }

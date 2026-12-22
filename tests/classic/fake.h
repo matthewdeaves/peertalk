@@ -55,6 +55,8 @@ void   fake_at_asr_window(void (*fn)(void)); /* run once inside the poll */
 void   fake_fail_listen(void);
 int    fake_tcp_aborts(void);                /* TCPAbort calls so far */
 extern int fake_udp_misuse;  /* wrong buffer returned or read reissued */
+/* Run once after a poll has read UDP, before it looks at the connections. */
+void   fake_at_round_window(void (*fn)(void));
 /* OT only */
 void   fake_fail_bind(void);                 /* the next OTBind fails */
 int    fake_opens(void);                     /* endpoints ever opened */

@@ -24,6 +24,8 @@ enum { TCPClosing = 1, TCPULPTimeout, TCPTerminate, TCPDataArrival, TCPUrgent };
 /* The backend calls this where an ASR could interrupt its poll. */
 void fake_asr_window(void);
 #define PT_ASR_WINDOW() fake_asr_window()
+void fake_round_window(void);
+#define PT_ROUND_WINDOW() fake_round_window()
 
 typedef struct { unsigned short length; Ptr ptr; } wdsEntry;
 

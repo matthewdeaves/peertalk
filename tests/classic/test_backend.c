@@ -1021,6 +1021,45 @@ static void t_leave_then_end(void)
     PT_Shutdown(ctx);
 }
 
+/* The leave and the reset both land after this poll has read UDP. */
+static int g_mid, g_mid_orderly;
+
+static void leave_and_close(void)
+{
+    static const unsigned char leave[] = {'P','T','L','K',2,1,'h','i',0};
+    fake_udp(7353, leave, sizeof(leave), PEER_IP);
+    fake_close(g_mid, g_mid_orderly);
+}
+
+static void t_leave_mid_round(void)
+{
+    static unsigned char msg[3000];
+
+    start();
+    for (g_mid_orderly = 0; g_mid_orderly < 2; g_mid_orderly++) {
+        disc_pkt(PEER_IP);
+        poll_n(1);
+        g_mid = accept_one(PEER_IP);
+        g_disc = 0;
+        fake_at_round_window(leave_and_close);
+        poll_n(4);
+        CHECK(g_disc == 1 && g_reason == PT_QUIT, "reported as quit");
+    }
+    /* the same with bytes still queued, so a send fails in that poll */
+    disc_pkt(PEER_IP);
+    poll_n(1);
+    g_mid = accept_one(PEER_IP);
+    g_disc = 0;
+    g_mid_orderly = 0;
+    fake_set_window(g_mid, 0);
+    fill(msg, sizeof(msg), 3);
+    PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg));
+    fake_at_round_window(leave_and_close);
+    poll_n(4);
+    CHECK(g_disc == 1 && g_reason == PT_QUIT, "quit with a send pending");
+    PT_Shutdown(ctx);
+}
+
 
 typedef struct { const char *name; void (*fn)(void); } Test;
 
@@ -1034,6 +1073,7 @@ int main(int argc, char **argv)
         {"data_with_connect", t_data_with_connect},
         {"udp_burst", t_udp_burst},
         {"leave_then_end", t_leave_then_end},
+        {"leave_mid_round", t_leave_mid_round},
 #ifdef PT_PLATFORM_OT
         {"udp_error", t_udp_error},
         {"godata_race", t_godata_race},

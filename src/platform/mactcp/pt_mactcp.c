@@ -47,11 +47,18 @@
 #ifndef PT_ASR_WINDOW
 #define PT_ASR_WINDOW()     ((void)0)
 #endif
+#ifndef PT_ROUND_WINDOW
+#define PT_ROUND_WINDOW()   ((void)0)
+#endif
 
 
 /* ------------------------------------------------------------------ */
 /* Per-stream state                                                    */
 /* ------------------------------------------------------------------ */
+
+#define END_CLOSING     1
+#define END_TERMINATED  2
+#define END_FAILED      4
 
 typedef struct {
     StreamPtr   stream;
@@ -65,6 +72,7 @@ typedef struct {
     volatile unsigned char ev_data;
     volatile unsigned char ev_closing;
     volatile unsigned char ev_terminated;
+    unsigned char ending;       /* END_ bits seen before this round's UDP */
     int         state;
     unsigned char send_busy[SEND_PBS];
     unsigned char send_failed;
@@ -249,6 +257,7 @@ static void clear_events(TCPStreamSlot *ts)
     ts->ev_data = 0;
     ts->ev_closing = 0;
     ts->ev_terminated = 0;
+    ts->ending = 0;
     ts->close_sent = 0;
     ts->peer_closed = 0;
 }
@@ -1213,8 +1222,9 @@ static int stream_event(int i, PT_Event *out)
 {
     TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
     int data = ts->ev_data;
-    int closing = ts->ev_closing;
-    int terminated = ts->ev_terminated;
+    int closing = ts->ev_closing && (ts->ending & END_CLOSING);
+    int terminated = ts->ev_terminated && (ts->ending & END_TERMINATED);
+    int failed = ts->ending & END_FAILED;
     int left;
     size_t got;
 
@@ -1230,7 +1240,7 @@ static int stream_event(int i, PT_Event *out)
     }
     if (terminated) ts->ev_terminated = 0;
 
-    if (closing || terminated || ts->send_failed) {
+    if (closing || terminated || failed) {
         close_event(i, closing, terminated, out);
         return 1;
     }
@@ -1248,6 +1258,27 @@ static int stream_event(int i, PT_Event *out)
     return 0;
 }
 
+/* A link is only treated as ended if it had ended before this round read
+   UDP: a peer's leave is sent ahead of its close, so it is then heard first
+   and the peer reported as having quit. */
+static void note_endings(void)
+{
+    int i;
+
+    for (i = 0; i < MAX_TCP_STREAMS; i++) {
+        TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
+        unsigned char ending = 0;
+
+        if (ts->state == STREAM_CONNECTED) {
+            reap_sends(ts);
+            if (ts->ev_closing) ending |= END_CLOSING;
+            if (ts->ev_terminated) ending |= END_TERMINATED;
+            if (ts->send_failed) ending |= END_FAILED;
+        }
+        ts->ending = ending;
+    }
+}
+
 /* Event iterator (mirrors posix_next_event).  Returns 1 with *out filled,
    or 0 when the round is drained.  Core owns every state transition via
    pt_apply_platform_event(); the adapter only does I/O and reports what
@@ -1262,7 +1293,9 @@ static int mactcp_next_event(PT_Context_Internal *ctx, PT_Event *out)
         udp_step(&g_mactcp.discovery_udp);
         udp_step(&g_mactcp.message_udp);
         heal_tcp_pool();
+        note_endings();
         mactcp_poll_udp(ctx);
+        PT_ROUND_WINDOW();
         g_mactcp.ev_started = 1;
         g_mactcp.ev_cursor = 0;
     }

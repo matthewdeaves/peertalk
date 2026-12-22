@@ -64,6 +64,17 @@ int fake_in_sys_heap(const void *p, size_t n)
 
 void SystemTask(void) {}
 
+static void (*s_round_hook)(void);
+
+void fake_round_window(void)
+{
+    void (*fn)(void) = s_round_hook;
+    s_round_hook = NULL;
+    if (fn) fn();
+}
+
+void fake_at_round_window(void (*fn)(void)) { s_round_hook = fn; }
+
 void DisposePtr(Ptr p)
 {
     long *h;

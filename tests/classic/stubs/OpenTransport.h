@@ -2,6 +2,10 @@
 #define STUB_OPENTRANSPORT_H
 #include "mac_types.h"
 
+/* The backend calls this between reading UDP and looking at connections. */
+void fake_round_window(void);
+#define PT_ROUND_WINDOW() fake_round_window()
+
 typedef struct FakeEP  *EndpointRef;
 typedef long            OTResult;
 typedef UInt32          OTFlags;

@@ -47,6 +47,10 @@
 #define OT_MAX_ENDPOINTS    (PT_MAC_MAX_PEERS + 1)
 #define UDP_DRAIN_MAX       32      /* datagrams/errors per socket per poll */
 
+#ifndef PT_ROUND_WINDOW
+#define PT_ROUND_WINDOW()   ((void)0)
+#endif
+
 /* Endpoint states */
 #define EP_FREE             0
 #define EP_ACCEPTING        1       /* OTAccept issued, not yet connected */
@@ -66,6 +70,8 @@
 #define EVT_BIT_PASSCON     5
 #define EVT_BIT_ACCEPTFAIL  6       /* the endpoint the accept was for */
 
+#define END_BITS            ((1 << EVT_BIT_DISCONNECT) | (1 << EVT_BIT_ORDREL))
+
 /* UDP uses same bit index */
 #define EVT_BIT_UDP_DATA    0
 
@@ -77,6 +83,7 @@ typedef struct {
     EndpointRef     ep;
     volatile UInt8  flags;
     int             state;
+    UInt8           ending;     /* END_BITS seen before this round's UDP */
     struct PT_Peer_Internal *owner; /* back-pointer to owning peer, NULL if free */
     unsigned char   sent_release, got_release;
     PT_Parting      parting;    /* valid while EP_CLOSING */
@@ -1039,6 +1046,19 @@ static void service_listener(PT_Context_Internal *ctx)
     }
 }
 
+/* A link is only treated as ended if it had ended before this round read
+   UDP: a peer's leave is sent ahead of its close, so it is then heard first
+   and the peer reported as having quit. */
+static void note_endings(void)
+{
+    int i;
+
+    for (i = 0; i < OT_MAX_ENDPOINTS; i++) {
+        g_ot.tcp_eps[i].ending =
+            (UInt8)(g_ot.tcp_eps[i].flags & END_BITS);
+    }
+}
+
 /* One-time work at the start of each drain round: service the listener
    (accept incoming connections inline, as MacTCP does) and the UDP
    endpoints.  These produce no PT_Event — incoming connections are wired
@@ -1051,8 +1071,10 @@ static void ot_round_start(PT_Context_Internal *ctx)
     service_listener(ctx);
 
     /* ---- UDP sockets ---- */
+    note_endings();
     poll_udp(ctx, &g_ot.discovery_udp, 1);
     poll_udp(ctx, &g_ot.message_udp, 0);
+    PT_ROUND_WINDOW();
 }
 
 /* A dial has been confirmed: the CONNECTED event.  Any other indication
@@ -1158,6 +1180,7 @@ static int dialing_event(OTEndpointSlot *slot, int had_data, int had_discon,
 static int ot_slot_event(OTEndpointSlot *slot, PT_Event *out)
 {
     int had_data, had_discon, had_ordrel, had_connect;
+    UInt8 due;
 
     if (slot->ep == kOTInvalidEndpointRef) return 0;
     /* the flags of an unfinished accept are read by finish_accept */
@@ -1167,8 +1190,12 @@ static int ot_slot_event(OTEndpointSlot *slot, PT_Event *out)
        OTAtomicClearBit returns previous state; notifier flags
        set after clear are preserved for the next round. */
     had_data    = OTAtomicClearBit((UInt8 *)&slot->flags, EVT_BIT_DATA);
-    had_discon  = OTAtomicClearBit((UInt8 *)&slot->flags, EVT_BIT_DISCONNECT);
-    had_ordrel  = OTAtomicClearBit((UInt8 *)&slot->flags, EVT_BIT_ORDREL);
+    /* an open link's end waits until the round after it arrived */
+    due = slot->state == EP_CONNECTED ? slot->ending : (UInt8)END_BITS;
+    had_discon  = (due & (1 << EVT_BIT_DISCONNECT)) &&
+        OTAtomicClearBit((UInt8 *)&slot->flags, EVT_BIT_DISCONNECT);
+    had_ordrel  = (due & (1 << EVT_BIT_ORDREL)) &&
+        OTAtomicClearBit((UInt8 *)&slot->flags, EVT_BIT_ORDREL);
     had_connect = OTAtomicClearBit((UInt8 *)&slot->flags, EVT_BIT_CONNECT);
     /* PASSCON needs no event: incoming accept is wired up in
        service_accepting. */
