@@ -104,6 +104,6 @@ target_link_libraries(myapp PRIVATE peertalk clog)
 [clog](https://github.com/matthewdeaves/clog) does the logging and is fetched for
 you. [csend](https://github.com/matthewdeaves/csend) is a chat app built on
 PeerTalk. Classic Mac builds use
-[Retro68](https://github.com/matthewdeaves/Retro68).
+[Retro68](https://github.com/autc04/Retro68).
 
 [0BSD](LICENSE): use it for anything, no credit needed.

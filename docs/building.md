@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- [Retro68](https://github.com/matthewdeaves/Retro68) fork for Classic Mac cross-compilation (`$RETRO68_TOOLCHAIN`)
+- [Retro68](https://github.com/autc04/Retro68) for Classic Mac cross-compilation (`$RETRO68_TOOLCHAIN`)
 - [clog](https://github.com/matthewdeaves/clog) — fetched automatically via FetchContent, or pass `-DCLOG_DIR=path` for a local checkout
 
 ## Building
