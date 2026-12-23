@@ -104,6 +104,9 @@ More: [building it yourself](docs/building.md), [testing](docs/testing.md),
   `PT_Shutdown`.
 - A peer that announced it was leaving (`PT_Shutdown` on its side) is reported
   as `PT_QUIT`. Data still unread from it is lost.
+- A peer that goes silent is disconnected after 8 s, or 20 s if only its
+  reliable link is silent and fast messages still arrive (a lossy Wi-Fi). Call
+  `PT_Poll` at least every few seconds, or the other side drops you.
 
 ## Upgrading to 1.14
 

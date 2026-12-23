@@ -32,7 +32,10 @@
 #define UDP_READS           16
 #define MAX_TCP_STREAMS     (PT_MAC_MAX_PEERS + 1)
 #define SEND_PBS            2       /* sends in flight per stream */
-#define SEND_ULP_SECONDS    PT_TCP_TIMEOUT
+/* The core drops a silent peer sooner; a send only has to outlast a lossy
+   patch.  A close is given up sooner. */
+#define SEND_ULP_SECONDS    PT_TCP_STALLED
+#define CLOSE_ULP_SECONDS   PT_TCP_TIMEOUT
 /* Datagrams per socket per poll. A slow Mac may poll only three times a second
    while its peers send fifteen each: whatever is left waits a whole frame, and
    the application falls behind. */
@@ -968,7 +971,7 @@ static void issue_close(TCPStreamSlot *ts)
     pb->ioCRefNum = g_mactcp.driver_ref;
     pb->tcpStream = ts->stream;
     pb->csCode = TCPClose;
-    pb->csParam.close.ulpTimeoutValue = SEND_ULP_SECONDS;
+    pb->csParam.close.ulpTimeoutValue = CLOSE_ULP_SECONDS;
     pb->csParam.close.ulpTimeoutAction = 1;          /* abort */
     pb->csParam.close.validityFlags = 0xC0;
     pb->ioCompletion = NULL;
