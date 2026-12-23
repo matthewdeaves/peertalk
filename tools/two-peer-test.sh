@@ -12,7 +12,7 @@
 #   seconds    per-peer run cap (default: 25)
 #
 # Requires: docker and a local image with bash, cmake and gcc, named by
-#           PT_IMAGE (default pt-dev); README.md, "Several peers on one Linux
+#           PT_IMAGE (default pt-dev); docs/testing.md, "Several peers on one Linux
 #           host", shows how to make one.
 # Exit code: 0 if BOTH peers print "*** PASS ***", else 1.
 set -u
@@ -28,7 +28,7 @@ mounts=(-v "$REPO":/workspace -v "$CLOG":/clog)
 
 # Ensure image exists
 if ! docker image inspect "$IMG" >/dev/null 2>&1; then
-  echo "ERROR: no Docker image '$IMG'. Make one as README.md shows, or set PT_IMAGE." >&2
+  echo "ERROR: no Docker image '$IMG'. Make one as docs/testing.md shows, or set PT_IMAGE." >&2
   exit 2
 fi
 

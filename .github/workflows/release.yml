@@ -29,8 +29,8 @@ jobs:
           cp include/peertalk.h pkg/include/
           cp build/libpeertalk.a pkg/lib/
           cp build/_deps/clog-build/libclog.a pkg/lib/
-          cp README.md LICENSE pkg/
-          tar czf libpeertalk-posix-linux-x86_64.tar.gz -C pkg include lib README.md LICENSE
+          cp -r README.md LICENSE docs ARCHITECTURE.md pkg/
+          tar czf libpeertalk-posix-linux-x86_64.tar.gz -C pkg include lib README.md LICENSE docs ARCHITECTURE.md
 
       - name: Package SDK source
         run: |
@@ -40,6 +40,8 @@ jobs:
             src/platform/ \
             CMakeLists.txt \
             README.md \
+            docs/ \
+            ARCHITECTURE.md \
             LICENSE
 
       - name: Check the source package builds on its own
@@ -58,7 +60,8 @@ jobs:
           fi
           {
             echo "notes<<ENDOFNOTES"
-            sed -n '/^## Upgrading to /,/^## Memory/p' README.md | sed '$d'
+            sed -n '/^## Upgrading to /,$p' docs/details.md
+            echo ""
             echo "## What's in this release"
             echo ""
             echo "**Pre-built POSIX library** (\`libpeertalk-posix-linux-x86_64.tar.gz\`):"
