@@ -90,8 +90,9 @@ More: [building it yourself](docs/building.md), [testing](docs/testing.md),
 
 ## Rules to follow
 
-- Call `PT_Poll` at least every few seconds. A peer that is silent for 8 s is
-  disconnected.
+- A peer that goes silent is disconnected after 8 s, or 20 s if only its
+  reliable link is silent and fast messages still arrive (a lossy Wi-Fi). Call
+  `PT_Poll` at least every few seconds, or the other side drops you.
 - Don't call `PT_Poll` from inside a callback.
 - `PT_Send` with `PT_RELIABLE` returning `PT_OK` means the message is delivered
   or the peer is reported disconnected. The application does not retry or
@@ -104,9 +105,6 @@ More: [building it yourself](docs/building.md), [testing](docs/testing.md),
   `PT_Shutdown`.
 - A peer that announced it was leaving (`PT_Shutdown` on its side) is reported
   as `PT_QUIT`. Data still unread from it is lost.
-- A peer that goes silent is disconnected after 8 s, or 20 s if only its
-  reliable link is silent and fast messages still arrive (a lossy Wi-Fi). Call
-  `PT_Poll` at least every few seconds, or the other side drops you.
 
 ## Upgrading to 1.14
 
