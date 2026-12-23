@@ -224,7 +224,8 @@ CLOG_DIR=/path/to/clog tools/mesh-test.sh pt-dev
   quitting then waits for the write however long it takes.
 - A peer that announced it was leaving (`PT_Shutdown` on its side) is reported
   as `PT_QUIT`. Data still unread from it is lost.
-- A peer that goes silent is disconnected after 8 s. Call `PT_Poll` at least
+- A peer that goes silent is disconnected after 8 s, or 20 s if only its
+  reliable link is silent and fast messages still arrive (a lossy Wi-Fi). Call `PT_Poll` at least
   every few seconds, or the other side drops you.
 
 ## Upgrading to 1.14

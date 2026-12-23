@@ -148,6 +148,7 @@ PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx)
             ctx->peers[i].addr_str[0] = '\0';
             ctx->peers[i].last_seen = 0;
             ctx->peers[i].last_tcp_activity = 0;
+            ctx->peers[i].last_udp = 0;
             ctx->peers[i].last_tcp_send = 0;
             ctx->peers[i].connect_start = 0;
             ctx->peers[i].mesh_wait = 0;
@@ -717,6 +718,21 @@ int pt_interval_due(unsigned long *next, unsigned long now,
     return 1;
 }
 
+/* 1 once a link counts as dead.  A TCP that backs off between resends can be
+   silent for longer than PT_TCP_TIMEOUT on a lossy network, so a peer whose
+   fast messages still arrive gets PT_TCP_STALLED seconds. */
+static int pt_link_dead(const PT_Context_Internal *ctx,
+                        const PT_Peer_Internal *peer)
+{
+    unsigned long silent;
+
+    if (peer->last_tcp_activity == 0) return 0;
+    silent = PT_ELAPSED(ctx->current_time, peer->last_tcp_activity);
+    if (silent < PT_TCP_TIMEOUT) return 0;
+    if (silent >= PT_TCP_STALLED || peer->last_udp == 0) return 1;
+    return PT_ELAPSED(ctx->current_time, peer->last_udp) >= PT_TCP_TIMEOUT;
+}
+
 /* Per-peer connect/keepalive/inactivity sweep.  Split out of PT_Poll so
    the core-logic unit tests can drive it directly by setting
    ctx->current_time, as with pt_discovery_check_timeouts(). */
@@ -733,6 +749,8 @@ void pt_check_peer_timeouts(PT_Context_Internal *ctx)
             pt_clamp_stamp(ctx->peers[i].last_tcp_send, ctx->current_time);
         ctx->peers[i].last_tcp_activity =
             pt_clamp_stamp(ctx->peers[i].last_tcp_activity, ctx->current_time);
+        ctx->peers[i].last_udp =
+            pt_clamp_stamp(ctx->peers[i].last_udp, ctx->current_time);
 
         /* TCP connect timeout */
         if (ctx->peers[i].connect_start > 0 &&
@@ -752,9 +770,7 @@ void pt_check_peer_timeouts(PT_Context_Internal *ctx)
 
         /* TCP inactivity timeout */
         if (ctx->peers[i].state == PT_PEER_CONNECTED &&
-            ctx->peers[i].last_tcp_activity > 0 &&
-            PT_ELAPSED(ctx->current_time, ctx->peers[i].last_tcp_activity) >=
-                PT_TCP_TIMEOUT) {
+            pt_link_dead(ctx, &ctx->peers[i])) {
             CLOG_WARN("TCP timeout for %s", ctx->peers[i].name);
             pt_handle_peer_disconnect(ctx, &ctx->peers[i],
                                       PT_TIMEOUT);

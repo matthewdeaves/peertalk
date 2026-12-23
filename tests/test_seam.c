@@ -2038,6 +2038,49 @@ static void test_peer_timeouts(void)
     CHECK(g_disconnected == 1, "inactivity: on_disconnected fired");
     CHECK(g_last_reason == PT_TIMEOUT, "inactivity: reason is TIMEOUT");
 
+    /* --- lossy link: TCP silent, fast messages still arriving --- */
+    reset_all_peers();
+    reset_recorders();
+    p = &g_ctx->peers[0];
+    p->in_use = 1;
+    p->state = PT_PEER_CONNECTED;
+    p->connect_start = 0;
+    p->ip_addr = 0x0A000005UL;
+    p->last_tcp_activity = 1000;
+    p->last_tcp_send = 1000 + PT_TCP_STALLED;
+    p->platform_peer.tcp_fd = -1;
+    strcpy(p->name, "lossy");
+    {
+        static const unsigned char FAST[] = { 0, 1, 0x10, 0x55 };
+        g_ctx->current_time = 1000 + PT_TCP_STALLED - 1;
+        pt_messaging_process_udp_data(g_ctx, FAST, sizeof(FAST),
+                                      0x0A000005UL);
+    }
+    pt_check_peer_timeouts(g_ctx);
+    CHECK(g_disconnected == 0, "lossy: kept while fast messages arrive");
+    g_ctx->current_time = 1000 + PT_TCP_STALLED;
+    pt_check_peer_timeouts(g_ctx);
+    CHECK(g_disconnected == 1, "lossy: dropped once TCP is stalled for good");
+
+    /* --- fast messages stopped too --- */
+    reset_all_peers();
+    reset_recorders();
+    p = &g_ctx->peers[0];
+    p->in_use = 1;
+    p->state = PT_PEER_CONNECTED;
+    p->connect_start = 0;
+    p->last_tcp_activity = 1000;
+    p->last_udp = 1002;
+    p->last_tcp_send = 1002 + PT_TCP_TIMEOUT;
+    p->platform_peer.tcp_fd = -1;
+    strcpy(p->name, "gone");
+    g_ctx->current_time = 1002 + PT_TCP_TIMEOUT - 1;
+    pt_check_peer_timeouts(g_ctx);
+    CHECK(g_disconnected == 0, "gone: still within the time after the last one");
+    g_ctx->current_time = 1002 + PT_TCP_TIMEOUT;
+    pt_check_peer_timeouts(g_ctx);
+    CHECK(g_disconnected == 1, "gone: dropped when both are silent");
+
     /* --- healthy peer: every timer recent, nothing fires --- */
     reset_all_peers();
     reset_recorders();
