@@ -12,7 +12,7 @@ Rules for code that runs at interrupt time (MacTCP ASR, OT notifiers, ADSP callb
 - Set volatile flags
 - Increment counters
 - Read pre-allocated buffers
-- Use `pt_memcpy_isr()` (byte-copy, no Toolbox)
+- Copy bytes with a plain loop (no Toolbox)
 - Issue additional asynchronous network calls (MacTCP ASR only)
 
 **At interrupt time, you CANNOT:**
@@ -45,7 +45,7 @@ All interrupt-time callbacks must preserve registers. The exact requirements var
 
 | Instead of... | Use... |
 |---------------|--------|
-| `memcpy()` | `pt_memcpy_isr()` |
+| `memcpy()` | A plain byte loop |
 | `TickCount()` | Set `timestamp = 0`, main loop timestamps |
 | `malloc()` | Pre-allocated buffers in context struct |
 | Sync network calls | Async calls with completion callbacks |
@@ -145,7 +145,7 @@ my_buffer = NewPtrClear(BUFFER_SIZE);
 /* Lock if using handles: HLock(my_handle); */
 
 /* At interrupt time - use pre-allocated buffer */
-pt_memcpy_isr(my_buffer, data, len);  /* Safe */
+for (i = 0; i < len; i++) my_buffer[i] = data[i];  /* Safe */
 ```
 
 ## Deferred Task Manager

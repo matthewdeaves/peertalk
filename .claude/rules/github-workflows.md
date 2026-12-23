@@ -1,3 +1,9 @@
+---
+description: Rules for GitHub Actions workflows
+paths:
+  - ".github/workflows/**"
+---
+
 # GitHub Workflow Best Practices
 
 Rules for writing clean, maintainable GitHub Actions workflows.

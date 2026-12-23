@@ -1,7 +1,7 @@
 ---
 description: MacTCP-specific rules and patterns
 paths:
-  - "src/mactcp/**/*"
+  - "src/platform/mactcp/**/*"
 ---
 
 # MacTCP Rules

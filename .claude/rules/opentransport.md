@@ -1,7 +1,7 @@
 ---
 description: Open Transport-specific rules and patterns
 paths:
-  - "src/opentransport/**/*"
+  - "src/platform/opentransport/**/*"
 ---
 
 # Open Transport Rules

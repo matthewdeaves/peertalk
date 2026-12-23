@@ -82,7 +82,7 @@ ARCHITECTURE.md MUST contain all of the following sections. If any are missing, 
     - For each chunk: build 8B header (base 4B + 2B seq + 2B total) + payload slice
     - Send each chunk via platform tcp_send
     - Receiver: pt_messaging_process_tcp_data sees CHUNK_FLAG
-    - First chunk (seq=0): record stride and total, start reassembly timer (5s)
+    - First chunk (seq=0): record stride and total, start reassembly
     - Each chunk: copy to reassembly_buf at offset = seq × stride
     - Last chunk: deliver complete message to callback
     - Read pt_messaging.c send path and receive path for exact details
@@ -91,11 +91,10 @@ ARCHITECTURE.md MUST contain all of the following sections. If any are missing, 
     - App calls PT_Poll(ctx)
     - Core updates current_time
     - Core checks discovery broadcast timer (every 2s)
-    - Core calls platform poll()
-    - Platform checks each socket/stream/endpoint for events
+    - Core drains the platform with next_event() until it returns 0
     - For each event: dispatch to core (discovery_receive, process_tcp_data, process_udp_data, handle_disconnect)
-    - Core checks timeouts: discovery (15s), TCP inactivity (60s), connect (15s), reassembly (5s)
-    - Read pt_core.c PT_Poll and the platform poll functions for the exact sequence
+    - Core checks timeouts: discovery (15s), TCP inactivity (`PT_TCP_TIMEOUT`), connect (`PT_CONNECT_TIMEOUT`)
+    - Read pt_core.c PT_Poll and each backend's next_event for the exact sequence
 
 ## Execution Steps
 
@@ -117,7 +116,7 @@ For each claim found in Step 1, verify against the codebase:
 6. **Test apps** — `ls tests/test_*.c`
 7. **Port numbers** — grep `pt_internal.h`
 8. **Wire protocol** — grep for header sizes, version, magic bytes
-9. **Machine specs** — read `.claude/mcp-servers/classic-mac-hardware/machines.json` or CLAUDE.md
+9. **Machine specs** — read CLAUDE.md
 10. **Behavioral accuracy** — read the actual functions referenced in sequence diagrams to verify the flow is correct
 
 ### Step 3: Compare and Fix
