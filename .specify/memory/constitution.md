@@ -128,7 +128,7 @@ identical on every platform.
 ### VII. Logging Is a Separate Library
 
 PeerTalk depends on clog for logging. clog is developed in its
-own repository (`~/Desktop/clog`) and linked as a static
+own repository (`$CLOG_DIR`, default `~/clog`) and linked as a static
 library. Applications MAY use clog independently.
 
 ### VIII. Test Apps and Demo Apps Prove the SDK
