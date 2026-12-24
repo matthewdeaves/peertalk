@@ -737,6 +737,56 @@ static void t_disconnect_silent(void)
     CHECK(c2 >= 0 && g_conn == 2, "slot usable again");
 }
 
+/* A dial and a goodbye made long after the last poll are timed from when
+   they are made. */
+static void t_after_a_gap(void)
+{
+    int c;
+    PT_Peer *p;
+    start();
+    disc_pkt(OTHER_IP);
+    poll_n(2);
+    p = PT_GetPeer(ctx, 0);
+    fake_ticks += 16 * 60;
+    disc_pkt(OTHER_IP);         /* still announcing, unread */
+    g_errs = 0;
+    CHECK(p && PT_Connect(ctx, p) == PT_OK, "dialling");
+    poll_n(2);
+    CHECK(g_errs == 0, "not timed out at once");
+    fake_dial_result(fake_dialed(OTHER_IP), 1);
+    poll_n(3);
+    CHECK(g_conn == 1, "connected");
+    c = accept_one(PEER_IP);
+    fake_set_window(c, 0);
+    fake_ticks += 16 * 60;
+    PT_Disconnect(ctx, g_peer);
+    poll_n(2);
+    CHECK(!fake_aborted(c), "the goodbye is not given up on at once");
+    fake_set_window(c, -1);
+    poll_n(10);
+    CHECK(fake_closed_orderly(c) && !fake_aborted(c), "and goes out");
+}
+
+static void dial_on_found(PT_Peer *p, void *u)
+{
+    (void)u;
+    fake_ticks += 16 * 60;      /* a dialog before the answer */
+    PT_Connect(ctx, p);
+}
+
+/* The same for a dial made by a callback that had held the poll up. */
+static void t_dial_after_slow_callback(void)
+{
+    start();
+    g_errs = 0;
+    PT_OnPeerDiscovered(ctx, dial_on_found, NULL);
+    disc_pkt(OTHER_IP);
+    poll_n(1);
+    disc_pkt(OTHER_IP);
+    poll_n(3);
+    CHECK(fake_dialed(OTHER_IP) >= 0 && g_errs == 0, "still dialling");
+}
+
 /* A redial while the old connection is still draining gets none of the old
    bytes. */
 static void t_redial_while_closing(void)
@@ -1866,6 +1916,8 @@ int main(int argc, char **argv)
         {"oversize", t_oversize},
         {"remote_close", t_remote_close},
         {"shutdown", t_shutdown},
+        {"after_a_gap", t_after_a_gap},
+        {"dial_after_slow_callback", t_dial_after_slow_callback},
         {"gone_and_back_they_dialled", t_gone_and_back_they_dialled},
         {"gone_and_back_we_dialled", t_gone_and_back_we_dialled},
         {"gone_and_back_low", t_gone_and_back_low},

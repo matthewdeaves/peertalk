@@ -1082,7 +1082,7 @@ static void mactcp_tcp_disconnect(PT_Context_Internal *ctx,
     if (ts->state == STREAM_CONNECTED && !ts->send_failed &&
         !ts->ev_terminated) {
         drop_closing(peer);
-        pt_parting_begin(&ts->parting, ctx, peer);
+        pt_parting_begin(&ts->parting, peer);
         ts->state = STREAM_CLOSING;
         ts->owner = NULL;
         closing_step(idx);

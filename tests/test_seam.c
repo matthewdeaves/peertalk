@@ -2554,10 +2554,10 @@ static void test_clock_step_back_recovers(void)
     reset_recorders();
     p = &g_ctx->peers[0];
     p->in_use = 1; p->state = PT_PEER_DISCOVERED;
-    p->connect_start = 1000;
-    g_ctx->current_time = 900;
+    p->connect_start = pt_platform_time() + 1000;  /* ahead of the clock */
+    g_ctx->current_time = p->connect_start - 100;
     pt_check_peer_timeouts(g_ctx);
-    g_ctx->current_time = 900 + PT_CONNECT_TIMEOUT;
+    g_ctx->current_time += PT_CONNECT_TIMEOUT;
     pt_check_peer_timeouts(g_ctx);
     CHECK(g_disconnect_calls == 1 && p->connect_start == 0,
           "step back: dial still times out");

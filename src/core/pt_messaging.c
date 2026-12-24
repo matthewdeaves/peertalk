@@ -36,14 +36,13 @@ void pt_txq_flush(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
     if (peer->txq_len == 0) peer->txq_head = 0;
 }
 
-void pt_parting_begin(PT_Parting *p, const PT_Context_Internal *ctx,
-                      PT_Peer_Internal *peer)
+void pt_parting_begin(PT_Parting *p, PT_Peer_Internal *peer)
 {
     peer->txq_holder = p;
     p->peer = peer;
     p->head = peer->txq_head;
     p->left = peer->txq_len;
-    p->since = ctx->current_time;
+    p->since = pt_platform_time();  /* PT_Disconnect may be long after a poll */
 }
 
 size_t pt_parting_next(const PT_Parting *p, const unsigned char **buf)

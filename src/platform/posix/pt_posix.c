@@ -655,7 +655,7 @@ static void posix_tcp_disconnect(PT_Context_Internal *ctx,
     closing_abort(&g_posix.closing[slot]);
     g_posix.closing[slot].fd = fd;
     g_posix.closing[slot].shut = 0;
-    pt_parting_begin(&g_posix.closing[slot].out, ctx, peer);
+    pt_parting_begin(&g_posix.closing[slot].out, peer);
 }
 
 /* True if any peer slot holds fd.  A re-entrant on_connected can release the

@@ -723,9 +723,10 @@ static PT_Status pt_dial(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
     status = ctx->platform_ops->tcp_connect(ctx, peer);
     if (status != PT_OK) return status;
 
-    /* connect_start == 0 means "no dial in flight", but current_time can
-       legitimately be 0 (just after boot / a TickCount wrap): never store 0. */
-    peer->connect_start = ctx->current_time ? ctx->current_time : 1;
+    /* The clock as it is now: the last poll may be long past.  0 means "no
+       dial in flight", so it is never stored. */
+    peer->connect_start = pt_platform_time();
+    if (peer->connect_start == 0) peer->connect_start = 1;
     CLOG_INFO("Connecting to %s...", peer->name);
     return PT_OK;
 }
@@ -867,8 +868,13 @@ void pt_check_peer_timeouts(PT_Context_Internal *ctx)
     for (i = 0; i < ctx->max_peers; i++) {
         if (!ctx->peers[i].in_use) continue;
 
-        ctx->peers[i].connect_start =
-            pt_clamp_stamp(ctx->peers[i].connect_start, ctx->current_time);
+        /* A dial made since this poll began is ahead of current_time, and
+           rightly; only one ahead of the clock itself is stale. */
+        if (ctx->peers[i].connect_start > ctx->current_time &&
+            ctx->peers[i].connect_start > pt_platform_time()) {
+            ctx->peers[i].connect_start =
+                pt_clamp_stamp(ctx->peers[i].connect_start, ctx->current_time);
+        }
         ctx->peers[i].last_tcp_send =
             pt_clamp_stamp(ctx->peers[i].last_tcp_send, ctx->current_time);
         ctx->peers[i].last_tcp_activity =

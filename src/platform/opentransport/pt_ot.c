@@ -837,7 +837,7 @@ static void ot_tcp_disconnect(PT_Context_Internal *ctx,
 
     if (slot->state == EP_CONNECTED && OTLook(slot->ep) != T_DISCONNECT) {
         drop_closing(peer);
-        pt_parting_begin(&slot->parting, ctx, peer);
+        pt_parting_begin(&slot->parting, peer);
         slot->state = EP_CLOSING;
         slot->owner = NULL;
         closing_step(slot);

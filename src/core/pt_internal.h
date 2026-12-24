@@ -375,7 +375,7 @@ typedef struct {
     unsigned long  since;       /* when the close began */
 } PT_Parting;
 
-void      pt_parting_begin(PT_Parting *p, const PT_Context_Internal *ctx,
+void      pt_parting_begin(PT_Parting *p,
                            PT_Peer_Internal *peer);
 void      pt_parting_release(const PT_Parting *p);
 /* Next contiguous run still to send; 0 when there is none. */
