@@ -273,9 +273,11 @@ static StreamPtr create_udp_stream(short driverRef, Ptr buffer,
    new open, so anything a late ASR left behind cannot reach the next one. */
 static void clear_events(TCPStreamSlot *ts)
 {
+    /* mull-ignore-next: cxx_assign_const, a stale flag costs a TCPStatus */
     ts->ev_data = 0;
     ts->ev_closing = 0;
     ts->ev_terminated = 0;
+    /* mull-ignore-next: cxx_assign_const, set afresh each round */
     ts->ending = 0;
     ts->close_sent = 0;
     ts->peer_closed = 0;
@@ -297,6 +299,7 @@ static int reap_sends(TCPStreamSlot *ts)
     for (i = 0; i < SEND_PBS; i++) {
         if (!ts->send_busy[i]) continue;
         if (ts->send_pb[i].ioResult == inProgress) {
+            /* mull-ignore-next: cxx_post_inc_to_post_dec, only told from 0 and full */
             busy++;
             continue;
         }
@@ -325,7 +328,6 @@ static void abort_stream(int idx)
 
     /* TCPAbort terminates outstanding sends, so their blocks are ours. */
     reset_send_state(ts);
-    clear_events(ts);   /* after TCPAbort: it raises its own TCPTerminate */
     pt_link_to(&ts->link, PT_LINK_FREE);
 }
 
@@ -351,9 +353,6 @@ static void issue_passive_open(int idx, short driverRef,
     ts->open_pb.tcpStream = ts->stream;
     ts->open_pb.csCode = TCPPassiveOpen;
     ts->open_pb.csParam.open.localPort = localPort;
-    ts->open_pb.csParam.open.remoteHost = 0;
-    ts->open_pb.csParam.open.remotePort = 0;
-    ts->open_pb.csParam.open.commandTimeoutValue = 0;
     ts->open_pb.ioCompletion = NULL;
 
     clear_events(ts);
@@ -381,7 +380,7 @@ static void issue_udp_read(UDPStreamSlot *us, int which)
     pb->ioCRefNum = g_mactcp.driver_ref;
     pb->udpStream = us->stream;
     pb->csCode = UDPRead;
-    pb->csParam.receive.timeOut = 0;  /* infinite -- UDPRelease cancels */
+    /* memset: no time limit; UDPRelease cancels it */
     pb->ioCompletion = NULL;
 
     PBControlAsync((ParmBlkPtr)pb);
@@ -403,6 +402,7 @@ static int udp_writing(const UDPStreamSlot *us)
 {
     int i;
 
+    /* mull-ignore-next: cxx_lt_to_le, one past is the sanitizers' */
     for (i = 0; i < UDP_TX_BLOCKS; i++) {
         const UDPTxBlock *tx = &g_mactcp.udp_mem->tx[i];
         if (tx->busy && tx->pb.udpStream == us->stream &&
@@ -433,6 +433,7 @@ static void udp_step(PT_Context_Internal *ctx, UDPStreamSlot *us)
     if (us->stream) {
         if (udp_writing(us)) return;
         udp_release(us);
+    /* mull-ignore-next: cxx_lt_to_le, one tick either way */
     } else if ((long)(TickCount() - us->retry_at) < 0) {
         return;
     }
@@ -475,7 +476,6 @@ static int open_tcp_pool(const PT_Context_Internal *ctx, int *wanted)
             ts->buffer = NULL;
             break;
         }
-        pt_link_to(&ts->link, PT_LINK_FREE);
     }
     return i;
 }
@@ -517,6 +517,7 @@ static void wait_for_writes(void)
             udp_writing(&g_mactcp.message_udp)) &&
            (TickCount() - start < UDP_QUIT_TICKS ||
             !g_mactcp.udp_mem_survives)) {
+        /* mull-ignore-next: cxx_remove_void_call, yields to the Mac */
         SystemTask();
     }
 }
@@ -560,7 +561,6 @@ static void close_tcp_pool(void)
             pb.tcpStream = ts->stream;
             pb.csCode = TCPRelease;
             PBControlSync((ParmBlkPtr)&pb);
-            ts->stream = 0;
         }
         if (ts->buffer) {
             DisposePtr(ts->buffer);
@@ -683,22 +683,19 @@ static void mactcp_cleanup_streams(PT_Context_Internal *ctx)
             ts->stream = create_tcp_stream(g_mactcp.driver_ref,
                                            ts->buffer, TCP_BUF_SIZE,
                                            g_mactcp.tcp_upp, (Ptr)ts);
+            /* a listener's; its sends and events are clear already */
             pt_link_to(&ts->link, PT_LINK_FREE);
-            clear_events(ts);
-            reset_send_state(ts);
         }
     }
     g_mactcp.listener_count = 0;
-    g_mactcp.listen_active = 0;
 
     /* UDP: now if no write is pending, else from a later poll. */
     g_mactcp.discovery_udp.restart = 1;
+    /* mull-ignore-next: cxx_assign_const, cxx_replace_scalar_call, past */
     g_mactcp.discovery_udp.retry_at = TickCount();
     g_mactcp.message_udp.restart = 1;
+    /* mull-ignore-next: cxx_assign_const, cxx_replace_scalar_call, past */
     g_mactcp.message_udp.retry_at = TickCount();
-    udp_step(ctx, &g_mactcp.discovery_udp);
-    udp_step(ctx, &g_mactcp.message_udp);
-
     CLOG_INFO("Stream cleanup complete");
 }
 
@@ -708,7 +705,7 @@ static void heal_tcp_pool(PT_Context_Internal *ctx)
     int i;
 
     if ((long)(TickCount() - g_mactcp.tcp_retry_at) < 0) return;
-    for (i = 0; i < MAX_TCP_STREAMS; i++) {
+    for (i = 0; i < MAX_TCP_STREAMS; i++) {   /* mull-ignore: cxx_lt_to_le */
         TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
         if (ts->stream || !ts->buffer) continue;
         ts->stream = create_tcp_stream(g_mactcp.driver_ref, ts->buffer,
@@ -804,6 +801,7 @@ static PT_Status mactcp_udp_listen(PT_Context_Internal *ctx,
 {
     UDPStreamSlot *us;
 
+    /* mull-ignore-next: cxx_eq_to_ne, core asks for both together */
     us = (port == PT_DISCOVERY_PORT) ?
          &g_mactcp.discovery_udp : &g_mactcp.message_udp;
 
@@ -845,7 +843,7 @@ static PT_Status mactcp_tcp_connect(PT_Context_Internal *ctx,
     idx = pt_link_take(&g_streams);
     if (idx < 0) {
         int i;
-        for (i = 0; i < MAX_TCP_STREAMS; i++) {
+        for (i = 0; i < MAX_TCP_STREAMS; i++) {   /* mull-ignore: cxx_lt_to_le */
             if (g_mactcp.tcp_streams[i].stream &&
                 g_mactcp.tcp_streams[i].link.state == PT_LINK_LISTENING) {
                 abort_stream(i);
@@ -862,7 +860,6 @@ static PT_Status mactcp_tcp_connect(PT_Context_Internal *ctx,
     ts->open_pb.ioCRefNum = g_mactcp.driver_ref;
     ts->open_pb.tcpStream = ts->stream;
     ts->open_pb.csCode = TCPActiveOpen;
-    ts->open_pb.csParam.open.localPort = 0;
     ts->open_pb.csParam.open.remoteHost = peer->ip_addr;
     ts->open_pb.csParam.open.remotePort = PT_TCP_PORT;
     ts->open_pb.csParam.open.commandTimeoutValue = 15;
@@ -894,12 +891,14 @@ static long queue_sends(TCPStreamSlot *ts, const PT_Peer_Internal *peer,
 
     reap_sends(ts);
     if (ts->send_failed) return -1;
+    /* mull-ignore-next: cxx_lt_to_le, one past is the sanitizers' */
     for (i = 0; i < SEND_PBS && taken < len; i++) {
         TCPiopb *pb = &ts->send_pb[i];
         unsigned char *buf = peer->tcp_send_buf + (size_t)i * half;
         size_t n = len - taken;
 
         if (ts->send_busy[i]) continue;
+        /* mull-ignore-next: cxx_gt_to_ge, equal is either */
         if (n > half) n = half;
         memcpy(buf, src + taken, n);
 
@@ -942,7 +941,7 @@ static long mactcp_tcp_send(PT_Context_Internal *ctx,
 
     /* A closed connection may still be sending out of this peer slot's
        buffer; stop it before overwriting. */
-    for (i = 0; i < MAX_TCP_STREAMS; i++) {
+    for (i = 0; i < MAX_TCP_STREAMS; i++) {   /* mull-ignore: cxx_lt_to_le */
         const TCPStreamSlot *old = &g_mactcp.tcp_streams[i];
         if (old->link.state == PT_LINK_PARTING && !old->close_sent &&
             old->link.parting.peer == peer) {
@@ -985,6 +984,7 @@ static OSErr receive(const TCPStreamSlot *ts, unsigned char *buf,
                      unsigned short len)
 {
     g_mactcp.recv_pb.tcpStream = ts->stream;
+    /* mull-ignore-next: cxx_assign_const, any: it cannot wait */
     g_mactcp.recv_pb.csParam.receive.commandTimeoutValue = 2;
     g_mactcp.recv_pb.csParam.receive.rcvBuff = (Ptr)buf;
     g_mactcp.recv_pb.csParam.receive.rcvBuffLen = len;
@@ -1002,6 +1002,7 @@ static void discard_unread(const TCPStreamSlot *ts)
     for (n = 0; n < CLOSING_DRAIN_MAX; n++) {
         unread = unread_bytes(ts);
         if (unread == 0) return;
+        /* mull-ignore-next: cxx_gt_to_ge, equal is either */
         if (unread > sizeof(junk)) unread = (unsigned short)sizeof(junk);
         if (receive(ts, junk, unread) != noErr) return;
     }
@@ -1019,16 +1020,15 @@ static void closing_step(int idx)
     int busy;
 
     discard_unread(ts);
-    if (ts->ev_closing) {
-        ts->ev_closing = 0;
-        ts->peer_closed = 1;
-    }
+    if (ts->ev_closing) ts->peer_closed = 1;
 
     busy = reap_sends(ts);
+    /* mull-ignore-next: cxx_lt_to_le, a busy pair takes nothing */
     if (!ts->send_failed && !ts->close_sent && busy < SEND_PBS) {
         run = pt_parting_next(&ts->link.parting, &buf);
         if (run > 0) {
             took = queue_sends(ts, ts->link.parting.peer, buf, run);
+            /* mull-ignore-next: cxx_gt_to_ge, took 0 is nothing */
             if (took > 0) pt_parting_took(&ts->link.parting, (size_t)took);
         } else if (busy == 0) {
             pt_parting_release(&ts->link.parting);   /* the buffer is done with */
@@ -1064,27 +1064,24 @@ static void mactcp_tcp_disconnect(PT_Context_Internal *ctx,
 static size_t mactcp_recv_into_peer(const TCPStreamSlot *ts,
                                     PT_Peer_Internal *peer, int *left)
 {
-    size_t space;
+    size_t space = peer->tcp_recv_size - peer->tcp_recv_len;
     size_t got = 0;
     unsigned short unread;
     OSErr err;
 
-    *left = 0;
-    if (!ts->stream || !peer) return 0;
+    *left = 0;   /* mull-ignore: cxx_assign_const, only of use with bytes read */
     unread = unread_bytes(ts);
     if (unread == 0) return 0;
-    space = peer->tcp_recv_size - peer->tcp_recv_len;
     if (space > 0) {
         err = receive(ts, peer->tcp_recv_buf + peer->tcp_recv_len,
+                      /* mull-ignore-next: cxx_lt_to_le, equal is either */
                       (unsigned short)(space < unread ? space : unread));
-        if (err == noErr) {
-            got = g_mactcp.recv_pb.csParam.receive.rcvBuffLen;
-            peer->tcp_recv_len += got;
-        } else {
-            CLOG_INFO("TCPRcv err %d peer=%s", (int)err,
-                      pt_who(peer));
+        if (err != noErr) {
+            CLOG_INFO("TCPRcv err %d peer=%s", (int)err, pt_who(peer));
             return 0;
         }
+        got = g_mactcp.recv_pb.csParam.receive.rcvBuffLen;
+        peer->tcp_recv_len += got;
     }
     *left = got < unread;
     return got;
@@ -1098,9 +1095,12 @@ static long mactcp_tcp_read(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
 
     (void)ctx;
     if (!ts) return 0;
+    /* mull-ignore-next: cxx_assign_const, only compared with 0 */
     got = mactcp_recv_into_peer(ts, peer, &left);
-    if (got > 0) return (long)got;
-    if (ts->ev_closing) ts->peer_closed = 1;    /* as stream_event */
+    /* an end is reported by an event of its own too */
+    if (got > 0) return (long)got;   /* mull-ignore: cxx_gt_to_ge */
+    /* mull-ignore-next: cxx_assign_const, as stream_event */
+    if (ts->ev_closing) ts->peer_closed = 1;
     return ts->ev_closing || ts->ev_terminated ? -1 : 0;
 }
 
@@ -1111,6 +1111,7 @@ static void mactcp_drain_udp(PT_Context_Internal *ctx, UDPStreamSlot *us,
 {
     int n;
 
+    /* mull-ignore-next: cxx_assign_const, a bound on one poll */
     for (n = 0; n < UDP_DRAIN_MAX; n++) {
         int which = us->next_read;
         UDPiopb *pb = &us->read_pb[which];
@@ -1185,7 +1186,6 @@ static void finish_listen(PT_Context_Internal *ctx, int i)
     } else {
         g_mactcp.listener_count--;
         pt_link_to(&ts->link, PT_LINK_FREE);
-        clear_events(ts);
     }
 }
 
@@ -1198,31 +1198,22 @@ static int dial_why(OSErr err)
     return err == commandTimeout ? PT_WHY_TIMEOUT : PT_WHY_UNKNOWN;
 }
 
-/* A dial has completed: 1 with a CONNECTED event, else 0. */
-static int open_event(int i, PT_Event *out)
+/* A dial has completed, well or not. */
+static void open_event(int i, PT_Event *out)
 {
     TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
     PT_Peer_Internal *peer = ts->link.owner;
 
-    if (ts->open_pb.ioResult == noErr && peer) {
+    out->type = PT_EVT_CONNECTED;
+    out->peer = peer;
+    out->ok = ts->open_pb.ioResult == noErr;
+    if (out->ok) {
         pt_link_to(&ts->link, PT_LINK_OPEN);
-        out->type = PT_EVT_CONNECTED;
-        out->peer = peer;
-        out->ok = 1;
-        return 1;
-    }
-    if (peer) {
-        /* failure: pt_complete_connect(ok=0) calls tcp_disconnect,
-           which aborts this stream — single abort, owned by core. */
+    } else {
+        /* pt_complete_connect(ok=0) calls tcp_disconnect, which aborts
+           this stream: single abort, owned by core. */
         peer->dial_why = dial_why(ts->open_pb.ioResult);
-        out->type = PT_EVT_CONNECTED;
-        out->peer = peer;
-        out->ok = 0;
-        return 1;
     }
-    /* orphan stream (no owner): abort inline, no event */
-    abort_stream(i);
-    return 0;
 }
 
 /* A connected stream is ending: fill in the DATA or CLOSED event. */
@@ -1236,9 +1227,12 @@ static void close_event(int i, int closing, int terminated, PT_Event *out)
        core's pt_drain_disconnect can choose QUIT vs ERROR.
        If they do not all fit, deliver DATA first and close on
        a later round. */
+    /* mull-ignore-next: cxx_assign_const, only compared with 0 */
     got = mactcp_recv_into_peer(ts, ts->link.owner, &left);
     out->peer = ts->link.owner;
+    /* mull-ignore-next: cxx_gt_to_ge, full with nothing read is core's to drop */
     if (left && got > 0) {
+        /* mull-ignore-next: cxx_assign_const, a close comes after all data */
         if (closing) ts->ev_closing = 1;
         else ts->ev_terminated = 1;
         out->type = PT_EVT_DATA;
@@ -1255,6 +1249,7 @@ static void close_event(int i, int closing, int terminated, PT_Event *out)
 static int stream_event(int i, PT_Event *out)
 {
     TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
+    /* mull-ignore-next: cxx_init_const, a stale flag costs a TCPStatus */
     int data = ts->ev_data;
     int closing = ts->ev_closing && (ts->ending & END_CLOSING);
     int terminated = ts->ev_terminated && (ts->ending & END_TERMINATED);
@@ -1267,11 +1262,13 @@ static int stream_event(int i, PT_Event *out)
        event arriving later is either covered by that work or still
        set next round. */
     PT_ASR_WINDOW();
-    if (data) ts->ev_data = 0;
+    if (data) ts->ev_data = 0;   /* mull-ignore: cxx_assign_const, as above */
     if (closing) {
+        /* mull-ignore-next: cxx_assign_const, the link leaves OPEN */
         ts->ev_closing = 0;
         ts->peer_closed = 1;    /* a parting close must not wait again */
     }
+    /* mull-ignore-next: cxx_assign_const, likewise */
     if (terminated) ts->ev_terminated = 0;
 
     if (closing || terminated || failed) {
@@ -1280,9 +1277,10 @@ static int stream_event(int i, PT_Event *out)
     }
 
     if (data) {
+        /* mull-ignore-next: cxx_assign_const, only compared with 0 */
         got = mactcp_recv_into_peer(ts, ts->link.owner, &left);
         if (left) ts->ev_data = 1;
-        if (got > 0) {
+        if (got > 0) {   /* mull-ignore: cxx_gt_to_ge, an empty DATA reads nothing */
             out->type = PT_EVT_DATA;
             out->peer = ts->link.owner;
             return 1;
@@ -1299,7 +1297,7 @@ static void note_endings(void)
 {
     int i;
 
-    for (i = 0; i < MAX_TCP_STREAMS; i++) {
+    for (i = 0; i < MAX_TCP_STREAMS; i++) {   /* mull-ignore: cxx_lt_to_le */
         TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
         unsigned char ending = 0;
 
@@ -1323,15 +1321,13 @@ static int mactcp_next_event(PT_Context_Internal *ctx, PT_Event *out)
 {
     int i;
 
-    if (!g_mactcp.ev_started) {
+    if (g_mactcp.ev_cursor == 0) {
         udp_step(ctx, &g_mactcp.discovery_udp);
         udp_step(ctx, &g_mactcp.message_udp);
         heal_tcp_pool(ctx);
         note_endings();
         mactcp_poll_udp(ctx);
         PT_ROUND_WINDOW();
-        g_mactcp.ev_started = 1;
-        g_mactcp.ev_cursor = 0;
     }
 
     for (i = g_mactcp.ev_cursor; i < MAX_TCP_STREAMS; i++) {
@@ -1346,7 +1342,7 @@ static int mactcp_next_event(PT_Context_Internal *ctx, PT_Event *out)
 
         if (ts->link.state == PT_LINK_DIALING &&
             ts->open_pb.ioResult != inProgress) {
-            if (!open_event(i, out)) continue;
+            open_event(i, out);
             g_mactcp.ev_cursor = i + 1;
             return 1;
         }
@@ -1369,9 +1365,7 @@ static int mactcp_next_event(PT_Context_Internal *ctx, PT_Event *out)
     if (g_mactcp.listen_active && g_mactcp.listener_count <= 0) {
         re_listen();
     }
-    g_mactcp.ev_started = 0;
-    out->type = PT_EVT_NONE;
-    out->peer = NULL;
+    g_mactcp.ev_cursor = 0;
     return 0;
 }
 

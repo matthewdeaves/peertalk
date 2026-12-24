@@ -354,21 +354,6 @@ static void t_freed_at_once(void)
     CHECK(fake_rebinds() == 2 && !fake_aborted(c), "theirs first");
 }
 
-/* A closing endpoint throws away a bounded amount at each poll. */
-static void t_closing_drains_bounded(void)
-{
-    static unsigned char junk[3000];
-    int c;
-    start();
-    c = accept_one(PEER_IP);
-    fake_set_window(c, 0);
-    PT_Send(ctx, g_peer, MSG_R, "x", 1);
-    PT_Disconnect(ctx, g_peer);
-    fake_feed(c, junk, sizeof(junk));
-    poll_n(1);
-    CHECK(fake_unread(c) == sizeof(junk) - 8 * 256, "eight reads of 256");
-}
-
 /* The only endpoint is closing, with data and a release not yet looked at,
    and a dial needs it. */
 static void t_taken_with_events(void)
@@ -622,6 +607,50 @@ static void t_read_all(void)
     CHECK(g_msgs == 6, "all six segments delivered");
     CHECK(fake_unread(c) == 0, "nothing left in the transport");
     CHECK(g_disc == 0, "and the link stays");
+}
+
+/* A closing link throws away a bounded amount at each poll. */
+static void t_closing_drains_bounded(void)
+{
+    static unsigned char junk[3000];
+    int c;
+    start();
+    c = accept_one(PEER_IP);
+    fake_set_window(c, 0);
+    PT_Send(ctx, g_peer, MSG_R, "x", 1);
+    PT_Disconnect(ctx, g_peer);
+    fake_feed(c, junk, sizeof(junk));
+    poll_n(1);
+    CHECK(fake_unread(c) == sizeof(junk) - 8 * 256, "eight reads of 256");
+}
+
+/* Both callers' bytes are delivered by one poll, and a last message and the
+   close behind it by one. */
+static int g_rounds;
+static void count_round(void) { g_rounds++; fake_at_round_window(count_round); }
+
+static void t_one_round(void)
+{
+    static unsigned char f[16];
+    size_t n = frame(f, MSG_R, (const unsigned char *)"x", 1);
+    int a, b;
+
+    start();
+    a = accept_one(PEER_IP);
+    b = accept_one(OTHER_IP);
+    fake_feed(a, f, n);
+    fake_feed(b, f, n);
+    fake_at_round_window(count_round);
+    PT_Poll(ctx);
+    CHECK(g_msgs == 2 && g_rounds == 1, "both, in one round");
+    fake_feed(a, f, n);
+#ifdef PT_PLATFORM_OT
+    fake_close(a, 1);
+#else
+    fake_close(a, 0);           /* MacTCP tells of an orderly one later */
+#endif
+    PT_Poll(ctx);
+    CHECK(g_msgs == 3 && g_disc == 1, "the message and the close");
 }
 
 /* More waits than the receive buffer holds: it is read a buffer at a time,
@@ -2150,6 +2179,221 @@ static void t_short_pool(void)
 }
 
 #ifdef PT_PLATFORM_MACTCP
+/* A UDPWrite that hangs is waited on for three seconds at quit. */
+static void t_quit_waits_a_while(void)
+{
+    unsigned long before;
+    start();
+    fake_udp_stall(1);
+    poll_n(1);
+    before = fake_ticks;
+    PT_Shutdown(ctx);
+    CHECK(fake_ticks - before >= 180 && fake_ticks - before < 400,
+          "three seconds, not for ever");
+}
+
+static void t_quit_waits_for_a_message(void)
+{
+    unsigned long before;
+    start();
+    accept_one(PEER_IP);
+    PT_StopDiscovery(ctx);
+    poll_n(3);
+    fake_udp_stall(1);
+    PT_Send(ctx, g_peer, MSG_F, "x", 1);
+    before = fake_ticks;
+    PT_Shutdown(ctx);
+    CHECK(fake_ticks - before >= 180, "waited");
+}
+
+/* The largest fast message is sent, and one the driver refuses is said. */
+static void t_udp_send_limits(void)
+{
+    static unsigned char big[PT_UDP_MTU_SAFE];
+    unsigned char out[1500];
+    start();
+    accept_one(PEER_IP);
+    poll_n(2);
+    CHECK(PT_Send(ctx, g_peer, MSG_F, big, sizeof(big)) == PT_OK &&
+          fake_udp_last(out, sizeof(out)) == sizeof(big) + 3, "the largest");
+    fake_fail_write();
+    CHECK(PT_Send(ctx, g_peer, MSG_F, "x", 1) != PT_OK, "a refused write");
+}
+
+/* Both send blocks are used, half the buffer each, and freed ones are
+   found again at the next send. */
+static void t_two_sends(void)
+{
+    static unsigned char msg[4000], got[16384];
+    const PT_Peer_Internal *p;
+    size_t before;
+    int c, frames;
+    start();
+    c = accept_one(PEER_IP);
+    p = (const PT_Peer_Internal *)g_peer;
+    fill(msg, sizeof(msg), 7);
+    fake_set_window(c, 0);
+    CHECK(PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg)) == PT_OK, "taken");
+    CHECK(fake_sends_pending(c) == 2, "two under way");
+    CHECK(fake_send_len(c) == p->tcp_send_size / 2, "half the buffer each");
+    fake_set_window(c, -1);
+    fake_advance();
+    before = fake_sent(c, got, sizeof(got));
+    PT_Send(ctx, g_peer, MSG_R, "x", 1);
+    CHECK(fake_sent(c, got, sizeof(got)) > before, "goes out at once");
+    poll_n(5);
+    CHECK(wire_payload(c, got, &frames) == sizeof(msg) + 1 && g_disc == 0,
+          "all of it");
+}
+
+static void t_send_fails_at_once(void)
+{
+    int c;
+    start();
+    c = accept_one(PEER_IP);
+    fake_fail_send(c);
+    CHECK(PT_Send(ctx, g_peer, MSG_R, "x", 1) != PT_OK, "said by that send");
+}
+
+/* Sends cut off by an abort do not fail the next user of the stream. */
+static void t_stream_reused_clean(void)
+{
+    static unsigned char msg[4000];
+    int c;
+    fake_fail_create = FIRST_POOL_CREATE + 1;
+    start();
+    c = accept_one(PEER_IP);
+    fake_set_peer_dead(c);
+    PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg));
+    fake_close(c, 0);
+    poll_n(2);
+    accept_one(OTHER_IP);
+    poll_n(3);
+    CHECK(g_conn == 2 && g_disc == 1, "the next link stays");
+}
+
+/* Our FIN unanswered, the stream waits though the peer has closed. */
+static void t_close_waits_for_ack(void)
+{
+    int c;
+    start();
+    c = accept_one(PEER_IP);
+    fake_lose_fin(c);
+    PT_Disconnect(ctx, g_peer);
+    fake_close(c, 1);
+    poll_n(3);
+    CHECK(fake_closed_orderly(c) && !fake_aborted(c), "not reset");
+}
+
+/* A stream that a restart cannot reopen is tried again after a second. */
+static void t_stream_heals(void)
+{
+    int open;
+    keep_log();
+    start();
+    open = fake_open_handles();
+    PT_StopDiscovery(ctx);
+    fake_fail_create = 1;
+    PT_StartDiscovery(ctx);
+    fake_fail_create = 1;
+    poll_n(1);
+    CHECK(fake_fail_create == 0 && log_lines_with("Cannot reopen") == 1,
+          "tried, and said");
+    fake_fail_create = 1;
+    fake_ticks += 59;
+    poll_n(1);
+    CHECK(fake_fail_create == 1, "not again within a second");
+    fake_ticks += 1;
+    poll_n(1);
+    CHECK(fake_fail_create == 0 && log_lines_with("Cannot reopen") == 1,
+          "again, without a second line");
+    fake_ticks += 60;
+    poll_n(1);
+    CHECK(fake_open_handles() == open, "had back");
+    clog_shutdown();
+}
+
+/* Streams made anew take callers, one listen at a time. */
+static void t_restart_one_listener(void)
+{
+    start();
+    PT_StopDiscovery(ctx);
+    PT_StartDiscovery(ctx);
+    poll_n(3);
+    CHECK(fake_listening() == 1, "one");
+}
+
+/* A UDP port that cannot be reopened is reported, and had later. */
+static void t_udp_reopen(void)
+{
+    int open;
+    start();
+    open = fake_open_handles();
+    PT_StopDiscovery(ctx);
+    fake_fail_udp = 1;
+    CHECK(PT_StartDiscovery(ctx) != PT_OK, "said at once");
+    fake_ticks += 60;
+    poll_n(2);
+    CHECK(fake_open_handles() == open, "had back");
+}
+
+/* A restart that waited on a write is finished by a later poll. */
+static void t_udp_restart_waits(void)
+{
+    start();
+    accept_one(PEER_IP);
+    poll_n(2);
+    fake_udp_stall(1);
+    PT_Send(ctx, g_peer, MSG_F, "x", 1);
+    PT_Disconnect(ctx, g_peer);
+    poll_n(3);
+    PT_StopDiscovery(ctx);
+    PT_StartDiscovery(ctx);
+    fake_udp_stall(0);
+    poll_n(3);
+    accept_one(PEER_IP);
+    {
+        static const unsigned char f[] = {0, 1, MSG_F, 'y'};
+        fake_udp(7355, f, sizeof(f), PEER_IP);
+    }
+    poll_n(3);
+    CHECK(g_msgs == 1, "heard on the new stream");
+}
+
+/* A listen that fails frees its stream, and one other takes its place. */
+static void t_listen_fails_once(void)
+{
+    start();
+    fake_fail_listen();
+    poll_n(10);
+    CHECK(fake_listening() == 1, "one");
+}
+
+/* With a free stream the listener is left alone; with none it is taken. */
+static void t_dial_and_listener(void)
+{
+    start();
+    accept_one(PEER_IP);
+    PT_Disconnect(ctx, g_peer);
+    poll_n(1);
+    fake_close(0, 1);
+    poll_n(3);
+    disc_pkt(OTHER_IP);
+    poll_n(2);
+    PT_Connect(ctx, PT_GetPeer(ctx, 1));
+    CHECK(fake_dialed(OTHER_IP) >= 0 && fake_listening() == 1, "still listens");
+}
+
+static void t_dial_takes_the_only(void)
+{
+    fake_fail_create = FIRST_POOL_CREATE + 1;
+    start();
+    disc_pkt(OTHER_IP);
+    poll_n(2);
+    CHECK(PT_Connect(ctx, PT_GetPeer(ctx, 0)) == PT_OK &&
+          fake_dialed(OTHER_IP) >= 0, "the only stream");
+}
+
 /* UDPWrite to a host that does not answer ARP must not stall the loop. */
 static void t_udp_never_blocks(void)
 {
@@ -2531,7 +2775,6 @@ static const Test tests[] = {
     {"oversize_datagram", t_oversize_datagram},
     {"one_byte_too_long", t_one_byte_too_long},
     {"freed_at_once", t_freed_at_once},
-    {"closing_drains_bounded", t_closing_drains_bounded},
     {"taken_with_events", t_taken_with_events},
     {"caller_gave_up", t_caller_gave_up},
     {"named_failure_beside_hung", t_named_failure_beside_hung},
@@ -2545,12 +2788,30 @@ static const Test tests[] = {
     {"listen_abort_alone", t_listen_abort_alone},
     {"no_endpoint", t_no_endpoint},
 #else
-    {"dial_takes_listener", t_dial_takes_listener},
+    {"dial_takes_the_only", t_dial_takes_the_only},
 #endif
     {"partial_send", t_partial_send},
     {"overflow", t_overflow},
+#ifdef PT_PLATFORM_MACTCP
+    {"quit_waits_a_while", t_quit_waits_a_while},
+    {"quit_waits_for_a_message", t_quit_waits_for_a_message},
+    {"udp_send_limits", t_udp_send_limits},
+    {"two_sends", t_two_sends},
+    {"send_fails_at_once", t_send_fails_at_once},
+    {"stream_reused_clean", t_stream_reused_clean},
+    {"close_waits_for_ack", t_close_waits_for_ack},
+    {"stream_heals", t_stream_heals},
+    {"restart_one_listener", t_restart_one_listener},
+    {"udp_reopen", t_udp_reopen},
+    {"udp_restart_waits", t_udp_restart_waits},
+    {"listen_fails_once", t_listen_fails_once},
+    {"dial_and_listener", t_dial_and_listener},
+    {"dial_takes_listener", t_dial_takes_listener},
+#endif
     {"read_all", t_read_all},
     {"read_bounded", t_read_bounded},
+    {"closing_drains_bounded", t_closing_drains_bounded},
+    {"one_round", t_one_round},
     {"data_with_connect", t_data_with_connect},
     {"udp_burst", t_udp_burst},
 #ifndef PT_PLATFORM_OT

@@ -30,7 +30,7 @@ typedef struct {
     unsigned char tx[TXCAP];
     size_t        txlen, seen;
     TCPiopb      *close_pb;
-    int           closed, aborts, peer_closed, fin, fail_send;
+    int           closed, aborts, peer_closed, fin, fail_send, fin_lost;
     long          window;
 } Stream;
 
@@ -128,7 +128,7 @@ static void pump_sends(Stream *s)
         s->nsend--;
         memmove(s->send_pb, s->send_pb + 1, sizeof(s->send_pb[0]) * (size_t)s->nsend);
     }
-    if (s->close_pb && !s->nsend && !s->dead) {
+    if (s->close_pb && !s->nsend && !s->dead && !s->fin_lost) {
         s->close_pb->ioResult = noErr;
         s->close_pb = NULL;
     }
@@ -252,7 +252,10 @@ static void tcp_open(Stream *s, TCPiopb *pb, int code)
     require(!s->connected && !s->open_pb, "open on a stream in use");
     if (code == TCPActiveOpen) {
         REQUIRE(pb->csParam.open.remotePort == 7354);
-        REQUIRE(pb->csParam.open.commandTimeoutValue > 0);
+        REQUIRE(pb->csParam.open.localPort == 0);
+        /* a dial gives up after 15 s, unanswered bytes after a minute */
+        REQUIRE(pb->csParam.open.commandTimeoutValue == 15);
+        REQUIRE(pb->csParam.open.ulpTimeoutValue == 60);
         REQUIRE(ULP_ABORTS(pb->csParam.open));
     } else {
         REQUIRE(pb->csParam.open.localPort == 7354);
@@ -260,7 +263,7 @@ static void tcp_open(Stream *s, TCPiopb *pb, int code)
     s->open_pb = pb;
     s->connected = s->dead = 0;
     s->rxlen = s->txlen = s->seen = 0;
-    s->closed = s->aborts = s->peer_closed = s->fin = 0;
+    s->closed = s->aborts = s->peer_closed = s->fin = s->fin_lost = 0;
     s->window = -1;
     s->remote = pb->csParam.open.remoteHost;
     pb->ioResult = inProgress;
@@ -315,6 +318,9 @@ static OSErr control(void *p, int async)
         break;
     case TCPSend:
         REQUIRE(ULP_ABORTS(pb->csParam.send));
+        /* the list of buffers ends with an empty one */
+        REQUIRE(((const wdsEntry *)(const void *)
+                 pb->csParam.send.wdsPtr)[1].length == 0);
         REQUIRE(pb->csParam.send.pushFlag);
         if (!s->connected || s->closed) return pb->ioResult = connectionClosing;
         if (s->nsend >= NSEND) return pb->ioResult = -1;
@@ -373,7 +379,7 @@ OSErr PBOpenSync(ParamBlockRec *pb)
 
 #define NPEND 16
 static struct { UDPiopb *pb; unsigned char copy[1500]; size_t len; } s_wr[NPEND];
-static int s_udp_stall, s_writes[2];
+static int s_udp_stall, s_fail_write, s_writes[2];
 static unsigned long s_stall_until;
 extern void (*fake_tick_hook)(void);
 
@@ -428,6 +434,10 @@ static void require_write(const UDPiopb *pb)
             s_udp[pb->udpStream - 1].used, "write on a released stream");
     REQUIRE(pb->csParam.send.checkSum == 1);
     REQUIRE(pb->csParam.send.remotePort != 0);
+    REQUIRE(((wdsEntry *)pb->csParam.send.wdsPtr)[1].length == 0);
+    /* announcements come from the port they go to */
+    require(pb->csParam.send.remotePort != 7353 ||
+            s_udp[pb->udpStream - 1].port == 7353, "announced from its port");
 }
 
 static OSErr udp_write(UDPiopb *pb, int async)
@@ -440,6 +450,10 @@ static OSErr udp_write(UDPiopb *pb, int async)
     if (w->length <= sizeof(s_last)) {
         memcpy(s_last, w->ptr, w->length);
         s_last_len = w->length;
+    }
+    if (s_fail_write) {
+        s_fail_write = 0;
+        return pb->ioResult = -1;
     }
     if (!async) {
         if (s_udp_stall) fake_blocked++;
@@ -631,4 +645,14 @@ int fake_udp_pending(int port)
     int i, n = 0;
     for (i = 0; i < s_nq; i++) n += (s_q[i].port == port);
     return n;
+}
+
+void fake_fail_write(void) { s_fail_write = 1; }
+void fake_lose_fin(int c) { s_tcp[c].fin_lost = 1; }
+int fake_sends_pending(int c) { return s_tcp[c].nsend; }
+
+size_t fake_send_len(int c)
+{
+    const TCPiopb *pb = s_tcp[c].send_pb[0];
+    return ((const wdsEntry *)(const void *)pb->csParam.send.wdsPtr)->length;
 }
