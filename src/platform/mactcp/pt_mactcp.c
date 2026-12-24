@@ -1345,6 +1345,22 @@ static void note_endings(void)
     }
 }
 
+/* What a poll does once, before the streams are looked at. */
+static void begin_round(PT_Context_Internal *ctx)
+{
+    /* (asked here: a call is dear on a 68000) */
+    if (g_mactcp.discovery_udp.restart) {
+        udp_step(ctx, &g_mactcp.discovery_udp);
+    }
+    if (g_mactcp.message_udp.restart) {
+        udp_step(ctx, &g_mactcp.message_udp);
+    }
+    heal_tcp_pool(ctx);
+    note_endings();
+    mactcp_poll_udp(ctx);
+    PT_ROUND_WINDOW();
+}
+
 /* Event iterator (mirrors posix_next_event).  Returns 1 with *out filled,
    or 0 when the round is drained.  Core owns every state transition via
    pt_apply_platform_event(); the adapter only does I/O and reports what
@@ -1355,19 +1371,7 @@ static int mactcp_next_event(PT_Context_Internal *ctx, PT_Event *out)
 {
     int i;
 
-    if (g_mactcp.ev_cursor == 0) {
-        /* (asked here: a call is dear on a 68000) */
-        if (g_mactcp.discovery_udp.restart) {
-            udp_step(ctx, &g_mactcp.discovery_udp);
-        }
-        if (g_mactcp.message_udp.restart) {
-            udp_step(ctx, &g_mactcp.message_udp);
-        }
-        heal_tcp_pool(ctx);
-        note_endings();
-        mactcp_poll_udp(ctx);
-        PT_ROUND_WINDOW();
-    }
+    if (g_mactcp.ev_cursor == 0) begin_round(ctx);
 
     for (i = g_mactcp.ev_cursor; i < MAX_TCP_STREAMS; i++) {
         const TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
