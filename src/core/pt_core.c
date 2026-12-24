@@ -277,8 +277,7 @@ static int pt_drop_for_incoming(PT_Context_Internal *ctx,
         pt_ip_cmp(pt_local_ip_for(ctx, peer_ip), peer_ip) > 0) {
         CLOG_INFO("Tiebreaker: replacing our outbound with incoming "
                   "(lower IP wins)");
-    } else if (peer->last_tcp_activity > 0 &&
-               PT_ELAPSED(ctx->current_time, peer->last_tcp_activity) >
+    } else if (PT_ELAPSED(ctx->current_time, peer->last_tcp_activity) >
                PT_KEEPALIVE_INTERVAL + 1) {
         /* A live peer sends at least a keepalive per interval: this one
            restarted and the old connection is a corpse. */
@@ -373,7 +372,6 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
         }
         peer->ip_addr = peer_ip;
         pt_format_ip(peer_ip, peer->addr_str);
-        peer->name[0] = '\0';
         ctx->peer_count++;
     }
 
@@ -385,8 +383,6 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
     peer->txq_holder = NULL;    /* the new link takes the queue over */
     peer->dial_held = 0;
     peer->inbound = 1;
-    /* so a caller that never announces still times out after it drops */
-    peer->last_seen = ctx->current_time;
     peer->last_tcp_activity = ctx->current_time;
     peer->last_tcp_send = ctx->current_time;
     peer->mesh_wait = 0;
@@ -498,7 +494,7 @@ void pt_drain_disconnect(PT_Context_Internal *ctx,
        before reporting CLOSED (a buffered goodbye frame may still be
        in there).  Parse it first; a goodbye transitions the peer to
        DISCONNECTED with PT_QUIT and we must not also fire an error. */
-    if (peer->tcp_recv_len > 0 && peer->state == PT_PEER_CONNECTED) {
+    if (peer->state == PT_PEER_CONNECTED) {
         pt_messaging_process_tcp_data(ctx, peer);
     }
     if (peer->state == PT_PEER_CONNECTED) {
@@ -590,8 +586,6 @@ PT_Status PT_Init(PT_Context **out_ctx, const char *name)
         pt_sys_free(ctx);
         return status;
     }
-
-    ctx->current_time = pt_platform_time();
 
     pt_platform_log_info();
     CLOG_INFO("PeerTalk initialized: name='%s', max_peers=%d",
@@ -770,10 +764,9 @@ static PT_Status pt_dial(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
     status = ctx->platform_ops->tcp_connect(ctx, peer);
     if (status != PT_OK) return status;
 
-    /* The clock as it is now: the last poll may be long past.  0 means "no
-       dial in flight", so it is never stored. */
+    /* The clock as it is now: the last poll may be long past.  It is never
+       0, which means "no dial in flight". */
     peer->connect_start = pt_platform_time();
-    if (peer->connect_start == 0) peer->connect_start = 1;
     CLOG_INFO("Connecting to %s...", pt_who(peer));
     return PT_OK;
 }
@@ -831,7 +824,6 @@ void PT_DisconnectAll(PT_Context *pub_ctx)
 {
     PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
     int i;
-    int count = 0;
 
     if (!ctx) return;
 
@@ -842,12 +834,7 @@ void PT_DisconnectAll(PT_Context *pub_ctx)
             pt_messaging_send_goodbye(ctx, &ctx->peers[i]);
             ctx->peers[i].held = 1;
             pt_handle_peer_disconnect(ctx, &ctx->peers[i], PT_QUIT);
-            count++;
         }
-    }
-
-    if (count > 0) {
-        CLOG_INFO("Disconnected all peers (%d)", count);
     }
     pt_api_leave(ctx);
 }
@@ -887,8 +874,7 @@ unsigned long pt_clamp_stamp(unsigned long then, unsigned long now)
 int pt_interval_due(unsigned long *next, unsigned long now,
                     unsigned long interval)
 {
-    if (*next > now + interval) *next = 0;
-    if (now < *next) return 0;
+    if (now < *next && *next - now <= interval) return 0;
     *next = now + interval;
     return 1;
 }
@@ -943,7 +929,6 @@ void pt_check_peer_timeouts(PT_Context_Internal *ctx)
 
         /* TCP keepalive — send if no TCP data sent recently */
         if (ctx->peers[i].state == PT_PEER_CONNECTED &&
-            ctx->peers[i].last_tcp_send > 0 &&
             PT_ELAPSED(ctx->current_time, ctx->peers[i].last_tcp_send) >=
                 PT_KEEPALIVE_INTERVAL) {
             pt_messaging_send_keepalive(ctx, &ctx->peers[i]);
@@ -1267,11 +1252,6 @@ PT_Status PT_SetName(PT_Context *pub_ctx, const char *name)
         return PT_ERR_INVALID_ARG;
     }
     pt_discovery_build_packet(ctx);
-
-    /* Rebuild debug prefix if debug broadcast is active */
-    if (ctx->debug_port != 0) {
-        PT_StartDebugBroadcast((PT_Context *)ctx, ctx->debug_port);
-    }
     return PT_OK;
 }
 
@@ -1298,7 +1278,7 @@ void PT_EnableAutoMesh(PT_Context *pub_ctx, int enable)
 {
     PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
     if (!ctx) return;
-    ctx->auto_mesh = enable ? 1 : 0;
+    ctx->auto_mesh = enable;
     if (enable) {
         int i;
         for (i = 0; i < ctx->max_peers; i++) ctx->peers[i].held = 0;
@@ -1334,7 +1314,6 @@ int PT_GetPeerRank(const PT_Context *pub_ctx, const PT_Peer *pub_peer)
     for (i = 0; i < ctx->max_peers; i++) {
         if (!ctx->peers[i].in_use) continue;
         if (ctx->peers[i].state != PT_PEER_CONNECTED) continue;
-        if (peer && pt_ip_cmp(ctx->peers[i].ip_addr, target_ip) == 0) continue;
         if (pt_ip_cmp(ctx->peers[i].ip_addr, target_ip) < 0) rank++;
     }
 
@@ -1345,28 +1324,29 @@ int PT_GetPeerRank(const PT_Context *pub_ctx, const PT_Peer *pub_peer)
 /* Public API: Debug Broadcast                                         */
 /* ------------------------------------------------------------------ */
 
-static void pt_build_debug_prefix(PT_Context_Internal *ctx)
+/* Copy s to at, returning the end. */
+static char *put_text(char *at, const char *s)
 {
-    char ip_buf[16];
-    int pos = 0;
-    const char *s;
+    size_t n = strlen(s);
 
-    pt_format_ip(ctx->local_ip, ip_buf);
+    memcpy(at, s, n);
+    return at + n;
+}
 
-    ctx->debug_prefix[pos++] = '[';
-    s = ctx->name;
-    while (*s && pos < 33) {
-        ctx->debug_prefix[pos++] = *s++;
-    }
-    ctx->debug_prefix[pos++] = '@';
-    s = ip_buf;
-    while (*s && pos < 49) {
-        ctx->debug_prefix[pos++] = *s++;
-    }
-    ctx->debug_prefix[pos++] = ']';
-    ctx->debug_prefix[pos++] = ' ';
-    ctx->debug_prefix[pos] = '\0';
-    ctx->debug_prefix_len = pos;
+/* "[name@address] " in out, which has room for the longest of both.
+   Returns its length. */
+static size_t debug_prefix(const PT_Context_Internal *ctx, char *out)
+{
+    char addr[16];
+    char *at = out;
+
+    pt_format_ip(ctx->local_ip, addr);
+    *at++ = '[';
+    at = put_text(at, ctx->name);
+    *at++ = '@';
+    at = put_text(at, addr);
+    at = put_text(at, "] ");
+    return (size_t)(at - out);
 }
 
 PT_Status PT_StartDebugBroadcast(PT_Context *pub_ctx, unsigned short port)
@@ -1375,7 +1355,6 @@ PT_Status PT_StartDebugBroadcast(PT_Context *pub_ctx, unsigned short port)
     if (!ctx) return PT_ERR_INVALID_ARG;
 
     ctx->debug_port = port ? port : PT_DEBUG_PORT;
-    pt_build_debug_prefix(ctx);
 
     CLOG_INFO("Debug broadcast enabled on port %u", ctx->debug_port);
     return PT_OK;
@@ -1385,32 +1364,26 @@ void PT_DebugSend(PT_Context *pub_ctx, const char *msg, size_t len)
 {
     PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
     static char debug_buf[256];
-    int total;
-    int avail;
+    size_t total;
+    size_t avail;
 
     if (!ctx || !ctx->debug_port || !msg || len == 0) return;
 
     /* Build: prefix + message + newline */
-    memcpy(debug_buf, ctx->debug_prefix, (size_t)ctx->debug_prefix_len);
-    total = ctx->debug_prefix_len;
-
-    avail = (int)sizeof(debug_buf) - total - 2; /* room for msg + newline */
-    if (len > (size_t)avail) len = (size_t)avail;
+    total = debug_prefix(ctx, debug_buf);
+    avail = sizeof(debug_buf) - total - 2;      /* room for msg + newline */
+    if (len > avail) len = avail;
     memcpy(debug_buf + total, msg, len);
-    total += (int)len;
+    total += len;
     debug_buf[total++] = '\n';
 
     ctx->platform_ops->udp_broadcast(ctx, ctx->debug_port,
-                                     debug_buf, (size_t)total);
+                                     debug_buf, total);
 }
 
 void PT_StopDebugBroadcast(PT_Context *pub_ctx)
 {
     PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
     if (!ctx) return;
-
-    if (ctx->debug_port != 0) {
-        CLOG_INFO("Debug broadcast disabled");
-    }
     ctx->debug_port = 0;
 }

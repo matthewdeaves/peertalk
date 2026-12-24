@@ -8,11 +8,11 @@
 
 #include "pt_internal.h"
 
-/* One block: the peers array, then each peer's buffers. */
+/* One block: the peers array, then each peer's buffers in turn. */
 int pt_memory_allocate(PT_Context_Internal *ctx)
 {
     PT_Sizes sz;
-    size_t total;
+    size_t each;                        /* bytes of buffers per peer */
     unsigned char *block;
     unsigned char *ptr;
     int i;
@@ -24,11 +24,10 @@ int pt_memory_allocate(PT_Context_Internal *ctx)
     sz.backlog = PT_DEFAULT_BACKLOG;
     pt_platform_sizes(&sz);
 
-    total = (size_t)sz.max_peers *
-            (sizeof(PT_Peer_Internal) + sz.tcp_recv + sz.send_buf +
-             PT_MAX_MESSAGE_SIZE + PT_TXQ_SIZE(sz.backlog));
-
-    block = (unsigned char *)pt_sys_alloc(total);
+    each = sz.tcp_recv + sz.send_buf + PT_MAX_MESSAGE_SIZE +
+           PT_TXQ_SIZE(sz.backlog);
+    block = (unsigned char *)pt_sys_alloc(
+        (size_t)sz.max_peers * (sizeof(PT_Peer_Internal) + each));
     if (!block) {
         return -1;
     }
@@ -38,44 +37,27 @@ int pt_memory_allocate(PT_Context_Internal *ctx)
     ctx->peers = (PT_Peer_Internal *)block;
     ptr = block + (size_t)sz.max_peers * sizeof(PT_Peer_Internal);
 
-    for (i = 0; i < sz.max_peers; i++) {
-        ctx->peers[i].in_use = 0;
-        ctx->peers[i].state = PT_PEER_DISCONNECTED;
+    /* the block comes zeroed: only what is not zero is set */
+    for (i = 0; i < sz.max_peers; i++, ptr += each) {
+        PT_Peer_Internal *p = &ctx->peers[i];
 
-        ctx->peers[i].tcp_recv_buf = ptr;
-        ctx->peers[i].tcp_recv_size = sz.tcp_recv;
-        ctx->peers[i].tcp_recv_len = 0;
-        ptr += sz.tcp_recv;
-
-        ctx->peers[i].tcp_send_buf = sz.send_buf ? ptr : NULL;
-        ctx->peers[i].tcp_send_size = sz.tcp_send;
-        ptr += sz.send_buf;
-
-        ctx->peers[i].reassembly_buf = ptr;
-        ctx->peers[i].reassembly_buf_size = PT_MAX_MESSAGE_SIZE;
-        ctx->peers[i].reassembly_total = 0;
-        ctx->peers[i].reassembly_received = 0;
-        ptr += PT_MAX_MESSAGE_SIZE;
-
-        ctx->peers[i].txq = ptr;
-        ctx->peers[i].txq_size = PT_TXQ_SIZE(sz.backlog);
-        ptr += PT_TXQ_SIZE(sz.backlog);
-
-        pt_platform_peer_clear(&ctx->peers[i].platform_peer);
+        p->tcp_recv_buf = ptr;
+        p->tcp_recv_size = sz.tcp_recv;
+        p->tcp_send_buf = sz.send_buf ? ptr + sz.tcp_recv : NULL;
+        p->tcp_send_size = sz.tcp_send;
+        p->reassembly_buf = ptr + sz.tcp_recv + sz.send_buf;
+        p->reassembly_buf_size = PT_MAX_MESSAGE_SIZE;
+        p->txq = p->reassembly_buf + PT_MAX_MESSAGE_SIZE;
+        p->txq_size = PT_TXQ_SIZE(sz.backlog);
+        /* a slot never used must not look like it holds a connection */
+        pt_platform_peer_clear(&p->platform_peer);
     }
 
     return 0;
 }
 
+/* The peers are inside the block. */
 void pt_memory_free(PT_Context_Internal *ctx)
 {
-    /* peers array is inside memory_block — just NULL the pointer */
-    ctx->peers = NULL;
-
-    if (ctx->memory_block) {
-        pt_sys_free(ctx->memory_block);
-        ctx->memory_block = NULL;
-    }
-    ctx->max_peers = 0;
-    ctx->peer_count = 0;
+    pt_sys_free(ctx->memory_block);
 }

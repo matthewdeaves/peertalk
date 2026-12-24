@@ -35,13 +35,14 @@
 #endif
 
 /* ------------------------------------------------------------------ */
-/* Logging: one helper feeds every sink so a single call reaches the   */
-/* local log AND (when enabled) the network.                           */
+/* Logging: one call reaches the screen, the log and, when enabled,    */
+/* the network.                                                        */
 /*                                                                      */
 /*   - clog file (all platforms)                                       */
 /*   - printf/stderr (POSIX) or the Toolbox status window (Classic Mac) */
-/*   - PeerTalk's UDP debug broadcast, port 7356, when a test app has   */
-/*     called test_remote_log_enable() after PT_Init                    */
+/*   - PeerTalk's UDP debug broadcast, port 7356, once a test app has   */
+/*     called test_remote_log_enable() after PT_Init: clog's network    */
+/*     sink, so the library's own lines go too                          */
 /*                                                                      */
 /* The debug-broadcast sink is how we pull a full run log off a machine */
 /* with NO FTP (e.g. the Mac SE): a listener on the host captures the   */
@@ -50,9 +51,6 @@
 /* It also dogfoods the debug-broadcast SDK feature (Principle VIII).   */
 /* SDK is untouched (Principle VII) -- this is test-harness only.       */
 /* ------------------------------------------------------------------ */
-
-/* Set by test_remote_log_enable(); NULL disables the broadcast sink. */
-static PT_Context *g_test_log_ctx = NULL;
 
 /* Keep printf-style format checking across every TEST_LOG/TEST_WARN site
    (funnelling through one varargs helper would otherwise lose -Wformat). */
@@ -85,10 +83,6 @@ static void test_emit_log(int is_warn, const char *fmt, ...)
 #else
     status_linef("%s", line);
 #endif
-
-    if (g_test_log_ctx) {
-        PT_DebugSend(g_test_log_ctx, line, strlen(line));
-    }
 }
 
 #define TEST_LOG(fmt, ...)  test_emit_log(0, fmt, ##__VA_ARGS__)
@@ -109,13 +103,19 @@ static __attribute__((unused)) int test_verdict(int passed)
     return passed && g_test_failures == 0;
 }
 
+static __attribute__((unused)) void test_log_sink(const char *msg, int len,
+                                                  void *ctx)
+{
+    PT_DebugSend((PT_Context *)ctx, msg, (size_t)len);
+}
+
 /* Enable the UDP debug-broadcast log sink.  Call once, right after
-   PT_Init, so subsequent TEST_LOG/TEST_WARN lines also stream to the
-   host on port 7356.  Harmless if nobody is listening. */
+   PT_Init, so that every later log line also goes to the host on port
+   7356.  Harmless if nobody is listening. */
 static __attribute__((unused)) void test_remote_log_enable(PT_Context *ctx)
 {
-    g_test_log_ctx = ctx;
     PT_StartDebugBroadcast(ctx, 0);
+    clog_set_network_sink(test_log_sink, ctx);
 }
 
 /* ------------------------------------------------------------------ */
@@ -190,19 +190,7 @@ static void test_init_toolbox(void)
 static void test_init_logging(const char *app_name)
 {
 #if !defined(PT_PLATFORM_POSIX)
-    {
-        /* Use per-app log filenames to avoid collision across test runs.
-         * Format: "PT_{Name}" e.g. PT_Lifecycle, PT_Reliable (R20). */
-        char logname[48];
-        int i;
-        logname[0] = 'P'; logname[1] = 'T'; logname[2] = '_';
-        for (i = 0; i < 44 && app_name[i]; i++) {
-            logname[3 + i] = app_name[i];
-        }
-        logname[3 + i] = '\0';
-        clog_set_file(logname);
-        clog_set_flush(CLOG_FLUSH_ALL);
-    }
+    clog_set_flush(CLOG_FLUSH_ALL);     /* the file is "<app_name> Log" */
 #endif
     clog_init(app_name, CLOG_LVL_INFO);
 #if !defined(PT_PLATFORM_POSIX)
@@ -212,10 +200,9 @@ static void test_init_logging(const char *app_name)
 
 static void test_shutdown_logging(void)
 {
-    /* Called right after PT_Shutdown, which frees the context. Drop the
-       broadcast sink's dangling pointer so any later TEST_LOG can't send
-       through a freed ctx. */
-    g_test_log_ctx = NULL;
+    /* Called right after PT_Shutdown, which frees the context the sink
+       sends through. */
+    clog_set_network_sink(NULL, NULL);
 #if !defined(PT_PLATFORM_POSIX)
     /* Pause while window is still visible so user can read results.
      * Must happen BEFORE status_cleanup() disposes the window. */

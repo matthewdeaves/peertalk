@@ -331,8 +331,6 @@ typedef struct PT_Context_Internal {
 
     /* Debug broadcast (Option C: network pipe, no clog coupling) */
     unsigned short debug_port;       /* 0 = disabled */
-    char           debug_prefix[52]; /* "[name@255.255.255.255] " + NUL */
-    int            debug_prefix_len;
 } PT_Context_Internal;
 
 /* ------------------------------------------------------------------ */

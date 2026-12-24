@@ -39,9 +39,7 @@ void pt_discovery_build_packet(PT_Context_Internal *ctx)
     }
 
     namelen = strlen(ctx->name);
-    if (namelen > PT_NAME_MAX) namelen = PT_NAME_MAX;
-    memcpy(ctx->discovery_pkt + at, ctx->name, namelen);
-    ctx->discovery_pkt[at + namelen] = '\0';
+    memcpy(ctx->discovery_pkt + at, ctx->name, namelen + 1);
     ctx->discovery_pkt_len = at + namelen + 1;
 }
 
@@ -59,7 +57,6 @@ static int pt_is_own_ip(const PT_Context_Internal *ctx, unsigned long ip)
    may have come up, or changed, since PT_Init). */
 void pt_discovery_broadcast(PT_Context_Internal *ctx)
 {
-    unsigned long before = ctx->local_ip;
     int i;
 
     /* offline is not fatal: the next one is sent as usual */
@@ -68,10 +65,6 @@ void pt_discovery_broadcast(PT_Context_Internal *ctx)
                                          ctx->discovery_pkt_len) != PT_OK &&
         pt_warn_due(ctx, &ctx->announce_warned)) {
         CLOG_WARN("Could not announce: no network yet?");
-    }
-
-    if (ctx->local_ip != before && ctx->debug_port != 0) {
-        PT_StartDebugBroadcast((PT_Context *)ctx, ctx->debug_port);
     }
 
     /* A slot created before we knew an address was ours is ourselves. */
@@ -106,7 +99,6 @@ static const char *take_string(const unsigned char *pkt, size_t len,
     const char *s = (const char *)(pkt + *at);
     const char *nul;
 
-    if (*at >= len) return NULL;
     nul = (const char *)memchr(s, '\0', len - *at);
     if (!nul || nul == s || (size_t)(nul - s) > max) return NULL;
     *at += (size_t)(nul - s) + 1;
@@ -187,10 +179,7 @@ static void refresh_peer(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
 {
     /* Update last_seen */
     peer->last_seen = ctx->current_time;
-    /* Update name if it changed (rare) */
-    if (strcmp(peer->name, name) != 0) {
-        memcpy(peer->name, name, strlen(name) + 1);
-    }
+    memcpy(peer->name, name, strlen(name) + 1);     /* it may have changed */
     /* Re-fire on_discovered for disconnected peers (R43) */
     if (peer->state == PT_PEER_DISCONNECTED) {
         peer->state = PT_PEER_DISCOVERED;

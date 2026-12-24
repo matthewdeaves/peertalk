@@ -33,7 +33,6 @@ void pt_txq_flush(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
         peer->txq_len -= (size_t)took;
         if ((size_t)took < run) break;
     }
-    if (peer->txq_len == 0) peer->txq_head = 0;
 }
 
 void pt_parting_begin(PT_Parting *p, PT_Peer_Internal *peer)
@@ -303,11 +302,8 @@ static void append_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
         return;
     }
 
-    /* Check if complete (guard >0 prevents false
-       match after error path resets both to 0) */
-    if (peer->reassembly_received > 0 &&
-        peer->reassembly_received ==
-        peer->reassembly_total) {
+    /* Complete? */
+    if (peer->reassembly_received == peer->reassembly_total) {
         /* Total size = (N-1) full chunks + last chunk */
         size_t total_len = (size_t)(total - 1) *
                            peer->reassembly_stride +
@@ -382,7 +378,7 @@ static int process_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
 
     check_chunk_order(ctx, peer, msg_type, seq, total, chunk_payload);
 
-    if (peer->reassembly_total > 0 && seq < total &&
+    if (peer->reassembly_total > 0 &&
         msg_type == peer->reassembly_type) {
         append_chunk(ctx, peer, msg_type, seq, total, chunk_payload);
     }
@@ -393,10 +389,7 @@ static int process_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
 static void consume_frame(PT_Peer_Internal *peer, size_t frame_size)
 {
     size_t remaining = peer->tcp_recv_len - frame_size;
-    if (remaining > 0) {
-        memmove(peer->tcp_recv_buf, peer->tcp_recv_buf + frame_size,
-                remaining);
-    }
+    memmove(peer->tcp_recv_buf, peer->tcp_recv_buf + frame_size, remaining);
     peer->tcp_recv_len = remaining;
 }
 
@@ -419,7 +412,6 @@ static int process_frame(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
 
     if (msg_type == PT_MSG_TYPE_GOODBYE) {
         peer->held = 1;     /* they asked: do not dial straight back */
-        consume_frame(peer, *frame_size);
         pt_handle_peer_disconnect(ctx, peer, PT_QUIT);
         return PT_FRAME_STOP;
     }

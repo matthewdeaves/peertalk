@@ -84,6 +84,7 @@ static int                 g_lost;                /* on_peer_lost count */
 static int                 g_udp_broadcasts;      /* mock udp_broadcast calls */
 static size_t              g_udp_last_len;        /* len of the last one */
 static char                g_udp_last[256];       /* and its first bytes */
+static unsigned short      g_udp_last_port;
 static PT_Status           g_last_error;
 static PT_DisconnectReason g_last_reason;
 static unsigned char       g_last_msg[PT_MAX_MESSAGE_SIZE];
@@ -410,7 +411,8 @@ static int mock_next_event(PT_Context_Internal *ctx, PT_Event *out)
 static PT_Status mock_udp_broadcast(PT_Context_Internal *c, unsigned short p,
                                     const void *d, size_t l)
 {
-    (void)c; (void)p;
+    (void)c;
+    g_udp_last_port = p;
     memcpy(g_udp_last, d, l < sizeof(g_udp_last) ? l : sizeof(g_udp_last));
     g_udp_broadcasts++;
     g_udp_last_len = l;
@@ -2994,8 +2996,6 @@ static void test_debug_send_huge_len(void)
     }
     memset(msg, 'x', 64);
     g_ctx->debug_port = 7356;
-    strcpy(g_ctx->debug_prefix, "[t@1.2.3.4] ");
-    g_ctx->debug_prefix_len = (int)strlen(g_ctx->debug_prefix);
     reset_recorders();
 
     PT_DebugSend((PT_Context *)g_ctx, msg, huge + 10);  /* (int) cast = 10 */
@@ -3003,7 +3003,6 @@ static void test_debug_send_huge_len(void)
     CHECK(g_udp_last_len <= 256, "length clamped to the debug buffer");
 
     g_ctx->debug_port = 0;
-    g_ctx->debug_prefix_len = 0;
     free(msg);
     g_ctx->platform_ops = saved;
 }
@@ -3351,20 +3350,33 @@ static void test_peer_changes_name(void)
     reset_all_peers();
 }
 
-/* The address in the debug prefix follows the host's. */
-static void test_debug_prefix_follows_address(void)
+/* A debug line names the program and the address it has at that moment. */
+static void test_debug_line_follows_name_and_address(void)
 {
-    unsigned long saved = g_ctx->local_ip;
+    unsigned long saved_ip = g_ctx->local_ip;
+    PT_PlatformOps *saved = install_mock_ops();
+    char was[PT_NAME_MAX + 1];
 
-    printf("[debug_prefix_follows_address]\n");
+    printf("[debug_line_follows_name_and_address]\n");
     reset_all_peers();
-    g_ctx->local_ip = inet_addr("203.0.113.9");
+    memcpy(was, g_ctx->name, sizeof(was));
     PT_StartDebugBroadcast((PT_Context *)g_ctx, 0);
-    pt_discovery_broadcast(g_ctx);
-    CHECK(!strstr(g_ctx->debug_prefix, "203.0.113.9"), "new address in it");
-    g_ctx->local_ip = saved;
-    g_ctx->debug_port = 0;
-    g_ctx->debug_prefix_len = 0;
+    CHECK(g_ctx->debug_port == PT_DEBUG_PORT, "the default port");
+    PT_SetName((PT_Context *)g_ctx, "Ann");
+    g_ctx->local_ip = inet_addr("203.0.113.9");
+    reset_recorders();
+    PT_DebugSend((PT_Context *)g_ctx, "hi", 2);
+    CHECK(g_udp_last_len == 21 &&
+          memcmp(g_udp_last, "[Ann@203.0.113.9] hi\n", 21) == 0 &&
+          g_udp_last_port == PT_DEBUG_PORT, "name and address of now");
+    PT_StopDebugBroadcast((PT_Context *)g_ctx);
+    reset_recorders();
+    PT_DebugSend((PT_Context *)g_ctx, "hi", 2);
+    CHECK(g_udp_broadcasts == 0, "silent once stopped");
+
+    g_ctx->local_ip = saved_ip;
+    PT_SetName((PT_Context *)g_ctx, was);
+    g_ctx->platform_ops = saved;
 }
 
 /* An interface list, a default route and a record of where datagrams went,
@@ -5173,17 +5185,90 @@ static void test_exact_limits(void)
 
     memset(text, 'x', sizeof(text));
     g_ctx->debug_port = 7356;
-    strcpy(g_ctx->debug_prefix, "[t] ");
-    g_ctx->debug_prefix_len = 4;
     reset_recorders();
     PT_DebugSend(pub, text, sizeof(text));
-    CHECK(g_udp_last_len == 255 && g_udp_last[3] == ' ' &&
-          g_udp_last[4] == 'x' && g_udp_last[253] == 'x' &&
-          g_udp_last[254] == '\n', "a long debug line is cut to fit");
+    CHECK(g_udp_last_len == 255 && g_udp_last[0] == '[' &&
+          g_udp_last[253] == 'x' && g_udp_last[254] == '\n',
+          "a long debug line is cut to fit");
     g_ctx->debug_port = 0;
-    g_ctx->debug_prefix_len = 0;
 
     g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+/* The one block: every peer's buffers lie after the peers array and after
+   each other, all of it writable, and no slot looks connected. */
+static void test_memory_layout(void)
+{
+    static PT_Context_Internal c;
+    unsigned char *end;
+    int i;
+
+    printf("[memory_layout]\n");
+    CHECK(pt_memory_allocate(&c) == 0, "allocated");
+    CHECK(c.max_peers == PT_DEFAULT_MAX_PEERS &&
+          (void *)c.peers == c.memory_block, "the default peers, first");
+    end = (unsigned char *)(c.peers + c.max_peers);
+    for (i = 0; i < c.max_peers; i++) {
+        PT_Peer_Internal *p = &c.peers[i];
+
+        CHECK(p->tcp_recv_buf == end &&
+              p->tcp_recv_size == PT_DEFAULT_TCP_RECV &&
+              p->tcp_send_buf == NULL &&
+              p->tcp_send_size == PT_DEFAULT_TCP_SEND,
+              "receive buffer next, the kernel keeps the send buffer");
+        CHECK(p->reassembly_buf == end + p->tcp_recv_size &&
+              p->reassembly_buf_size == PT_MAX_MESSAGE_SIZE,
+              "then the reassembly buffer");
+        CHECK(p->txq == p->reassembly_buf + PT_MAX_MESSAGE_SIZE &&
+              p->txq_size == PT_TXQ_SIZE(PT_DEFAULT_BACKLOG),
+              "then the queue");
+        end = p->txq + p->txq_size;
+        CHECK(!p->in_use && p->platform_peer.tcp_fd < 0, "free, no socket");
+        memset(p->tcp_recv_buf, 0xA5, (size_t)(end - p->tcp_recv_buf));
+    }
+    pt_memory_free(&c);
+}
+
+/* Nothing of the last peer in a slot is left for the next. */
+static void test_reused_slot_starts_clean(void)
+{
+    PT_Peer_Internal *p, *q;
+    PT_Peer_Internal was;
+
+    printf("[reused_slot_starts_clean]\n");
+    reset_all_peers();
+    p = pt_alloc_peer(g_ctx);
+    was = *p;
+    p->name[0] = 'x';
+    p->addr_str[0] = 'x';
+    p->ip_addr = 1;
+    p->app_data = p;
+    p->last_seen = p->last_tcp_activity = p->last_udp = 2;
+    p->last_tcp_send = p->connect_start = p->mesh_wait = 3;
+    p->dial_held = p->inbound = p->linked = p->auto_dial = p->held = 1;
+    p->dial_why = PT_WHY_REFUSED;
+    p->dial_warned = p->reassembly_type = 1;
+    p->tcp_recv_len = p->reassembly_total = p->reassembly_received = 4;
+    p->txq_head = p->txq_len = 5;
+    p->tx_failed = 1;
+    p->in_use = 0;
+
+    q = pt_alloc_peer(g_ctx);
+    CHECK(q == p, "the same slot");
+    CHECK((q->name[0] | q->addr_str[0]) == 0 && q->ip_addr == 0 &&
+          q->app_data == NULL && q->state == PT_PEER_DISCOVERED,
+          "no name, address or data");
+    CHECK((q->last_seen | q->last_tcp_activity | q->last_udp |
+           q->last_tcp_send | q->connect_start | q->mesh_wait) == 0,
+          "no times");
+    CHECK((q->dial_held | q->inbound | q->linked | q->auto_dial |
+           q->held | q->dial_why | q->dial_warned) == 0, "no marks");
+    CHECK((q->tcp_recv_len | q->reassembly_total | q->reassembly_received |
+           q->txq_head | q->txq_len) == 0 &&
+          (q->reassembly_type | q->tx_failed) == 0, "no bytes");
+    CHECK(q->tcp_recv_buf == was.tcp_recv_buf && q->txq == was.txq,
+          "its buffers kept");
     reset_all_peers();
 }
 
@@ -5653,6 +5738,8 @@ static void (*const g_tests[])(void) = {
     test_discovery_timeout,
     test_peer_timeouts,
     test_udp_keeps_link,
+    test_memory_layout,
+    test_reused_slot_starts_clean,
     test_send_null_data,
     test_exact_limits,
     test_posix_reset_link,
@@ -5663,7 +5750,7 @@ static void (*const g_tests[])(void) = {
     test_multi_homed,
     test_own_address_refresh,
     test_peer_changes_name,
-    test_debug_prefix_follows_address,
+    test_debug_line_follows_name_and_address,
     test_one_broadcast_per_subnet,
     test_peer_data,
     test_local_address,

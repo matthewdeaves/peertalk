@@ -70,7 +70,7 @@ grep '<mac-ip>' run.log     # that machine's own lines; verdict = *** PASS ***
 ```
 
 Both peers' logs land in one file, tagged `[name@ip]`. Machines with FTP can
-still pull the `PT_<appname>` clog file directly.
+still pull the clog file ("<appname> Log") directly.
 
 ## Hardware Verification
 
