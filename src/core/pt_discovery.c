@@ -347,7 +347,7 @@ void pt_discovery_check_timeouts(PT_Context_Internal *ctx)
 
     if (!ctx->discovery_listening) return;
 
-    for (i = 0; i < ctx->max_peers; i++) {
+    for (i = 0; i < ctx->peer_top; i++) {
         if (!ctx->peers[i].in_use) continue;
         if (ctx->peers[i].state == PT_PEER_CONNECTED) continue;
 

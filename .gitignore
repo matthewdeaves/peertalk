@@ -54,3 +54,4 @@ Thumbs.db
 *~
 build-static/
 tools/autorun.local
+out/

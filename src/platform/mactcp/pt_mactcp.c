@@ -134,6 +134,7 @@ typedef struct {
     TCPStreamSlot tcp_streams[MAX_TCP_STREAMS];
     int           listen_active;
     unsigned long tcp_retry_at;     /* after a failed TCPCreate */
+    char pool_short;                /* a stream is missing */
     OSErr         create_err;       /* why the last create failed */
 
     UDPMemory *udp_mem;
@@ -494,6 +495,7 @@ static int open_tcp_pool(const PT_Context_Internal *ctx, int *wanted)
         ts->stream = create_tcp_stream(g_mactcp.driver_ref, ts->buffer,
                                        TCP_BUF_SIZE, g_mactcp.tcp_upp,
                                        (Ptr)ts);
+        if (!ts->stream) g_mactcp.pool_short = 1;
         if (!ts->stream) {
             DisposePtr(ts->buffer);
             ts->buffer = NULL;
@@ -710,6 +712,7 @@ static void mactcp_cleanup_streams(PT_Context_Internal *ctx)
             ts->stream = create_tcp_stream(g_mactcp.driver_ref,
                                            ts->buffer, TCP_BUF_SIZE,
                                            g_mactcp.tcp_upp, (Ptr)ts);
+            if (!ts->stream) g_mactcp.pool_short = 1;
             /* a listener's; its sends and events are clear already */
             pt_link_to(&ts->link, PT_LINK_FREE);
         }
@@ -731,13 +734,15 @@ static void heal_tcp_pool(PT_Context_Internal *ctx)
 {
     int i;
 
-    if ((long)(TickCount() - g_mactcp.tcp_retry_at) < 0) return;
+    if (!g_mactcp.pool_short ||
+        (long)(TickCount() - g_mactcp.tcp_retry_at) < 0) return;
     for (i = 0; i < MAX_TCP_STREAMS; i++) {   /* mull-ignore: cxx_lt_to_le */
         TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
         if (ts->stream || !ts->buffer) continue;
         ts->stream = create_tcp_stream(g_mactcp.driver_ref, ts->buffer,
                                        TCP_BUF_SIZE, g_mactcp.tcp_upp,
                                        (Ptr)ts);
+        if (!ts->stream) g_mactcp.pool_short = 1;
         if (!ts->stream) {
             if (pt_warn_due(ctx, &ctx->pool_warned)) {
                 CLOG_WARN("Cannot reopen a TCP stream, error %d; will retry",
@@ -747,6 +752,7 @@ static void heal_tcp_pool(PT_Context_Internal *ctx)
             return;
         }
     }
+    g_mactcp.pool_short = 0;
 }
 
 static void mactcp_shutdown(PT_Context_Internal *ctx)
@@ -1350,8 +1356,13 @@ static int mactcp_next_event(PT_Context_Internal *ctx, PT_Event *out)
     int i;
 
     if (g_mactcp.ev_cursor == 0) {
-        udp_step(ctx, &g_mactcp.discovery_udp);
-        udp_step(ctx, &g_mactcp.message_udp);
+        /* (asked here: a call is dear on a 68000) */
+        if (g_mactcp.discovery_udp.restart) {
+            udp_step(ctx, &g_mactcp.discovery_udp);
+        }
+        if (g_mactcp.message_udp.restart) {
+            udp_step(ctx, &g_mactcp.message_udp);
+        }
         heal_tcp_pool(ctx);
         note_endings();
         mactcp_poll_udp(ctx);
@@ -1360,7 +1371,7 @@ static int mactcp_next_event(PT_Context_Internal *ctx, PT_Event *out)
 
     for (i = g_mactcp.ev_cursor; i < MAX_TCP_STREAMS; i++) {
         const TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
-        if (!ts->stream) continue;
+        if (ts->link.state == PT_LINK_FREE || !ts->stream) continue;
 
         if (ts->link.state == PT_LINK_LISTENING &&
             ts->open_pb.ioResult != inProgress) {

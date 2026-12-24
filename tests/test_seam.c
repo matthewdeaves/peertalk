@@ -5049,6 +5049,7 @@ static void test_shutdown_inside_callback(int from_poll)
     printf("[shutdown_inside_callback %d]\n", from_poll);
     if (PT_Init(&pub, "seam-test") != PT_OK) { CHECK(0, "init"); return; }
     g_ctx = (PT_Context_Internal *)pub;
+    g_ctx->peer_top = g_ctx->max_peers; /* tests fill records */
     g_real_shutdown = g_ctx->platform_ops->shutdown;
     ops = *g_ctx->platform_ops;
     ops.shutdown = counting_shutdown;
@@ -5903,6 +5904,7 @@ static void test_nothing_past_the_last_slot(void)
     reset_recorders();
     g_script_n = g_script_cursor = 0;
     g_ctx->max_peers = 2;
+    g_ctx->peer_top = 2;
     g_ctx->peer_count = 0;
     g_mock_ops.cleanup_streams = ghost_cleanup;
     g_mock_ops.udp_listen = deaf_udp_listen;
@@ -5954,6 +5956,7 @@ static void test_nothing_past_the_last_slot(void)
     PT_EnableAutoMesh(pub, 0);
     *ghost = was;
     g_ctx->max_peers = was_max;
+    g_ctx->peer_top = was_max;
     g_ctx->platform_ops = saved;
     reset_all_peers();
 }
@@ -6616,6 +6619,7 @@ static void test_second_context(void)
     }
     c->peers[1].state = PT_PEER_DISCOVERED;
     g_ctx = c;
+    g_ctx->peer_top = g_ctx->max_peers; /* tests fill records */
     forge_peer_past_the_last(0, PT_PEER_CONNECTED);
     g_disconnect_calls = 0;
     PT_Shutdown(pub);
@@ -6910,6 +6914,7 @@ int main(void)
         return 1;
     }
     g_ctx = (PT_Context_Internal *)pub;
+    g_ctx->peer_top = g_ctx->max_peers; /* tests fill records */
     g_ctx->loopback_peers = 1;    /* both ends are this machine */
 
     PT_OnConnected(pub, on_conn, NULL);

@@ -234,6 +234,7 @@ PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx)
             ctx->peers[i].dial_why = PT_WHY_UNKNOWN;
             ctx->peers[i].dial_warned = 0;
             ctx->peers[i].in_use = 1;
+            if (i >= ctx->peer_top) ctx->peer_top = i + 1;
             pt_peer_reset_rx(&ctx->peers[i]);
             ctx->peers[i].reassembly_type = 0;
             pt_platform_peer_clear(&ctx->peers[i].platform_peer);
@@ -964,7 +965,7 @@ void pt_check_peer_timeouts(PT_Context_Internal *ctx)
 {
     int i;
 
-    for (i = 0; i < ctx->max_peers; i++) {
+    for (i = 0; i < ctx->peer_top; i++) {
         if (!ctx->peers[i].in_use) continue;
 
         /* A dial made since this poll began is ahead of current_time, and
@@ -1045,7 +1046,7 @@ void pt_mesh_dial_sweep(PT_Context_Internal *ctx)
     if (!pt_interval_due(&ctx->mesh_dial_timer, ctx->current_time,
                          PT_MESH_RETRY_INTERVAL)) return;
 
-    for (i = 0; i < ctx->max_peers; i++) {
+    for (i = 0; i < ctx->peer_top; i++) {
         PT_Peer_Internal *p = &ctx->peers[i];
         if (!p->in_use || p->held || !(ctx->auto_mesh || p->wanted)) {
             continue;
@@ -1067,7 +1068,7 @@ void pt_mesh_dial_sweep(PT_Context_Internal *ctx)
 static void pt_dial_held(PT_Context_Internal *ctx)
 {
     int i;
-    for (i = 0; i < ctx->max_peers; i++) {
+    for (i = 0; i < ctx->peer_top; i++) {
         PT_Peer_Internal *p = &ctx->peers[i];
         if (!p->in_use || !p->dial_held || p->txq_holder) continue;
         p->dial_held = 0;
@@ -1083,7 +1084,7 @@ static void pt_dial_held(PT_Context_Internal *ctx)
 static void pt_flush_peers(PT_Context_Internal *ctx)
 {
     int i;
-    for (i = 0; i < ctx->max_peers; i++) {
+    for (i = 0; i < ctx->peer_top; i++) {
         PT_Peer_Internal *p = &ctx->peers[i];
         if (!p->in_use || p->state != PT_PEER_CONNECTED) continue;
         /* a send that fails now is acted on next poll, after UDP has been
@@ -1147,8 +1148,11 @@ void PT_Poll(PT_Context *pub_ctx)
     }
     pt_dial_held(ctx);
 
-    /* Maintain the full mesh (no-op unless PT_EnableAutoMesh was called). */
-    pt_mesh_dial_sweep(ctx);
+    /* Maintain the full mesh (no-op unless PT_EnableAutoMesh or
+       PT_WantPeer).  Its timer is set to 0 for "now"; a call to find that
+       it is not yet due costs a 68000 5 % of an empty poll. */
+    if (ctx->current_time >= ctx->mesh_dial_timer) pt_mesh_dial_sweep(ctx);
+
     pt_api_leave(ctx);
 }
 

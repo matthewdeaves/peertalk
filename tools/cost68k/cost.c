@@ -239,7 +239,7 @@ static void idle(int peers)
     static const char *const name[] = {
         "cycles, PT_Poll, nothing to do, no peers: ",
         "cycles, PT_Poll, nothing to do, one peer: ",
-        "cycles, PT_Poll, nothing to do, seven peers: "
+        "cycles, PT_Poll, nothing to do, eight peers: "
     };
 
     say(name[peers > 1 ? 2 : peers], cost(NULL, poll_once));
@@ -267,11 +267,11 @@ void Sim_Main(int which, int steps)
     idle(1);
     for (i = 1; i < PEERS; i++) join(i);
     idle(PEERS);
-    say("cycles, PT_Poll, a keep-alive to each of seven: ",
+    say("cycles, PT_Poll, a keep-alive to each of eight: ",
         cost(next_interval, poll_once));
     say("cycles, PT_Send, fast, 32 bytes: ", cost(NULL, send_fast));
     say("cycles, PT_Send, reliable, 32 bytes: ", cost(NULL, send_reliable));
-    say("cycles, PT_Broadcast, fast, to seven: ",
+    say("cycles, PT_Broadcast, fast, to eight: ",
         cost(NULL, broadcast_fast));
     send_fast();
     say("cycles, a fast message in, 32 bytes: ", cost(NULL, receive_fast));
@@ -284,7 +284,7 @@ void Sim_Main(int which, int steps)
     say("stream bytes for 32: ", (long)g_frame_len);
     say("bytes of a peer, records: ", (long)sizeof(PT_Peer_Internal));
     say("bytes of the context: ", (long)sizeof(PT_Context_Internal));
-    say("bytes of the peers' block, seven: ",
+    say("bytes of the peers' block, eight: ",
         (long)(g_used - sizeof(PT_Context_Internal)));
     Ask(0, 0);
 }

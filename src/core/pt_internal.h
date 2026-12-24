@@ -310,6 +310,8 @@ typedef struct PT_Context_Internal {
     /* Peer management */
     PT_Peer_Internal *peers;
     int               max_peers;    /* records: machines known at once */
+    int               peer_top;     /* above this no record was ever used:
+                                       the loops of a poll stop here */
     int               max_links;    /* buffer sets: links held at once */
     int               peer_count;
 

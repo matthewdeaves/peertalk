@@ -46,17 +46,22 @@ compiled out, over a platform that does nothing. So these are PeerTalk's share
 only: MacTCP's (above) comes on top, and a Mac SE's screen steals up to a
 quarter more. Times are at 7.83 MHz.
 
-| With seven peers connected unless it says otherwise | Cycles | ms |
+| With eight peers connected unless it says otherwise | Cycles | ms |
 |---|---:|---:|
-| `PT_Poll` with nothing to do, no peers | 2,270 | 0.29 |
-| `PT_Poll` with nothing to do, one peer | 2,378 | 0.30 |
-| `PT_Poll` with nothing to do | 3,026 | 0.39 |
-| `PT_Poll` that sends seven keep-alives (every 2 s when idle) | 33,622 | 4.3 |
-| `PT_Send`, fast, 32 bytes | 2,814 | 0.36 |
-| `PT_Send`, reliable, 32 bytes | 5,372 | 0.69 |
-| `PT_Broadcast`, fast, 32 bytes to seven | 20,006 | 2.6 |
-| a fast message in, 32 bytes, to the end of its callback | 2,148 | 0.27 |
-| `PT_Poll` with one reliable message of 32 bytes in | 5,254 | 0.67 |
+| `PT_Poll` with nothing to do, no peers | 762 | 0.10 |
+| `PT_Poll` with nothing to do, one peer | 1,114 | 0.14 |
+| `PT_Poll` with nothing to do | 3,214 | 0.41 |
+| `PT_Poll` that sends eight keep-alives (every 2 s when idle) | 50,876 | 6.5 |
+| `PT_Send`, fast, 32 bytes | 2,862 | 0.37 |
+| `PT_Send`, reliable, 32 bytes | 5,392 | 0.69 |
+| `PT_Broadcast`, fast, 32 bytes to eight | 23,056 | 2.9 |
+| a fast message in, 32 bytes, to the end of its callback | 2,174 | 0.28 |
+| `PT_Poll` with one reliable message of 32 bytes in | 5,438 | 0.69 |
+
+MacTCP's share of an empty poll (looking at its blocks and streams) is measured
+on an emulated Mac SE at its own speed: 0.69 ms with nobody there, 0.78 ms with
+discovery on, so about 1.1 ms on a real one. `tools/sebench/run.sh` measures it
+and fails above 0.9 ms emulated.
 
 On the wire a 32-byte message is a 35-byte datagram or 36 bytes of the stream.
 A keep-alive is 10 bytes each way (6 of them for

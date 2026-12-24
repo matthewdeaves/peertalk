@@ -438,6 +438,7 @@ static PT_Peer_Internal *peer_in(int i, int fd, PT_PeerState state)
     PT_Peer_Internal *p = &g_ctx->peers[i];
 
     p->in_use = 1;
+    if (i >= g_ctx->peer_top) g_ctx->peer_top = i + 1;
     p->state = state;
     p->ip_addr = ip_of("127.0.0.1");
     p->platform_peer.tcp_fd = fd;

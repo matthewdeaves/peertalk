@@ -7,6 +7,7 @@
 #include "pt_mac.h"
 
 #include <Events.h>
+#include <LowMem.h>
 #include <Gestalt.h>
 #include <Memory.h>
 #if !TARGET_API_MAC_CARBON
@@ -105,16 +106,24 @@ void pt_sys_free(void *p)
     DisposePtr((Ptr)p);
 }
 
+/* TickCount() is ~60 Hz since boot.  Every PT_Poll asks, and a long divide
+   is dear on a 68000: divide only when the second has changed. */
 unsigned long pt_platform_time(void)
 {
-    /* TickCount() is ~60 Hz since boot */
-    return (unsigned long)(TickCount() / 60 + 1);
+    static unsigned long from = 0, seconds = 1;
+    unsigned long t = (unsigned long)LMGetTicks();
+
+    if (t - from >= 60) {
+        seconds = t / 60 + 1;
+        from = (seconds - 1) * 60;
+    }
+    return seconds;
 }
 
 /* Ticks of 1/60 s: 1000 / 60 is 16 and 2/3, without overflow for a year. */
 unsigned long pt_platform_ms(void)
 {
-    unsigned long t = (unsigned long)TickCount();
+    unsigned long t = (unsigned long)LMGetTicks();
 
     return (t << 4) + (t << 1) / 3;
 }
