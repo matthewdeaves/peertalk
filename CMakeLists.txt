@@ -127,6 +127,14 @@ if(PT_PLATFORM STREQUAL "POSIX" AND PEERTALK_BUILD_TESTS
     target_link_libraries(peertalk_chat PRIVATE peertalk clog)
 endif()
 
+# The classic Mac example
+if(NOT PT_PLATFORM STREQUAL "POSIX" AND PEERTALK_BUILD_TESTS
+   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/examples")
+    add_application(peertalk_classic examples/classic/main.c
+                    examples/classic/size.r)
+    target_link_libraries(peertalk_classic PRIVATE peertalk clog)
+endif()
+
 # Test and demo applications (skip when used as a subdirectory)
 # The release source package has no tests/ directory.
 if(NOT PEERTALK_BUILD_TESTS OR NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests")
