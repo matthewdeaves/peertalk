@@ -9,6 +9,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #define PEER_IP  0x0A000001UL
 #define OTHER_IP 0x0A000009UL
@@ -1468,6 +1470,148 @@ static void t_events_at_bind(void)
 }
 #endif
 
+/* ---- what a callback may do ------------------------------------ */
+
+enum { IN_DISCOVERED, IN_CONNECTED, IN_DISCONNECTED, IN_MESSAGE, IN_ERROR,
+       IN_LOST, IN_COUNT };
+enum { DO_RESTART, DO_START, DO_STOP, DO_DISCONNECT, DO_CONNECT, DO_SHUTDOWN,
+       DO_COUNT };
+
+static int g_where, g_what, g_fired, g_gone;
+static PT_Peer *g_a, *g_b;
+
+static void act(int where, PT_Peer *p)
+{
+    if (where != g_where || g_fired) return;
+    g_fired = 1;
+    if (g_what == DO_RESTART) PT_StopDiscovery(ctx);
+    if (g_what == DO_RESTART || g_what == DO_START) PT_StartDiscovery(ctx);
+    if (g_what == DO_STOP) PT_StopDiscovery(ctx);
+    if (g_what == DO_DISCONNECT) {
+        if (p) PT_Disconnect(ctx, p);
+        else PT_DisconnectAll(ctx);
+    }
+    if (g_what == DO_CONNECT && p) PT_Connect(ctx, p);
+    if (g_what == DO_SHUTDOWN) {
+        g_gone = 1;
+        PT_Shutdown(ctx);
+    }
+}
+
+static void m_found(PT_Peer *p, void *u) { (void)u; act(IN_DISCOVERED, p); }
+static void m_lost(PT_Peer *p, void *u) { (void)u; act(IN_LOST, p); }
+static void m_conn(PT_Peer *p, void *u)
+{
+    char first[16];
+    (void)u;
+    pt_format_ip(PEER_IP, first);
+    if (!strcmp(PT_PeerAddress(p), first)) g_a = p;
+    else g_b = p;
+    act(IN_CONNECTED, p);
+}
+static void m_disc(PT_Peer *p, PT_DisconnectReason r, void *u)
+{ (void)r; (void)u; act(IN_DISCONNECTED, p); }
+static void m_msg(PT_Peer *p, const void *d, size_t n, void *u)
+{ (void)d; (void)n; (void)u; act(IN_MESSAGE, p); }
+static void m_err(PT_Peer *p, PT_Status e, const char *d, void *u)
+{ (void)e; (void)d; (void)u; act(IN_ERROR, p); }
+
+static void quiet_poll(int n)
+{
+    while (n-- > 0 && !g_gone) poll_n(1);
+}
+
+static int caller(unsigned long ip)
+{
+    int c = g_gone ? -1 : fake_incoming(ip);
+    quiet_poll(3);
+    return c;
+}
+
+/* 1 if a message to p goes out on connection c and not on other. */
+static int goes_to(PT_Peer *p, int c, int other, const char *word)
+{
+    static unsigned char got[4096];
+    size_t n;
+    if (PT_Send(ctx, p, MSG_R, word, strlen(word)) != PT_OK) return 0;
+    quiet_poll(3);
+    n = fake_sent(c, got, sizeof(got));
+    if (n < strlen(word) ||
+        memcmp(got + n - strlen(word), word, strlen(word))) return 0;
+    n = fake_sent(other, got, sizeof(got));
+    return n < strlen(word) ||
+           memcmp(got + n - strlen(word), word, strlen(word));
+}
+
+/* A found peer connects, talks, is replaced by a new link from the same
+   address, a second peer joins, sends garbage, and the first leaves.  One
+   callback along the way does one thing. */
+static void callback_story(void)
+{
+    static const unsigned char leave[] = {'P','T','L','K',2,1,'h','i',0};
+    static const unsigned char bad[] = {0xFF, 0xF0, MSG_R, 0, 1, 2};
+    unsigned char one[16];
+    int c1, c2, c3;
+
+    start();
+    PT_OnPeerDiscovered(ctx, m_found, NULL);
+    PT_OnPeerLost(ctx, m_lost, NULL);
+    PT_OnConnected(ctx, m_conn, NULL);
+    PT_OnDisconnected(ctx, m_disc, NULL);
+    PT_OnMessage(ctx, MSG_R, m_msg, NULL);
+    PT_OnError(ctx, m_err, NULL);
+    disc_pkt(PEER_IP);
+    quiet_poll(2);
+    c1 = caller(PEER_IP);
+    if (c1 >= 0 && !g_gone) fake_feed(c1, one, frame(one, MSG_R, "m", 1));
+    quiet_poll(3);
+    fake_ticks += 4 * 60;       /* silent long enough to be a dead link */
+    quiet_poll(1);
+    c2 = caller(PEER_IP);
+    c3 = caller(OTHER_IP);
+    CHECK(g_gone || fake_dialed(PEER_IP) < 0, "no dial left behind");
+    if (!g_gone && g_a && g_b &&
+        PT_GetPeerState(g_a) == PT_PEER_CONNECTED &&
+        PT_GetPeerState(g_b) == PT_PEER_CONNECTED && c2 >= 0 && c3 >= 0) {
+        CHECK(goes_to(g_a, c2, c3, "to-the-first"), "first peer's link");
+        CHECK(goes_to(g_b, c3, c2, "to-the-second"), "second peer's link");
+    } else if (g_what <= DO_STOP && g_where != IN_ERROR &&
+               g_where != IN_LOST) {
+        CHECK(0, "both peers end up connected");
+    }
+    if (c3 >= 0 && !g_gone) fake_feed(c3, bad, sizeof(bad));
+    quiet_poll(3);
+    if (!g_gone) fake_udp(7353, leave, sizeof(leave), PEER_IP);
+    quiet_poll(3);
+    CHECK(g_fired || g_what == DO_CONNECT, "the callback ran");
+    CHECK(fake_blocked == 0, "nothing blocked");
+    if (!g_gone) PT_Shutdown(ctx);
+    CHECK(fake_allocated == 0 && fake_open_handles() == 0, "nothing left over");
+}
+
+/* Each in a process of its own: the backends keep static state. */
+static void t_callbacks(void)
+{
+    int bad = 0;
+    for (g_where = 0; g_where < IN_COUNT; g_where++) {
+        for (g_what = 0; g_what < DO_COUNT; g_what++) {
+            int status = 0;
+            pid_t pid = fork();
+            if (pid == 0) {
+                if (!freopen("/dev/null", "w", stdout)) _exit(2);
+                callback_story();
+                _exit(g_fail ? 1 : 0);
+            }
+            if (pid < 0 || waitpid(pid, &status, 0) != pid || status != 0) {
+                printf("  callback %d, action %d: status %d\n",
+                       g_where, g_what, status);
+                bad++;
+            }
+        }
+    }
+    CHECK(bad == 0, "every action in every callback");
+}
+
 typedef struct { const char *name; void (*fn)(void); } Test;
 
 int main(int argc, char **argv)
@@ -1534,6 +1678,7 @@ int main(int argc, char **argv)
         {"disconnect_on_accept", t_disconnect_on_accept},
         {"no_streams", t_no_streams},
         {"short_pool", t_short_pool},
+        {"callbacks", t_callbacks},
 #ifdef PT_PLATFORM_OT
         {"one_accept_of_two_fails", t_one_accept_of_two_fails},
         {"accept_fails", t_accept_fails},

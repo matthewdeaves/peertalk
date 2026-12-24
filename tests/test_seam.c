@@ -3220,6 +3220,101 @@ static void leave_then_end(int reset)
     reset_all_peers();
 }
 
+static void on_disc_restart(PT_Peer *peer, PT_DisconnectReason reason,
+                            void *ud)
+{
+    (void)peer; (void)reason; (void)ud;
+    g_disconnected++;
+    PT_StopDiscovery((PT_Context *)g_ctx);
+    PT_StartDiscovery((PT_Context *)g_ctx);
+}
+
+static int call_from(unsigned long ip)
+{
+    struct sockaddr_in a;
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(ip);
+    if (bind(fd, (struct sockaddr *)&a, sizeof(a)) != 0) {
+        close(fd);
+        return -1;
+    }
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    a.sin_port = htons(PT_TCP_PORT);
+    CHECK(connect(fd, (struct sockaddr *)&a, sizeof(a)) == 0, "a caller");
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
+    return fd;
+}
+
+static void poll_for_peers(int peers, int gone)
+{
+    unsigned long deadline = now_ms() + WAIT_MS;
+    while ((g_ctx->peer_count < peers || g_disconnected < gone) &&
+           now_ms() < deadline) {
+        PT_Poll((PT_Context *)g_ctx);
+    }
+}
+
+/* A link is replaced, discovery is restarted inside on_disconnected, then a
+   second peer calls.  Real sockets; not 127.0.0.1, which may be our own. */
+static void replaced_link_then_second_peer(void)
+{
+    PT_Context *ctx = (PT_Context *)g_ctx;
+    PT_Peer_Internal *a;
+    int first, again, other;
+    FarEnd f, g;
+
+    first = call_from(0x7F000002UL);
+    if (first < 0) {
+        printf("  skip: no 127.0.0.2 on this host\n");
+        return;
+    }
+    poll_for_peers(1, 0);
+    a = &g_ctx->peers[0];
+    CHECK(a->state == PT_PEER_CONNECTED, "the first peer is connected");
+    a->last_tcp_activity = g_ctx->current_time - 60;    /* a dead link */
+    again = call_from(0x7F000002UL);
+    poll_for_peers(1, 1);
+    other = call_from(0x7F000003UL);
+    poll_for_peers(2, 1);
+    CHECK(a->state == PT_PEER_CONNECTED &&
+          g_ctx->peers[1].state == PT_PEER_CONNECTED, "both connected");
+    CHECK(PT_Send(ctx, (PT_Peer *)a, MSG_TYPE, "one", 3) == PT_OK, "send");
+    PT_Poll(ctx);
+    memset(&f, 0, sizeof(f));
+    memset(&g, 0, sizeof(g));
+    wait_fd(again, POLLIN, WAIT_MS);
+    pump(again, &f);
+    pump(other, &g);
+    CHECK(f.total >= 3 && g.total == 0, "it reaches the first peer only");
+    close(other);
+    close(again);
+    close(first);
+}
+
+static void test_posix_replaced_link(void)
+{
+    unsigned long local_ip = g_ctx->local_ip;
+    int own = g_ctx->own_count;
+
+    printf("[posix_replaced_link]\n");
+    reset_all_peers();
+    reset_recorders();
+    if (PT_StartDiscovery((PT_Context *)g_ctx) != PT_OK) {
+        CHECK(0, "discovery");
+        return;
+    }
+    PT_OnDisconnected((PT_Context *)g_ctx, on_disc_restart, NULL);
+    replaced_link_then_second_peer();
+    PT_OnDisconnected((PT_Context *)g_ctx, on_disc, NULL);
+    PT_StopDiscovery((PT_Context *)g_ctx);
+    reset_all_peers();
+    g_ctx->discovery_listening = 0;
+    g_ctx->local_ip = local_ip;
+    g_ctx->own_count = own;
+}
+
 static void test_posix_leave_then_end(void)
 {
     unsigned long local_ip = g_ctx->local_ip;
@@ -3716,6 +3811,7 @@ int main(void)
     test_posix_accept_fd_reuse();
     test_posix_leave_on_accept();
     test_posix_leave_then_end();
+    test_posix_replaced_link();
 
     /* Auto-mesh topology maintenance */
     test_auto_mesh_sweep();

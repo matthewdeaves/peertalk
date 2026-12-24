@@ -220,9 +220,15 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
 
     peer = pt_find_peer_by_ip(ctx, peer_ip);
 
-    if (peer && peer->state == PT_PEER_CONNECTED &&
-        !pt_drop_for_incoming(ctx, peer, peer_ip))
-        return NULL;
+    if (peer && peer->state == PT_PEER_CONNECTED) {
+        int replaced;
+        /* on_disconnected runs while the new link belongs to no peer yet:
+           nothing it calls may free that link */
+        ctx->adopting = 1;
+        replaced = pt_drop_for_incoming(ctx, peer, peer_ip);
+        ctx->adopting = 0;
+        if (!replaced) return NULL;
+    }
 
     /* T021/T022: IP tiebreaker -- our outbound still in progress */
     if (peer && peer->connect_start > 0) {
@@ -556,10 +562,12 @@ static void pt_shutdown_now(PT_Context_Internal *ctx)
 /* Public API: Discovery                                               */
 /* ------------------------------------------------------------------ */
 
-/* True if any peer is connected or being dialled. */
+/* True if any peer is connected or being dialled, or a caller's link is
+   about to be adopted. */
 static int pt_has_live_transport(const PT_Context_Internal *ctx)
 {
     int i;
+    if (ctx->adopting) return 1;
     for (i = 0; i < ctx->max_peers; i++) {
         if (ctx->peers[i].in_use &&
             (ctx->peers[i].state == PT_PEER_CONNECTED ||
