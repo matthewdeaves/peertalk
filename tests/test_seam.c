@@ -17,6 +17,7 @@
  */
 
 #define _DEFAULT_SOURCE 1
+#define _GNU_SOURCE 1           /* RTLD_NEXT */
 
 #include "peertalk.h"
 #include "clog.h"
@@ -27,6 +28,9 @@
 #include <string.h>
 #include <unistd.h>   /* dup, close -- real fd for the no-room test */
 #include <poll.h>
+#include <dlfcn.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <arpa/inet.h>   /* htonl */
 #include <sys/socket.h>  /* socketpair -- real stream for the POSIX send test */
 #include <errno.h>
@@ -2720,6 +2724,160 @@ static void test_restarted_peer(void)
     reset_all_peers();
 }
 
+/* A peer that renames itself is listed under its new name. */
+static void test_peer_changes_name(void)
+{
+    unsigned char pkt[PT_DISCOVERY_MAX];
+    PT_Peer_Internal *p;
+    size_t len;
+
+    printf("[peer_changes_name]\n");
+    reset_all_peers();
+    len = build_discovery(pkt, PT_WIRE_VERSION, PT_DISCOVERY_FLAG_ANNOUNCE,
+                          "Bob");
+    heard(pkt, len, 0x0A000009UL);
+    len = build_discovery(pkt, PT_WIRE_VERSION, PT_DISCOVERY_FLAG_ANNOUNCE,
+                          "Robert");
+    heard(pkt, len, 0x0A000009UL);
+    p = pt_find_peer_by_ip(g_ctx, 0x0A000009UL);
+    CHECK(p && !strcmp(PT_PeerName((PT_Peer *)p), "Robert"), "new name");
+    reset_all_peers();
+}
+
+/* The address in the debug prefix follows the host's. */
+static void test_debug_prefix_follows_address(void)
+{
+    unsigned long saved = g_ctx->local_ip;
+
+    printf("[debug_prefix_follows_address]\n");
+    reset_all_peers();
+    g_ctx->local_ip = inet_addr("203.0.113.9");
+    PT_EnableDebugBroadcast((PT_Context *)g_ctx, 0);
+    pt_discovery_broadcast(g_ctx);
+    CHECK(!strstr(g_ctx->debug_prefix, "203.0.113.9"), "new address in it");
+    g_ctx->local_ip = saved;
+    g_ctx->debug_port = 0;
+    g_ctx->debug_prefix_len = 0;
+}
+
+/* An interface list and a record of where datagrams went, in place of the
+   system's while g_fake_net is set. */
+static int g_fake_net, g_sent_to_count;
+static unsigned long g_sent_to[16];
+
+int getifaddrs(struct ifaddrs **list)
+{
+    static const char *ips[3] = {"192.0.2.10", "192.0.2.11", "198.51.100.5"};
+    static struct ifaddrs ifa[3];
+    static struct sockaddr_in addr[3], mask;
+    static char name[] = "fake0";
+    int (*real)(struct ifaddrs **);
+    int i;
+
+    if (!g_fake_net) {
+        *(void **)&real = dlsym(RTLD_NEXT, "getifaddrs");
+        return real(list);
+    }
+    mask.sin_family = AF_INET;
+    mask.sin_addr.s_addr = inet_addr("255.255.255.0");
+    for (i = 0; i < 3; i++) {
+        addr[i].sin_family = AF_INET;
+        addr[i].sin_addr.s_addr = inet_addr(ips[i]);
+        ifa[i].ifa_next = i < 2 ? &ifa[i + 1] : NULL;
+        ifa[i].ifa_name = name;
+        ifa[i].ifa_flags = IFF_UP | IFF_BROADCAST;
+        ifa[i].ifa_addr = (struct sockaddr *)&addr[i];
+        ifa[i].ifa_netmask = (struct sockaddr *)&mask;
+    }
+    *list = ifa;
+    return 0;
+}
+
+void freeifaddrs(struct ifaddrs *list)
+{
+    void (*real)(struct ifaddrs *);
+    if (g_fake_net) return;
+    *(void **)&real = dlsym(RTLD_NEXT, "freeifaddrs");
+    real(list);
+}
+
+ssize_t sendto(int fd, const void *data, size_t len, int flags,
+               const struct sockaddr *to, socklen_t tolen)
+{
+    ssize_t (*real)(int, const void *, size_t, int,
+                    const struct sockaddr *, socklen_t);
+
+    if (g_fake_net) {
+        struct sockaddr_in in;
+        memcpy(&in, to, sizeof(in));
+        if (g_sent_to_count < 16) {
+            g_sent_to[g_sent_to_count++] = in.sin_addr.s_addr;
+        }
+        return (ssize_t)len;
+    }
+    *(void **)&real = dlsym(RTLD_NEXT, "sendto");
+    return real(fd, data, len, flags, to, tolen);
+}
+
+static int sends_to(const char *ip)
+{
+    int i, n = 0;
+    for (i = 0; i < g_sent_to_count; i++) {
+        n += g_sent_to[i] == inet_addr(ip);
+    }
+    return n;
+}
+
+/* Two interfaces on one subnet: one broadcast there, not two. */
+static void test_one_broadcast_per_subnet(void)
+{
+    unsigned long saved = g_ctx->local_ip;
+
+    printf("[one_broadcast_per_subnet]\n");
+    reset_all_peers();
+    g_sent_to_count = 0;
+    g_fake_net = 1;
+    pt_discovery_broadcast(g_ctx);
+    g_fake_net = 0;
+    CHECK(sends_to("192.0.2.255") == 1, "the shared subnet once");
+    CHECK(sends_to("198.51.100.255") == 1, "the other one too");
+    pt_discovery_broadcast(g_ctx);      /* back to the real addresses */
+    g_ctx->local_ip = saved;
+}
+
+/* A chunk that does not continue the message drops it, so that a good last
+   chunk arriving afterwards does not complete it. */
+static void odd_chunk(const unsigned char *odd, size_t n, const char *what)
+{
+    static const unsigned char C0[10] = {
+        0x00, 0x02, MSG_TYPE, PT_CHUNK_FLAG, 0x00, 0x00, 0x00, 0x02,
+        'A', 'A' };
+    static const unsigned char C1[10] = {
+        0x00, 0x02, MSG_TYPE, PT_CHUNK_FLAG, 0x00, 0x01, 0x00, 0x02,
+        'B', 'B' };
+    PT_Peer_Internal *p = fresh_peer(PT_PEER_CONNECTED);
+
+    reset_recorders();
+    feed_bytes(p, C0, sizeof(C0));
+    feed_bytes(p, odd, n);
+    feed_bytes(p, C1, sizeof(C1));
+    CHECK(g_messages == 0, what);
+}
+
+static void test_chunk_changes(void)
+{
+    static const unsigned char other_type[10] = {
+        0x00, 0x02, MSG_TYPE + 1, PT_CHUNK_FLAG, 0x00, 0x01, 0x00, 0x02,
+        'B', 'B' };
+    static const unsigned char long_last[12] = {
+        0x00, 0x04, MSG_TYPE, PT_CHUNK_FLAG, 0x00, 0x01, 0x00, 0x02,
+        'B', 'B', 'B', 'B' };
+
+    printf("[chunk_changes]\n");
+    odd_chunk(other_type, sizeof(other_type), "another type mid-message");
+    odd_chunk(long_last, sizeof(long_last), "last chunk over the stride");
+}
+
 /* Started before the network was up (or the address changed): the next
    discovery broadcast learns the current addresses. */
 static void test_own_address_refresh(void)
@@ -3900,6 +4058,10 @@ int main(void)
     test_posix_partial_send_reports_count();
     test_multi_homed();
     test_own_address_refresh();
+    test_peer_changes_name();
+    test_debug_prefix_follows_address();
+    test_one_broadcast_per_subnet();
+    test_chunk_changes();
     test_self_slot_removed();
     test_wall_clock_jump();
     test_udp_drain_bounded();

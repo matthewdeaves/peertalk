@@ -396,6 +396,41 @@ static void t_data_with_connect(void)
     CHECK(g_msgs == 1, "the early message is delivered");
 }
 
+/* More datagrams than one poll takes: the rest come at the next, though the
+   backend hears of them only once. */
+static void t_udp_backlog(void)
+{
+    static const unsigned char f[] = {0, 2, MSG_F, 'h', 'i'};
+    int i;
+    start();
+    accept_one(PEER_IP);
+    for (i = 0; i < 40; i++) fake_udp(7355, f, sizeof(f), PEER_IP);
+    poll_n(1);
+    CHECK(g_msgs <= 32, "one poll takes a bounded number");
+    poll_n(3);
+    CHECK(g_msgs == 40, "and the rest follow");
+}
+
+/* The link closes before the dial's confirmation has been looked at. */
+static void close_with_confirm(int orderly)
+{
+    int c;
+    PT_Peer *p;
+    start();
+    disc_pkt(OTHER_IP);
+    poll_n(2);
+    p = PT_GetPeer(ctx, 0);
+    CHECK(p && PT_Connect(ctx, p) == PT_OK, "dialling");
+    c = fake_dialed(OTHER_IP);
+    fake_dial_result(c, 1);
+    fake_close(c, orderly);
+    poll_n(5);
+    CHECK(g_conn == 1 && g_disc == 1, "connected, then disconnected");
+}
+
+static void t_close_with_confirm(void) { close_with_confirm(1); }
+static void t_abort_with_confirm(void) { close_with_confirm(0); }
+
 #ifdef PT_PLATFORM_OT
 /* Item 3 (OT): an ICMP error must not stop the UDP port. */
 static void t_udp_error(void)
@@ -1739,6 +1774,9 @@ int main(int argc, char **argv)
         {"disconnect_on_accept", t_disconnect_on_accept},
         {"no_streams", t_no_streams},
         {"short_pool", t_short_pool},
+        {"udp_backlog", t_udp_backlog},
+        {"close_with_confirm", t_close_with_confirm},
+        {"abort_with_confirm", t_abort_with_confirm},
         {"init_says_why", t_init_says_why},
         {"callbacks", t_callbacks},
 #ifdef PT_PLATFORM_OT

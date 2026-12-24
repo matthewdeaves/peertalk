@@ -167,7 +167,7 @@ if(PT_PLATFORM STREQUAL "POSIX")
     set_target_properties(test_seam PROPERTIES C_STANDARD 11)
     target_compile_options(test_seam PRIVATE -Wall -Wextra
         -include ${CMAKE_CURRENT_SOURCE_DIR}/tests/seam_ports.h)
-    target_link_libraries(test_seam PRIVATE clog)
+    target_link_libraries(test_seam PRIVATE clog ${CMAKE_DL_LIBS})
 
     # Minimal clog test (no peertalk dependency)
     add_executable(test_clog_minimal tests/test_clog_minimal.c)
