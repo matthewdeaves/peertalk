@@ -58,14 +58,11 @@ wait between two calls of `PT_Poll`; beyond that, or beyond 8 KB, they are lost.
 
 ## Upgrading to 1.14
 
-- Upgrade every node together. A link is now kept alive every 2 s and dropped
-  after 8 s of silence, so an older peer is timed out, and so is an app that
-  stops calling `PT_Poll` for more than 8 s.
-- The largest reliable message is `PT_MAX_MESSAGE_SIZE`, 4096 bytes, between
-  any two peers. Up to 1.13 it was 64 KB where memory allowed; `PT_Send` and
-  `PT_Broadcast` now refuse a longer one with `PT_ERR_NO_ROOM`. Split large
-  data yourself.
-- `PT_Disconnect` returns at once and sends what is queued in the background;
-  keep calling `PT_Poll` for a moment before `PT_Shutdown`.
+- Upgrade every node together. Links are now kept alive and dropped when they
+  go silent, which older releases do not expect.
+- Reliable messages are smaller. Up to 1.13 one could be 64 KB where memory
+  allowed; the limit is now `PT_MAX_MESSAGE_SIZE`, 4096 bytes. Split large data
+  yourself.
+- `PT_Disconnect` no longer blocks.
 - If both ends call `PT_StopDiscovery` and the link is then cut for more than
   15 s, they do not find each other again until one calls `PT_StartDiscovery`.

@@ -2,25 +2,51 @@
 
 ## Prerequisites
 
-- [Retro68](https://github.com/autc04/Retro68) for Classic Mac cross-compilation (`$RETRO68_TOOLCHAIN`)
-- [clog](https://github.com/matthewdeaves/clog) — fetched automatically via FetchContent, or pass `-DCLOG_DIR=path` for a local checkout
+- CMake, make and a C compiler. That is all for Mac OS X and Linux.
+- For classic Mac, [Retro68](https://github.com/autc04/Retro68) set up with
+  **Apple's Universal Interfaces**. The free "multiversal" headers it can be
+  built with have no `MacTCP.h` or `OpenTransport.h`. `docker/Dockerfile` gives
+  you an image that has them. `$RETRO68_TOOLCHAIN` below is Retro68's
+  `toolchain` folder.
+- [clog](https://github.com/matthewdeaves/clog) is fetched automatically, or
+  pass `-DCLOG_DIR=path` for a local checkout.
 
 ## Building
 
 ```bash
-# POSIX
-mkdir -p build && cd build && cmake .. && make
+# Mac OS X or Linux, with the example program build/peertalk_chat
+cmake -B build && cmake --build build
 
-# 68k MacTCP (Retro68 cross-compiler)
-mkdir -p build-68k && cd build-68k
-cmake .. -DCMAKE_TOOLCHAIN_FILE=$RETRO68_TOOLCHAIN/m68k-apple-macos/cmake/retro68.toolchain.cmake \
-  -DPT_PLATFORM=MACTCP && make
+T=$RETRO68_TOOLCHAIN
 
-# PPC Open Transport (Retro68 cross-compiler)
-mkdir -p build-ppc-ot && cd build-ppc-ot
-cmake .. -DCMAKE_TOOLCHAIN_FILE=$RETRO68_TOOLCHAIN/powerpc-apple-macos/cmake/retroppc.toolchain.cmake \
-  -DPT_PLATFORM=OT && make
+# 68k, MacTCP
+cmake -B build-68k -DPT_PLATFORM=MACTCP \
+  -DCMAKE_TOOLCHAIN_FILE=$T/m68k-apple-macos/cmake/retro68.toolchain.cmake
+# 68k, Open Transport
+cmake -B build-68k-ot -DPT_PLATFORM=OT \
+  -DCMAKE_TOOLCHAIN_FILE=$T/m68k-apple-macos/cmake/retro68.toolchain.cmake
+# PPC, MacTCP or Open Transport (-DPT_PLATFORM=MACTCP or OT)
+cmake -B build-ppc -DPT_PLATFORM=OT \
+  -DCMAKE_TOOLCHAIN_FILE=$T/powerpc-apple-macos/cmake/retroppc.toolchain.cmake
+# Carbon (CarbonLib and Mac OS X), Open Transport
+cmake -B build-carbon -DPT_PLATFORM=OT \
+  -DCMAKE_TOOLCHAIN_FILE=$T/powerpc-apple-macos/cmake/retrocarbon.toolchain.cmake
+
+# then, for any of them
+cmake --build build-68k
 ```
+
+## Running it on a classic Mac
+
+- **Memory.** Give your application a `SIZE` resource of its own. Retro68's
+  default of 1 MB is too small once PeerTalk and the network drivers are in;
+  the test apps ask for 2.5 MB, and 1.5 MB at least
+  ([`tests/peertalk_size.r`](../tests/peertalk_size.r), passed to
+  `add_application` with the sources).
+- **Getting it there.** `add_application(name ...)` makes `name.bin`
+  (MacBinary) and `name.dsk` (a disk image). A Mac application has a resource
+  fork, which an ordinary file copy loses: send the `.bin` by FTP in binary
+  mode and let the Mac unpack it, or use the disk image in an emulator.
 
 ### Fat Mac OS X binary (PPC + Intel, 10.4–10.7)
 
@@ -36,10 +62,11 @@ CLOG_DIR=~/clog tools/build-macosx-fat.sh   # run on the OS X build host
 ## Project Structure
 
 ```
-include/peertalk.h          # Single public header (C89, 31 functions)
+include/peertalk.h          # Single public header (C89)
 src/core/                   # Platform-independent core
 src/platform/posix/         # BSD sockets + select()
 src/platform/mactcp/        # MacTCP async parameter blocks
 src/platform/opentransport/ # OT endpoints + notifiers
+examples/chat.c             # a complete program (Mac OS X and Linux)
 tests/                      # test apps + test_seam core-logic unit tests
 ```

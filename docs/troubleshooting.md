@@ -1,0 +1,61 @@
+# When machines do not see each other
+
+## First, turn the log on
+
+PeerTalk says what is wrong through [clog](https://github.com/matthewdeaves/clog).
+Nothing is written until your application has called `clog_init`, so call it
+before `PT_Init`:
+
+```c
+clog_set_file("MyApp Log");          /* optional, and before clog_init */
+clog_init("MyApp", CLOG_LVL_INFO);
+```
+
+On Mac OS X and Linux the log goes to stderr unless a file is named. On a
+classic Mac it goes to a file, named after `clog_init`'s first argument unless
+you name one.
+
+## The network
+
+- **Same subnet.** Machines find each other by UDP broadcast, which routers do
+  not pass on. They must be on the same network, with addresses such as
+  `x.y.z.1` and `x.y.z.2` for a usual home netmask. Guest Wi-Fi often stops
+  devices from talking to each other at all.
+- **Ports.** Allow these in, on every machine with a firewall:
+
+| Port | Protocol | Used for |
+|---|---|---|
+| 7353 | UDP | finding peers |
+| 7354 | TCP | connections and reliable messages |
+| 7355 | UDP | fast messages |
+| 7356 | UDP | debug broadcast, only if you turn it on |
+
+- **Found but never connected** usually means TCP port 7354 is blocked on one
+  side.
+- **Classic Mac.** TCP/IP must be set up and working: MacTCP, or Open Transport
+  TCP/IP, with an address on the same network.
+
+## `PT_Init` or `PT_StartDiscovery` returns `PT_ERR_INIT`
+
+The log names the cause: not enough memory, no network, or a port already
+taken. Only one program on a machine can use PeerTalk at a time, so look for a
+copy still running.
+
+## Versions
+
+Build every machine's program with the same PeerTalk release. A machine with
+another wire version is ignored, and the log says so, at most once a minute:
+
+```
+Ignoring <address>: its wire version is 1, ours is 2; build every peer with the same PeerTalk release
+```
+
+Releases with the same wire version can still differ: 1.14 drops a peer that is
+silent for 8 s, which 1.13 does not expect (see
+[PeerTalk in detail](details.md)).
+
+## Connections that drop
+
+Call `PT_Poll` on every pass of the main loop. A peer that hears nothing for
+8 s gives up, and long work, a modal dialog or a held mouse button on a classic
+Mac can all take that long.

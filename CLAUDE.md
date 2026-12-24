@@ -31,13 +31,14 @@ src/core/                   # Platform-independent core
 src/platform/posix/         # BSD sockets + select()
 src/platform/mactcp/        # MacTCP async parameter blocks (68k)
 src/platform/opentransport/ # OT endpoints + notifiers (PPC)
-tests/                      # Four test apps (C11 on POSIX)
+examples/chat.c             # A complete program (Mac OS X and Linux)
+tests/                      # Test apps (C11 on POSIX) and test_seam
 specs/001-peertalk-sdk/     # Spec, plan, tasks, contracts, research
 ```
 
 ## Build Commands
 
-clog dependency: `$CLOG_DIR` (defaults to `~/clog`) — built from source via `add_subdirectory` (no pre-built library needed).
+clog dependency: fetched from GitHub, or built from a local checkout with `-DCLOG_DIR=$CLOG_DIR` (no pre-built library needed).
 
 ```bash
 # POSIX (build/)
@@ -67,9 +68,8 @@ cmake .. -DCMAKE_TOOLCHAIN_FILE=$RETRO68_TOOLCHAIN/powerpc-apple-macos/cmake/ret
 # Runtime target is Classic Mac OS 8.6-9 (has OT + CarbonLib), NOT OS X:
 # Open Transport is absent from every OS X version (CarbonLib is present but
 # there's no OT CFM lib), so a Carbon-OT app dies with cfragNoLibraryErr on
-# OS X — verified on the G3 (10.3.9) and G5 (10.5). On OS X PPC use the native
-# fat POSIX build above (BSD sockets). No 8.6-9 machine is in the fleet, so
-# this target currently builds-clean but has no local runtime.
+# OS X — verified on 10.3.9 and 10.5. On OS X PPC use the native fat POSIX
+# build below (BSD sockets). CI builds this target; it has not been run.
 mkdir -p build-carbon && cd build-carbon && \
 cmake .. -DCMAKE_TOOLCHAIN_FILE=$RETRO68_TOOLCHAIN/powerpc-apple-macos/cmake/retrocarbon.toolchain.cmake \
   -DPT_PLATFORM=OT -DCLOG_DIR=$CLOG_DIR && make
@@ -124,8 +124,7 @@ PeerTalk sends keepalive frames (type `PT_MSG_TYPE_KEEPALIVE` = 254) every `PT_K
 `on_disconnected`'s reason reflects the *transport* event, and `PT_QUIT` requires a buffered **goodbye frame** (`PT_MSG_TYPE_GOODBYE` = 255) arriving before the close:
 
 - **`PT_Disconnect` / `PT_DisconnectAll`** (mid-run) send a goodbye first → the partner buffers it → **`PT_QUIT`**.
-- **`PT_Shutdown`** deliberately sends **no** goodbye (sends are queued and asynchronous, and shutdown does not wait: a goodbye to a dead peer would hold up quitting) and closes gracelessly on every backend (OT `OTSndDisconnect`/MacTCP `TCPAbort` → RST; POSIX `close()` → FIN). A peer still connected at our shutdown therefore sees **`PT_DISCONNECT_ERROR`**, *uniformly across all three platforms* — this is by design, not an OT wart.
-- The **clean-quit signal at shutdown is the UDP leave broadcast** (`PT_DISCOVERY_FLAG_LEAVE`, v1.11.0), which fires the partner's **`on_peer_lost`**. On the partner, handling our RST marks its slot for us DISCONNECTED but leaves `in_use` set, so its leave handler still finds us whichever arrives first and `on_peer_lost` fires either way. The TCP side is not order-independent: if the leave beats the TCP close, the partner releases the connection itself (reason `ERROR`) and discards any TCP data it has not yet read, so it can lose in-flight messages and never sees `QUIT`. Documented behaviour, not a bug to redesign around. Apps that need "did the peer leave cleanly?" should watch `on_peer_lost`, not the `on_disconnected` reason. Hardware-confirmed on the OT Mac (test_chat, Mac quits mid-exchange): partner logs `ERROR`, both sides exit cleanly, `Integrity: ok`.
+- **`PT_Shutdown`** sends **no** goodbye (a send could not be completed, and waiting for one to a dead peer would hold up quitting) and closes abruptly on every backend. It first broadcasts the **UDP leave** (`PT_DISCOVERY_FLAG_LEAVE`). Every backend reads UDP before the connections, so the partner hears it first: it reports **`PT_QUIT`**, fires **`on_peer_lost`** and releases the connection, discarding TCP data it has not read. The leave is one datagram; if it is lost the partner sees **`PT_DISCONNECT_ERROR`** and loses the peer later by timeout. An app whose last messages must arrive calls `PT_DisconnectAll` and keeps polling before `PT_Shutdown`.
 
 ### Debug Broadcast Channel
 
@@ -198,8 +197,8 @@ platform decisions that this file cites as R1-R50.
 - Upgrade all nodes together across v1.14.0: keepalive went from 20 s to 2 s and a link silent for 8 s is dropped, so
   an older peer is timed out, and so is an app that stops calling `PT_Poll` for more than 8 s.
 - `PT_OK` from a reliable send means the message is delivered or the peer is reported disconnected. The largest reliable
-  message is bounded by the send queue (about 5.5 KB on a small Mac).
-- One instance per network namespace: a second fails in `PT_Init` (ports 7353-7355 are taken).
+  message is `PT_MAX_MESSAGE_SIZE` (4096 bytes) on every machine.
+- One instance per network namespace: a second gets `PT_ERR_INIT` (ports 7353-7355 are taken).
 - The Carbon build runs on Classic Mac OS 8.6-9 only. OS X uses the POSIX backend: Open Transport has no CFM library there.
 - The platform seam stays a static vtable; non-lifecycle I/O calls shared core functions directly. Declined with reasons in
   `research.md` R50: accept and UDP as events, retiring `udp_listen`, a dynamic event-handler registry.

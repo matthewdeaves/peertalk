@@ -39,7 +39,7 @@ mutation), so it catches regressions rather than merely exercising code.
 PeerTalk needs ports 7353-7355 to itself, so run one instance per network
 namespace: one container per peer on the same docker bridge network. Discovery
 broadcasts reach every container on the bridge. A second instance in the same
-namespace fails in `PT_Init`. `tools/mesh-test.sh` (three peers, one killed
+namespace gets `PT_ERR_INIT` (see [troubleshooting](troubleshooting.md)). `tools/mesh-test.sh` (three peers, one killed
 and restarted, one frozen) is a working example. It needs Docker and runs for
 over a minute, so it is a gate to run locally before a release, not part of CI.
 
