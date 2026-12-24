@@ -357,6 +357,7 @@ graph TB
     bcast["Broadcast UDP :7353<br/>(every 2s)"]
     plat["<b>Platform next_event()</b><br/>Check sockets/streams/endpoints"]
     events["Process events:<br/>discovery_receive<br/>process_tcp_data<br/>process_udp_data<br/>handle_disconnect"]
+    sec{"New second<br/>since the last look?"}
     dt{"Discovery<br/>timeout? (15s)"}
     dtact["Fire PT_OnPeerLost"]
     ct{"Connect<br/>timeout? (15s)"}
@@ -368,7 +369,9 @@ graph TB
     poll --> time --> disc
     disc -->|yes| bcast --> plat
     disc -->|no| plat
-    plat --> events --> dt
+    plat --> events --> sec
+    sec -->|yes| dt
+    sec -->|no| done
     dt -->|yes| dtact --> ct
     dt -->|no| ct
     ct -->|yes| ctact --> tt

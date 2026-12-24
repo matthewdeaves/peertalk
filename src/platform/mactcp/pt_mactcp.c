@@ -484,7 +484,7 @@ static int alloc_udp_memory(void)
     g_mactcp.udp_mem = (UDPMemory *)NewPtrSysClear(sizeof(UDPMemory));
     g_mactcp.udp_mem_survives = g_mactcp.udp_mem != NULL;
     if (!g_mactcp.udp_mem) {
-        CLOG_WARN("No system heap; quitting may be slower");
+        CLOG_WARN("No system heap; quitting waits for UDP writes");
         g_mactcp.udp_mem = (UDPMemory *)NewPtrClear(sizeof(UDPMemory));
     }
     return g_mactcp.udp_mem != NULL;
