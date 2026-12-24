@@ -3023,6 +3023,76 @@ static void test_udp_drain_bounded(void)
     reset_all_peers();
 }
 
+/* An empty datagram is one like any other: what queued behind it is read in
+   the same poll. */
+static void test_empty_datagram(void)
+{
+    unsigned char msg[5] = { 0, 1, MSG_TYPE, 0, 'x' };
+    unsigned char pkt[PT_DISCOVERY_MAX];
+    struct sockaddr_in from, to;
+    PT_Peer_Internal *p;
+    unsigned long saved_local = g_ctx->local_ip;
+    int saved_own = g_ctx->own_count, udp;
+    size_t len;
+
+    printf("[empty_datagram]\n");
+    reset_all_peers();
+    CHECK(PT_StartDiscovery((PT_Context *)g_ctx) == PT_OK, "discovery");
+    p = fresh_peer(PT_PEER_CONNECTED);
+    p->ip_addr = inet_addr("127.0.0.1");
+    g_ctx->peer_count = 1;
+    poll_posix_round();
+    reset_recorders();
+    send_loopback(PT_UDP_MSG_PORT, msg, 0);
+    send_loopback(PT_UDP_MSG_PORT, msg, sizeof(msg));
+    memset(&from, 0, sizeof(from));
+    from.sin_family = AF_INET;
+    from.sin_addr.s_addr = inet_addr("127.0.0.2");
+    udp = socket(AF_INET, SOCK_DGRAM, 0);
+    if (bind(udp, (struct sockaddr *)&from, sizeof(from)) != 0) {
+        printf("  skip: no 127.0.0.2 on this host\n");
+    } else {
+        to = from;
+        to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        to.sin_port = htons(PT_DISCOVERY_PORT);
+        len = build_discovery(pkt, PT_WIRE_VERSION,
+                              PT_DISCOVERY_FLAG_ANNOUNCE, "Bob");
+        sendto(udp, pkt, 0, 0, (struct sockaddr *)&to, sizeof(to));
+        sendto(udp, pkt, len, 0, (struct sockaddr *)&to, sizeof(to));
+        poll_posix_round();
+        CHECK(g_messages == 1, "the message behind it");
+        CHECK(g_discovered == 1, "the announcement behind it");
+    }
+    close(udp);
+    PT_StopDiscovery((PT_Context *)g_ctx);
+    g_ctx->discovery_listening = 0;
+    g_ctx->local_ip = saved_local;
+    g_ctx->own_count = saved_own;
+    reset_all_peers();
+}
+
+/* PeerTalk's own types take no callback, so no datagram reaches the app as
+   one. */
+static void test_reserved_types(void)
+{
+    unsigned char pkt[5] = { 0, 1, 0, 0, 'x' };
+    PT_Peer_Internal *p;
+    int type;
+
+    printf("[reserved_types]\n");
+    reset_all_peers();
+    reset_recorders();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    p->ip_addr = 0x0A000005UL;
+    for (type = PT_MSG_TYPE_KEEPALIVE; type <= PT_MSG_TYPE_GOODBYE; type++) {
+        PT_OnMessage((PT_Context *)g_ctx, (unsigned char)type, on_msg, NULL);
+        pkt[2] = (unsigned char)type;
+        pt_messaging_process_udp_data(g_ctx, pkt, sizeof(pkt), p->ip_addr);
+    }
+    CHECK(g_messages == 0, "254 and 255 are dropped");
+    reset_all_peers();
+}
+
 /* A peer dropped and another dialled onto the same fd number must not be
    read as connected from the events select() saw for the old one. */
 static void test_reused_fd(void)
@@ -4065,6 +4135,8 @@ int main(void)
     test_self_slot_removed();
     test_wall_clock_jump();
     test_udp_drain_bounded();
+    test_empty_datagram();
+    test_reserved_types();
     test_reused_fd();
     test_posix_parting_full_socket();
     test_posix_parting_queue_reused();

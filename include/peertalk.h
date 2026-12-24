@@ -278,7 +278,8 @@ void PT_OnDisconnected(PT_Context *ctx, PT_DisconnectCallback cb,
                        void *user_data);
 
 /* From a connected peer only: after PT_OnConnected, never after
-   PT_OnDisconnected. Reliable messages arrive in the order sent. */
+   PT_OnDisconnected. Reliable messages arrive in the order sent. Types 254
+   and 255 are PeerTalk's own: nothing is registered for them. */
 void PT_OnMessage(PT_Context *ctx, unsigned char type,
                   PT_MessageCallback cb, void *user_data);
 

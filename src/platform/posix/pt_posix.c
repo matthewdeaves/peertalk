@@ -725,7 +725,7 @@ static void drain_discovery(PT_Context_Internal *ctx)
 
         n = recvfrom(g_posix.discovery_fd, buf, sizeof(buf), 0,
                      (struct sockaddr *)&from, &fromlen);
-        if (n <= 0) break;
+        if (n < 0) break;       /* 0 is an empty datagram */
         pt_discovery_receive(ctx, buf, (size_t)n,
                              from.sin_addr.s_addr);
     }
@@ -784,7 +784,7 @@ static void drain_messages(PT_Context_Internal *ctx)
 
         n = recvfrom(g_posix.udp_msg_fd, buf, sizeof(buf), 0,
                      (struct sockaddr *)&from, &fromlen);
-        if (n <= 0) break;
+        if (n < 0) break;       /* 0 is an empty datagram */
         pt_messaging_process_udp_data(ctx, buf, (size_t)n,
                                       from.sin_addr.s_addr);
     }

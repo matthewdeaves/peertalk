@@ -982,6 +982,10 @@ void PT_OnMessage(PT_Context *pub_ctx, unsigned char type,
 {
     PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
     if (!ctx) return;
+    if (type >= PT_MSG_TYPE_KEEPALIVE) {
+        CLOG_WARN("Message type %d is reserved", (int)type);
+        return;
+    }
     ctx->callbacks.on_message[type] = cb;
     ctx->callbacks.on_message_data[type] = user_data;
 }
