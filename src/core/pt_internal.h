@@ -49,6 +49,7 @@
 #define PT_DISCOVERY_INTERVAL   2   /* seconds between broadcasts */
 #define PT_DEFAULT_NAME      "peer"  /* used for an empty name */
 #define PT_DISCOVERY_TIMEOUT    15  /* seconds before peer lost */
+#define PT_VERSION_WARN_INTERVAL 60  /* seconds */
 #define PT_TCP_TIMEOUT          8  /* seconds of TCP inactivity */
 #define PT_TCP_STALLED          20 /* the same, while UDP still arrives */
 #define PT_KEEPALIVE_INTERVAL   2  /* seconds between TCP keepalives */
@@ -280,6 +281,7 @@ typedef struct PT_Context_Internal {
 
     /* Time tracking */
     unsigned long current_time;        /* updated each PT_Poll */
+    unsigned long version_warned;      /* last "wrong wire version" log */
 
     /* UDP send buffer (R48: moved from PT_Send stack to avoid
        68k stack overflow on Mac SE with ~8KB stack) */

@@ -82,7 +82,8 @@ void pt_discovery_broadcast_leave(PT_Context_Internal *ctx)
 /* Discovery receive                                                   */
 /* ------------------------------------------------------------------ */
 
-/* Is this a discovery packet we understand?  Sets the sender's name. */
+/* Is this a discovery packet we understand?  1: yes, and the sender's name
+   is set; 0: no; -1: PeerTalk, but another wire version. */
 static int parse_discovery(const unsigned char *pkt, size_t len,
                            const char **name, size_t *namelen)
 {
@@ -96,7 +97,7 @@ static int parse_discovery(const unsigned char *pkt, size_t len,
         pkt[2] != PT_MAGIC_2 || pkt[3] != PT_MAGIC_3) return 0;
 
     /* Validate version */
-    if (pkt[4] != PT_WIRE_VERSION) return 0;
+    if (pkt[4] != PT_WIRE_VERSION) return -1;
 
     /* Extract name — must find null terminator within received bytes */
     *name = (const char *)(pkt + PT_DISCOVERY_HEADER);
@@ -104,6 +105,22 @@ static int parse_discovery(const unsigned char *pkt, size_t len,
     if (!nul) return 0; /* no null terminator — discard */
     *namelen = (size_t)(nul - *name);
     return *namelen != 0 && *namelen <= PT_NAME_MAX;
+}
+
+/* Say why a peer is invisible, but not for each of its announcements. */
+static void warn_wire_version(PT_Context_Internal *ctx, unsigned char version,
+                              unsigned long source_ip)
+{
+    char addr[16];
+
+    if (ctx->version_warned != 0 &&
+        PT_ELAPSED(ctx->current_time, ctx->version_warned) <
+            PT_VERSION_WARN_INTERVAL) return;
+    ctx->version_warned = ctx->current_time;
+    pt_format_ip(source_ip, addr);
+    CLOG_WARN("Ignoring %s: its wire version is %d, ours is %d; "
+              "build every peer with the same PeerTalk release",
+              addr, (int)version, PT_WIRE_VERSION);
 }
 
 static void notify_discovered(PT_Context_Internal *ctx,
@@ -164,12 +181,19 @@ void pt_discovery_receive(PT_Context_Internal *ctx,
     const unsigned char *pkt = (const unsigned char *)data;
     const char *name;
     size_t namelen;
+    int parsed;
     PT_Peer_Internal *peer;
 
-    if (!parse_discovery(pkt, len, &name, &namelen)) return;
+    parsed = parse_discovery(pkt, len, &name, &namelen);
+    if (!parsed) return;
 
     /* Filter own IP */
     if (pt_is_own_ip(ctx, source_ip)) return;
+
+    if (parsed < 0) {
+        warn_wire_version(ctx, pkt[4], source_ip);
+        return;
+    }
 
     /* Handle leave packet — immediately remove peer */
     if (pkt[5] == PT_DISCOVERY_FLAG_LEAVE) {

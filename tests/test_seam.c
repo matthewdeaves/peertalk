@@ -1212,6 +1212,64 @@ static void test_message_size_limit(void)
     reset_all_peers();
 }
 
+static void test_fast_size_limit(void)
+{
+    static unsigned char big[PT_UDP_MTU_SAFE + 1];
+    PT_Peer_Internal *p;
+    PT_PlatformOps *saved;
+
+    printf("[fast_size_limit]\n");
+    saved = install_mock_ops();
+    reset_all_peers();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    g_ctx->message_types[MSG_TYPE] = PT_FAST;
+
+    CHECK(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, big,
+                  PT_UDP_MTU_SAFE + 1) == PT_ERR_SEND_FAILED,
+          "fast: one byte too many is refused");
+    CHECK(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, big,
+                  PT_UDP_MTU_SAFE) == PT_OK, "fast: the limit itself is sent");
+
+    g_ctx->message_types[MSG_TYPE] = PT_RELIABLE;
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+/* What PT_Broadcast returns: nobody, somebody, nobody who could take it,
+   and a message no peer could ever take. */
+static void test_broadcast_results(void)
+{
+    static unsigned char big[PT_MAX_MESSAGE_SIZE + 1];
+    PT_Context *pub = (PT_Context *)g_ctx;
+    PT_Peer_Internal *p;
+    PT_PlatformOps *saved;
+
+    printf("[broadcast_results]\n");
+    saved = install_mock_ops();
+    reset_all_peers();
+    g_ctx->message_types[MSG_TYPE] = PT_RELIABLE;
+    reset_recorders();
+
+    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2) == PT_OK,
+          "nobody connected: PT_OK");
+    CHECK(PT_Broadcast(pub, MSG_TYPE, big, sizeof(big)) == PT_ERR_NO_ROOM,
+          "oversize, nobody connected: PT_ERR_NO_ROOM");
+
+    p = fresh_peer(PT_PEER_CONNECTED);
+    CHECK(PT_Broadcast(pub, MSG_TYPE, big, sizeof(big)) == PT_ERR_NO_ROOM &&
+          g_tcp_sends == 0, "oversize: PT_ERR_NO_ROOM, nothing sent");
+    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2) == PT_OK,
+          "a peer took it: PT_OK");
+    g_tcp_send_fail = 1;
+    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2) == PT_ERR_SEND_FAILED,
+          "no peer took it: PT_ERR_SEND_FAILED");
+    CHECK(p->in_use, "the peer is still listed");
+    g_tcp_send_fail = 0;
+
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
 /* Chunk reassembly must accept only the next expected chunk of the SAME
    message.  A forged total in a later chunk, or a duplicated chunk, used to
    deliver a message with a bad length or a hole; now it must be dropped and
@@ -1227,9 +1285,11 @@ static void test_chunk_forged_total(void)
     static const unsigned char C0[12] = {
         0x00, 0x04, MSG_TYPE, PT_CHUNK_FLAG, 0x00, 0x00, 0x00, 0x02,
         'A', 'A', 'A', 'A' };
-    /* seq=1 but total forged to 60000 */
-    static const unsigned char C1[9] = {
-        0x00, 0x01, MSG_TYPE, PT_CHUNK_FLAG, 0x00, 0x01, 0xEA, 0x60, 'B' };
+    /* seq=1 but total forged to 60000.  A full chunk, so that only the
+       total is wrong. */
+    static const unsigned char C1[12] = {
+        0x00, 0x04, MSG_TYPE, PT_CHUNK_FLAG, 0x00, 0x01, 0xEA, 0x60,
+        'B', 'B', 'B', 'B' };
     PT_Peer_Internal *p = fresh_peer(PT_PEER_CONNECTED);
     printf("[chunk_forged_total]\n");
     reset_recorders();
@@ -1436,6 +1496,20 @@ static void test_discovery_rejects(void)
     pt_discovery_receive(g_ctx, pkt, len, 0x0A000009UL);
     CHECK(g_discovered == 0 && g_ctx->peer_count == 0, "wrong version dropped");
 
+    /* A name one longer than a peer slot holds */
+    {
+        unsigned char big[PT_DISCOVERY_HEADER + PT_NAME_MAX + 2];
+        char name[PT_NAME_MAX + 2];
+        memset(name, 'n', PT_NAME_MAX + 1);
+        name[PT_NAME_MAX + 1] = '\0';
+        len = build_discovery(big, PT_WIRE_VERSION,
+                              PT_DISCOVERY_FLAG_ANNOUNCE, name);
+        reset_recorders();
+        pt_discovery_receive(g_ctx, big, len, 0x0A000009UL);
+        CHECK(g_discovered == 0 && g_ctx->peer_count == 0,
+              "over-long name dropped");
+    }
+
     /* Too short (header only, no name/nul) */
     len = build_discovery(pkt, PT_WIRE_VERSION,
                           PT_DISCOVERY_FLAG_ANNOUNCE, "Bob");
@@ -1459,6 +1533,48 @@ static void test_discovery_rejects(void)
     CHECK(g_discovered == 0 && g_ctx->peer_count == 0, "own IP filtered");
 
     reset_all_peers();
+}
+
+static int g_version_warnings;
+
+static void count_version_warnings(const char *msg, int len, void *ud)
+{
+    (void)len; (void)ud;
+    if (strstr(msg, "wire version")) g_version_warnings++;
+}
+
+/* An old release on the LAN is logged, but not at each announcement. */
+static void test_discovery_version_warning(void)
+{
+    unsigned char pkt[PT_DISCOVERY_MAX];
+    unsigned long saved_time = g_ctx->current_time;
+    size_t len;
+    printf("[discovery_version_warning]\n");
+
+    reset_all_peers();
+    g_ctx->local_ip = 0x0A000001UL;
+    g_ctx->version_warned = 0;
+    g_ctx->current_time = 1000;
+    g_version_warnings = 0;
+    len = build_discovery(pkt, PT_WIRE_VERSION + 1,
+                          PT_DISCOVERY_FLAG_ANNOUNCE, "Old");
+    clog_set_network_sink(count_version_warnings, NULL);
+
+    pt_discovery_receive(g_ctx, pkt, len, 0x0A000001UL);
+    CHECK(g_version_warnings == 0, "our own packet is not reported");
+    pt_discovery_receive(g_ctx, pkt, len, 0x0A000009UL);
+    CHECK(g_version_warnings == 1, "another wire version is logged");
+    g_ctx->current_time += PT_VERSION_WARN_INTERVAL - 1;
+    pt_discovery_receive(g_ctx, pkt, len, 0x0A000009UL);
+    pt_discovery_receive(g_ctx, pkt, len, 0x0A000008UL);
+    CHECK(g_version_warnings == 1, "not again within the interval");
+    g_ctx->current_time += 1;
+    pt_discovery_receive(g_ctx, pkt, len, 0x0A000009UL);
+    CHECK(g_version_warnings == 2, "again after it");
+
+    clog_set_network_sink(NULL, NULL);
+    g_ctx->current_time = saved_time;
+    g_ctx->version_warned = 0;
 }
 
 /* A LEAVE packet (v2 flag 0x01) removes a known peer immediately and
@@ -3415,6 +3531,8 @@ int main(void)
     test_chunk_total_one();
     test_chunk_oversize_rejected();
     test_message_size_limit();
+    test_fast_size_limit();
+    test_broadcast_results();
     test_chunk_forged_total();
     test_chunk_duplicate();
     test_chunk_out_of_order();
@@ -3428,6 +3546,7 @@ int main(void)
     /* Discovery v2 parse */
     test_discovery_announce();
     test_discovery_rejects();
+    test_discovery_version_warning();
     test_discovery_leave();
     test_discovery_leave_connected();
     test_discovery_timeout_dialing();

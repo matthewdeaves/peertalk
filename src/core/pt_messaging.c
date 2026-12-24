@@ -236,6 +236,10 @@ PT_Status PT_Broadcast(PT_Context *pub_ctx, unsigned char type,
     if (type == PT_MSG_TYPE_GOODBYE || type == PT_MSG_TYPE_KEEPALIVE) {
         return PT_ERR_INVALID_ARG;
     }
+    /* said here too, or it is PT_OK with nobody connected */
+    if (len > PT_MAX_MESSAGE_SIZE && ctx->message_types[type] == PT_RELIABLE) {
+        return PT_ERR_NO_ROOM;
+    }
 
     for (i = 0; i < ctx->max_peers; i++) {
         if (ctx->peers[i].in_use &&

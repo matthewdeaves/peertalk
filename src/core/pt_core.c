@@ -419,7 +419,10 @@ PT_Status PT_Init(PT_Context **out_ctx, const char *name)
     pt_platform_prepare();
 
     ctx = (PT_Context_Internal *)pt_sys_alloc(sizeof(PT_Context_Internal));
-    if (!ctx) return PT_ERR_INIT;
+    if (!ctx) {
+        CLOG_ERR("PT_Init: out of memory");
+        return PT_ERR_INIT;
+    }
 
     memcpy(ctx->name, name, namelen + 1);
     pt_discovery_build_packet(ctx);
@@ -434,6 +437,7 @@ PT_Status PT_Init(PT_Context **out_ctx, const char *name)
 
     /* The platform may size these from the memory it has. */
     if (pt_memory_allocate(ctx) != 0) {
+        CLOG_ERR("PT_Init: out of memory for the peer buffers");
         pt_sys_free(ctx);
         return PT_ERR_INIT;
     }
