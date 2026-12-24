@@ -117,22 +117,7 @@ int main(int argc, char **argv)
 
     g_name = test_parse_name(argc, argv);
 
-    test_install_signal_handler();
-    test_init_toolbox();
-    test_init_logging("test_multi");
-
-    TEST_LOG("=== test_multi ===");
-    TEST_LOG("Name: %s", g_name);
-
-    /* Phase 1: Init */
-    if (PT_Init(&g_ctx, g_name) != PT_OK) {
-        TEST_WARN("PT_Init FAILED");
-        TEST_LOG("*** FAIL: PT_Init failed ***");
-        test_shutdown_logging();
-        return 1;
-    }
-    TEST_LOG("PT_Init OK");
-    test_remote_log_enable(g_ctx);
+    if (!test_start(&g_ctx, g_name, "test_multi")) return 1;
 
     PT_RegisterMessage(g_ctx, MSG_CHAT, PT_RELIABLE);
 
@@ -142,14 +127,7 @@ int main(int argc, char **argv)
     PT_OnMessage(g_ctx, MSG_CHAT, on_broadcast_recv, NULL);
     PT_OnError(g_ctx, on_error, NULL);
 
-    if (PT_StartDiscovery(g_ctx) != PT_OK) {
-        TEST_WARN("PT_StartDiscovery FAILED");
-        TEST_LOG("*** FAIL: Discovery failed ***");
-        PT_Shutdown(g_ctx);
-        test_shutdown_logging();
-        return 1;
-    }
-    TEST_LOG("Discovery started, waiting for peers...");
+    if (!test_discover(g_ctx)) return 1;
     test_mark_start();
 
     /* Phase 2: Wait for peers to discover and connect.

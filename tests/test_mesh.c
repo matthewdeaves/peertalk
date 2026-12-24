@@ -160,18 +160,8 @@ int main(int argc, char **argv)
         if (strcmp(argv[i], "--nodir") == 0) g_use_direction = 0;
     }
 
-    test_install_signal_handler();
-    test_init_toolbox();
-    test_init_logging("test_mesh");
-
-    TEST_LOG("=== test_mesh: %s (window %lus) ===", g_name, secs);
-
-    if (PT_Init(&g_ctx, g_name) != PT_OK) {
-        TEST_WARN("PT_Init FAILED");
-        test_shutdown_logging();
-        return 1;
-    }
-    test_remote_log_enable(g_ctx);
+    if (!test_start(&g_ctx, g_name, "test_mesh")) return 1;
+    TEST_LOG("window %lus", secs);
 
     PT_RegisterMessage(g_ctx, HB_MSG, PT_RELIABLE);
     PT_OnPeerDiscovered(g_ctx, on_discovered, NULL);
@@ -180,13 +170,8 @@ int main(int argc, char **argv)
     PT_OnMessage(g_ctx, HB_MSG, on_heartbeat, NULL);
     PT_OnError(g_ctx, on_error, NULL);
 
-    if (PT_StartDiscovery(g_ctx) != PT_OK) {
-        TEST_WARN("PT_StartDiscovery FAILED");
-        PT_Shutdown(g_ctx);
-        test_shutdown_logging();
-        return 1;
-    }
-    TEST_LOG("Discovery started; dial-direction=%s threshold=%d",
+    if (!test_discover(g_ctx)) return 1;
+    TEST_LOG("dial-direction=%s threshold=%d",
              g_use_direction ? "lower-IP-only" : "bidirectional(nodir)",
              g_conn_threshold);
 

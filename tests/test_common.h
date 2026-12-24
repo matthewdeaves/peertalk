@@ -323,4 +323,54 @@ static __attribute__((unused)) int test_should_connect(const PT_Peer *peer)
     return (st == PT_PEER_DISCOVERED || st == PT_PEER_DISCONNECTED);
 }
 
+/* ------------------------------------------------------------------ */
+/* The start every two-machine test shares                             */
+/* ------------------------------------------------------------------ */
+
+static __attribute__((unused)) void test_on_error(PT_Peer *peer,
+                                                  PT_Status error,
+                                                  const char *desc,
+                                                  void *data)
+{
+    (void)peer; (void)data;
+    TEST_WARN("[ERROR] %d: %s", (int)error, desc ? desc : "");
+}
+
+/* Toolbox, log, PT_Init, the log over the network.  0 if PT_Init failed:
+   all is shut down again then. */
+static __attribute__((unused)) int test_start(PT_Context **ctx,
+                                              const char *name,
+                                              const char *test)
+{
+    test_install_signal_handler();
+    test_init_toolbox();
+    test_init_logging(test);
+
+    TEST_LOG("=== %s ===", test);
+    TEST_LOG("Name: %s", name);
+
+    if (PT_Init(ctx, name) != PT_OK) {
+        TEST_LOG("*** FAIL: PT_Init failed ***");
+        test_shutdown_logging();
+        return 0;
+    }
+    TEST_LOG("PT_Init OK");
+    test_remote_log_enable(*ctx);
+    PT_OnError(*ctx, test_on_error, NULL);
+    return 1;
+}
+
+/* 0 if discovery did not start: all is shut down again then. */
+static __attribute__((unused)) int test_discover(PT_Context *ctx)
+{
+    if (PT_StartDiscovery(ctx) != PT_OK) {
+        TEST_LOG("*** FAIL: Discovery failed ***");
+        PT_Shutdown(ctx);
+        test_shutdown_logging();
+        return 0;
+    }
+    TEST_LOG("Discovery started, waiting...");
+    return 1;
+}
+
 #endif /* TEST_COMMON_H */

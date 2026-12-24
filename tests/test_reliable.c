@@ -195,34 +195,13 @@ static void on_disconnected(PT_Peer *peer,
     g_running = 0;
 }
 
-static void on_error(PT_Peer *peer, PT_Status error, const char *desc,
-                     void *data)
-{
-    (void)peer; (void)data;
-    TEST_WARN("[ERROR] %d: %s", (int)error, desc ? desc : "");
-}
-
 int main(int argc, char **argv)
 {
     const char *name = test_parse_name(argc, argv);
     unsigned long poll_count = 0;
     int passed;
 
-    test_install_signal_handler();
-    test_init_toolbox();
-    test_init_logging("test_reliable");
-
-    TEST_LOG("=== test_reliable ===");
-    TEST_LOG("Name: %s", name);
-
-    if (PT_Init(&g_ctx, name) != PT_OK) {
-        TEST_WARN("PT_Init FAILED");
-        TEST_LOG("*** FAIL: PT_Init failed ***");
-        test_shutdown_logging();
-        return 1;
-    }
-    TEST_LOG("PT_Init OK");
-    test_remote_log_enable(g_ctx);
+    if (!test_start(&g_ctx, name, "test_reliable")) return 1;
 
     PT_RegisterMessage(g_ctx, MSG_MOVE, PT_RELIABLE);
     PT_RegisterMessage(g_ctx, MSG_GAME_OVER, PT_RELIABLE);
@@ -232,16 +211,8 @@ int main(int argc, char **argv)
     PT_OnDisconnected(g_ctx, on_disconnected, NULL);
     PT_OnMessage(g_ctx, MSG_MOVE, on_move, NULL);
     PT_OnMessage(g_ctx, MSG_GAME_OVER, on_game_over, NULL);
-    PT_OnError(g_ctx, on_error, NULL);
 
-    if (PT_StartDiscovery(g_ctx) != PT_OK) {
-        TEST_WARN("PT_StartDiscovery FAILED");
-        TEST_LOG("*** FAIL: Discovery failed ***");
-        PT_Shutdown(g_ctx);
-        test_shutdown_logging();
-        return 1;
-    }
-    TEST_LOG("Discovery started, waiting...");
+    if (!test_discover(g_ctx)) return 1;
     test_mark_start();
 
     while (g_running) {
