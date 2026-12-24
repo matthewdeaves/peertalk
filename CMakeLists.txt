@@ -207,6 +207,15 @@ if(PT_PLATFORM STREQUAL "POSIX")
     endforeach()
 
     # White-box tests: their own build of the library, on ports of their own.
+    # An object made against 1.x headers must not link with this library.
+    add_executable(mixed_versions EXCLUDE_FROM_ALL tests/mixed_versions.c)
+    target_link_libraries(mixed_versions PRIVATE peertalk clog)
+    add_test(NAME mixed_versions_do_not_link
+             COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
+                     --target mixed_versions)
+    set_tests_properties(mixed_versions_do_not_link PROPERTIES
+                         PASS_REGULAR_EXPRESSION "undefined reference.*PT_Init")
+
     add_executable(test_seam tests/test_seam.c ${CORE_SOURCES} ${PLATFORM_SOURCES})
     target_include_directories(test_seam PRIVATE include src/core tests)
     target_compile_definitions(test_seam PRIVATE ${PLATFORM_DEFINE})

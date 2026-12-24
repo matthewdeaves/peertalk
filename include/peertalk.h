@@ -138,6 +138,10 @@ typedef void (*PT_ErrorCallback)(
    quit, or one that calls ExitToShell itself, is caught: PeerTalk patches
    that trap and shuts down on the way through. Not on Carbon, which has no
    trap patches: there, call it yourself. */
+
+/* The release is in the linked name, so that a program built from objects of
+   two releases does not link (and does not jump into nothing when run). */
+#define PT_Init PT_Init_2_0
 PT_Status PT_Init(PT_Context **ctx, const char *name);
 void      PT_Shutdown(PT_Context *ctx);
 

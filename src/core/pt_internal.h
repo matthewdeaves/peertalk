@@ -9,6 +9,9 @@
 
 #include "peertalk.h"
 
+/* As PT_Init, for the library's own objects: core and platform both use it. */
+#define pt_platform_time pt_platform_time_2_0
+
 #include "clog.h"
 
 #include <string.h> /* memcpy, memset */
