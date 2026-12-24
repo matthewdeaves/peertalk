@@ -4471,6 +4471,48 @@ static void test_posix_failed_init(void)
     failed_init(SOCK_DGRAM, PT_UDP_MSG_PORT);
 }
 
+static int g_chunk_warnings;
+static void count_chunk_warning(const char *msg, int len, void *ud)
+{
+    (void)len; (void)ud;
+    if (strstr(msg, "Bad chunk sequence")) g_chunk_warnings++;
+}
+
+/* A sender that goes on sending bad chunks, or messages too large to
+   reassemble, is reported once a minute, not once a frame. */
+static void test_chunk_reports_limited(void)
+{
+    static const unsigned char GAP[20] = {
+        0x00, 0x02, MSG_TYPE, PT_CHUNK_FLAG, 0x00, 0x00, 0x00, 0x03, 'A', 'A',
+        0x00, 0x02, MSG_TYPE, PT_CHUNK_FLAG, 0x00, 0x02, 0x00, 0x03, 'C', 'C'};
+    PT_Peer_Internal *p;
+    unsigned long now = g_ctx->current_time;
+    size_t room;
+    int i;
+
+    printf("[chunk_reports_limited]\n");
+    reset_all_peers();
+    reset_recorders();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    g_ctx->current_time = 1000;
+    g_ctx->chunk_warned = g_ctx->big_warned = 0;
+    g_chunk_warnings = 0;
+    clog_set_network_sink(count_chunk_warning, NULL);
+    for (i = 0; i < 3; i++) feed_bytes(p, GAP, sizeof(GAP));
+    CHECK(g_chunk_warnings == 1, "three bad sequences, one line");
+    room = p->reassembly_buf_size;
+    p->reassembly_buf_size = 1;             /* any chunk is too large */
+    for (i = 0; i < 3; i++) feed_bytes(p, GAP, 10);
+    CHECK(g_errors == 1, "three oversize messages, one report");
+    g_ctx->current_time = 1000 + PT_WARN_INTERVAL;
+    feed_bytes(p, GAP, 10);
+    CHECK(g_errors == 2, "and again a minute on");
+    p->reassembly_buf_size = room;
+    clog_set_network_sink(NULL, NULL);
+    g_ctx->current_time = now;
+    reset_all_peers();
+}
+
 static void (*const g_tests[])(void) = {
     /* Event-seam transitions */
     test_connect_success,
@@ -4515,6 +4557,7 @@ static void (*const g_tests[])(void) = {
     test_chunk_duplicate,
     test_chunk_out_of_order,
     test_chunk_stride_mismatch,
+    test_chunk_reports_limited,
     test_keepalive_with_payload,
     test_disconnect_inside_callback,
 

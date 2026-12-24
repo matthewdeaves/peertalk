@@ -307,9 +307,10 @@ void PT_OnMessage(PT_Context *ctx, unsigned char type,
                          "Peer unreachable", "Connection timed out", or
                          "Connection failed" when the system gives no reason
      PT_ERR_NO_ROOM      "No free connection" for a dial (peer set);
-                         "Incoming ... too large" (peer set); or no room for
-                         another peer or caller (peer NULL, at most once a
-                         minute)
+                         "Incoming ... too large" (peer set; a message from a
+                         build with a larger limit is reported at most once a
+                         minute); or no room for another peer or caller (peer
+                         NULL, at most once a minute)
    Every dial you make with PT_Connect is reported; auto-mesh's are limited as
    above. Failed sends are not reported here: PT_Send returns them. */
 void PT_OnError(PT_Context *ctx, PT_ErrorCallback cb,

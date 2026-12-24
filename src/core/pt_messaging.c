@@ -286,8 +286,11 @@ static void append_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
            dropped link would be redialled and sent the same again. */
         peer->reassembly_total = 0;
         peer->reassembly_received = 0;
-        pt_fire_error(ctx, peer, PT_ERR_NO_ROOM,
-                      "Incoming message too large");
+        /* a sender like that does it with every message */
+        if (pt_warn_due(ctx, &ctx->big_warned)) {
+            pt_fire_error(ctx, peer, PT_ERR_NO_ROOM,
+                          "Incoming message too large");
+        }
         return;
     }
 
@@ -314,7 +317,8 @@ static void append_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
 }
 
 /* Drop a partial message that this chunk does not continue. */
-static void check_chunk_order(PT_Peer_Internal *peer, unsigned char msg_type,
+static void check_chunk_order(PT_Context_Internal *ctx,
+                              PT_Peer_Internal *peer, unsigned char msg_type,
                               unsigned short seq, unsigned short total,
                               size_t chunk_payload)
 {
@@ -332,8 +336,10 @@ static void check_chunk_order(PT_Peer_Internal *peer, unsigned char msg_type,
          (seq == total - 1 ?
               chunk_payload > peer->reassembly_stride :
               chunk_payload != peer->reassembly_stride))) {
-        CLOG_WARN("Bad chunk sequence from %s, dropping message",
-                  peer->name);
+        if (pt_warn_due(ctx, &ctx->chunk_warned)) {
+            CLOG_WARN("Bad chunk sequence from %s, dropping message",
+                      peer->name);
+        }
         peer->reassembly_total = 0;
         peer->reassembly_received = 0;
     }
@@ -371,7 +377,7 @@ static int process_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
         peer->reassembly_stride = chunk_payload;
     }
 
-    check_chunk_order(peer, msg_type, seq, total, chunk_payload);
+    check_chunk_order(ctx, peer, msg_type, seq, total, chunk_payload);
 
     if (peer->reassembly_total > 0 && seq < total &&
         msg_type == peer->reassembly_type) {

@@ -307,6 +307,8 @@ typedef struct PT_Context_Internal {
     unsigned long version_warned;      /* last "wrong wire version" log */
     unsigned long announce_warned;     /* ... "announcement not sent" */
     unsigned long slots_warned;        /* ... "no peer slots" */
+    unsigned long chunk_warned;        /* ... "bad chunk sequence" */
+    unsigned long big_warned;          /* ... "incoming message too large" */
 
     /* UDP send buffer (R48: moved from PT_Send stack to avoid
        68k stack overflow on Mac SE with ~8KB stack) */
