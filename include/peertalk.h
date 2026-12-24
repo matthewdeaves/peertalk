@@ -129,12 +129,15 @@ typedef void (*PT_ErrorCallback)(
    before this call, as PeerTalk sizes itself from what is left. A call that fails sets *ctx to NULL. PeerTalk logs through the
    logging library it is built with; initialise that first to see why a call
    failed (see docs/troubleshooting.md). */
-/* On MacTCP and Open Transport, call PT_Shutdown on every way out of the
-   application once PT_Init has succeeded, ExitToShell included: streams and
-   endpoints left open keep calling into memory that is gone. There is no
-   exit handler to do it for you. PT_Shutdown tells the other machines this
-   one is leaving, fires no callbacks and frees ctx. The others report it as
-   PT_QUIT and drop whatever of yours they have not read yet. */
+/* PT_Shutdown tells the other machines this one is leaving, fires no
+   callbacks and frees ctx. The others report it as PT_QUIT and drop whatever
+   of yours they have not read yet.
+
+   On MacTCP and Open Transport streams and endpoints left open keep calling
+   into memory that is gone, so call it on every way out. A program forced to
+   quit, or one that calls ExitToShell itself, is caught: PeerTalk patches
+   that trap and shuts down on the way through. Not on Carbon, which has no
+   trap patches: there, call it yourself. */
 PT_Status PT_Init(PT_Context **ctx, const char *name);
 void      PT_Shutdown(PT_Context *ctx);
 

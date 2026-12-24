@@ -9,6 +9,7 @@
  */
 
 #include "pt_internal.h"  /* IWYU pragma: keep: used under the #ifdef */
+#include "../mac/pt_mac.h"
 
 #ifdef PT_PLATFORM_OT
 
@@ -622,6 +623,7 @@ static PT_Status ot_init(PT_Context_Internal *ctx)
               (ctx->local_ip >> 8) & 0xFF,
               ctx->local_ip & 0xFF);
 
+    pt_mac_leave_watch(ctx);
     return PT_OK;
 
 fail:
@@ -633,6 +635,7 @@ static void ot_shutdown(PT_Context_Internal *ctx)
 {
     int i;
 
+    pt_mac_leave_unwatch();
     for (i = 0; i < OT_MAX_ENDPOINTS; i++) {   /* mull-ignore: cxx_lt_to_le, one past is no endpoint */
         if (g_ot.tcp_eps[i].ep != kOTInvalidEndpointRef) {
             OTSndDisconnect(g_ot.tcp_eps[i].ep, NULL);

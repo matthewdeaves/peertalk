@@ -7,6 +7,7 @@
 
 #include "pt_internal.h"
 #include "fake.h"
+#include <Traps.h>
 #ifndef PT_PLATFORM_OT
 #include <MacTCP.h>
 #endif
@@ -1516,6 +1517,52 @@ static void t_shutdown(void)
     CHECK(accept_one(PEER_IP) >= 0 && g_conn == 3, "usable again");
 }
 
+static int s_dropped;
+static void on_dropped(PT_Peer *p, PT_DisconnectReason why, void *data)
+{
+    (void)p;
+    (void)why;
+    (void)data;
+    s_dropped++;
+}
+
+/* A forced quit: ExitToShell without PT_Shutdown. */
+static void t_forced_quit(void)
+{
+    start();
+    PT_OnDisconnected(ctx, on_dropped, NULL);
+    accept_one(PEER_IP);
+    CHECK(fake_exit_patched(), "ExitToShell is watched");
+    ExitToShell();
+    CHECK(fake_exits == 1, "the program ends all the same");
+    CHECK(fake_open_handles() == 0 && fake_allocated == 0,
+          "nothing left open behind it");
+    CHECK(s_dropped == 0, "no callback on the way out");
+    CHECK(!fake_exit_patched(), "the trap is put back");
+}
+
+static void t_quit_unwatches(void)
+{
+    start();
+    PT_Shutdown(ctx);
+    CHECK(!fake_exit_patched(), "PT_Shutdown takes the patch out");
+    ExitToShell();
+    CHECK(fake_exits == 1, "a plain exit");
+}
+
+/* Another patch on ours stays; ours then only passes the call on. */
+static void t_quit_under_another_patch(void)
+{
+    start();
+    fake_patch_over();
+    PT_Shutdown(ctx);
+    CHECK(fake_exit_patched(), "their patch is not thrown out");
+    start();                    /* a second PT_Init patches no further */
+    PT_Shutdown(ctx);
+    ExitToShell();
+    CHECK(fake_exits == 1, "and the chain still ends the program");
+}
+
 /* PT_Init failing at any point leaves nothing behind. */
 static void fails_with(int init, int alloc, int no_sys_heap)
 {
@@ -2906,6 +2953,9 @@ static const Test tests[] = {
     {"oversize", t_oversize},
     {"remote_close", t_remote_close},
     {"shutdown", t_shutdown},
+    {"forced_quit", t_forced_quit},
+    {"quit_unwatches", t_quit_unwatches},
+    {"quit_under_another_patch", t_quit_under_another_patch},
     {"after_a_gap", t_after_a_gap},
     {"dial_after_slow_callback", t_dial_after_slow_callback},
     {"gone_and_back_they_dialled", t_gone_and_back_they_dialled},

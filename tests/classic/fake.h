@@ -10,6 +10,11 @@ extern int           fake_blocked; /* calls that would have hung the Mac */
 extern long          fake_allocated; /* bytes outstanding from NewPtrClear */
 extern long          fake_sys_allocated; /* ... from NewPtrSysClear */
 extern int           fake_no_sys_heap;   /* NewPtrSysClear fails */
+/* ExitToShell() ends nothing here: it counts the times it reached the
+   system's own, past any patches. */
+extern int           fake_exits;
+int    fake_exit_patched(void);          /* a patch is in the trap */
+void   fake_patch_over(void);            /* someone else's patch on top */
 int    fake_in_sys_heap(const void *p, size_t n); /* memory that survives us */
 
 /* A connection is named by the index fake_incoming()/fake_dialed() return. */

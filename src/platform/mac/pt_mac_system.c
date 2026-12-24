@@ -9,6 +9,12 @@
 #include <Events.h>
 #include <Gestalt.h>
 #include <Memory.h>
+#if !TARGET_API_MAC_CARBON
+#include <MixedMode.h>
+#include <Patches.h>
+#include <Processes.h>
+#include <Traps.h>
+#endif
 
 /* Memory the network stack takes for each TCP stream or endpoint, and for
    the two UDP ones, out of what FreeMem() reported (R15).  MacTCP: ~8 KB per
@@ -133,3 +139,48 @@ void pt_platform_peer_clear(PT_PlatformPeer *p)
     p->endpoint = NULL;
 #endif
 }
+
+#if TARGET_API_MAC_CARBON
+void pt_mac_leave_watch(PT_Context_Internal *ctx) { (void)ctx; }
+void pt_mac_leave_unwatch(void) {}
+#else
+static PT_Context_Internal *s_open;     /* what a forced quit must close */
+static UniversalProcPtr s_exit_was;     /* the ExitToShell before ours */
+static UniversalProcPtr s_exit_ours;    /* NULL: not patched */
+
+/* In place of ExitToShell.  The trap is put back before anything else, so a
+   failure in here cannot come round again. */
+static pascal void pt_leaving(void)
+{
+    PT_Context_Internal *ctx = s_open;
+
+    SetToolTrapAddress(s_exit_was, _ExitToShell);
+    s_exit_ours = NULL;
+    if (ctx) {
+        ctx->api_depth = 0;     /* we may have been called from a callback */
+        PT_Shutdown((PT_Context *)ctx);
+    }
+    ExitToShell();
+}
+
+void pt_mac_leave_watch(PT_Context_Internal *ctx)
+{
+    s_open = ctx;
+    if (s_exit_ours) return;    /* still in place under a later patch */
+    s_exit_was = GetToolTrapAddress(_ExitToShell);
+    s_exit_ours = NewRoutineDescriptor((ProcPtr)pt_leaving,
+                                       kPascalStackBased, GetCurrentISA());
+    if (s_exit_ours) SetToolTrapAddress(s_exit_ours, _ExitToShell);
+}
+
+/* The patch comes out only if it is still the outermost one. */
+void pt_mac_leave_unwatch(void)
+{
+    s_open = NULL;
+    if (!s_exit_ours || GetToolTrapAddress(_ExitToShell) != s_exit_ours)
+        return;
+    SetToolTrapAddress(s_exit_was, _ExitToShell);
+    DisposeRoutineDescriptor(s_exit_ours);
+    s_exit_ours = NULL;
+}
+#endif

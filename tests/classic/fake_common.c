@@ -1,5 +1,6 @@
 #include "mac_types.h"
 #include "fake.h"
+#include <Traps.h>
 
 #include <stdlib.h>
 
@@ -99,4 +100,33 @@ OSErr Gestalt(unsigned long selector, long *response)
     (void)selector;
     *response = 0;
     return noErr;
+}
+
+/* ---- the ExitToShell trap ---- */
+
+int fake_exits;
+
+static void system_exit(void) { fake_exits++; }
+
+static UniversalProcPtr s_trap = system_exit;
+static UniversalProcPtr s_under;    /* what the other patch chains to */
+
+static void other_patch(void) { s_under(); }
+
+UniversalProcPtr GetToolTrapAddress(UInt16 trap) { (void)trap; return s_trap; }
+
+void SetToolTrapAddress(UniversalProcPtr to, UInt16 trap)
+{
+    (void)trap;
+    s_trap = to;
+}
+
+void ExitToShell(void) { s_trap(); }
+
+int fake_exit_patched(void) { return s_trap != system_exit; }
+
+void fake_patch_over(void)
+{
+    s_under = s_trap;
+    s_trap = other_patch;
 }

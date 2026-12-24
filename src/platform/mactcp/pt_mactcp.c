@@ -674,6 +674,7 @@ static PT_Status mactcp_init(PT_Context_Internal *ctx)
               ctx->local_ip & 0xFF);
 
     init_param_blocks();
+    pt_mac_leave_watch(ctx);
     return PT_OK;
 
 fail:
@@ -750,6 +751,7 @@ static void heal_tcp_pool(PT_Context_Internal *ctx)
 
 static void mactcp_shutdown(PT_Context_Internal *ctx)
 {
+    pt_mac_leave_unwatch();
     release_all();
 }
 

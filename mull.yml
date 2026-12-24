@@ -6,8 +6,8 @@
 mutators: [cxx_all, cxx_logical]
 includePaths: [src/core/, src/platform/]
 # Left out, because a stand-in can only say back what the code says:
-# pt_mac_system.c is Toolbox calls (heap, tick count, Gestalt), with no input
-# from the network and no say in a link's life; ot_slm_stubs.c is empty
+# pt_mac_system.c is Toolbox calls (heap, tick count, Gestalt, the ExitToShell
+# patch), with no input from the network and no say in a link's life; ot_slm_stubs.c is empty
 # functions that satisfy the linker.
 excludePaths: [tests/, src/platform/mac/, ot_slm_stubs\.c]
 # The classic backends' run takes a few seconds unoptimised; Mull's own
