@@ -66,13 +66,25 @@ static int pt_is_subnet_broadcast(const PT_Context_Internal *ctx,
     return 0;
 }
 
+/* No network but loopback, and an address of our own there: what a program
+   is given that stands in for a network, to run several on one machine.
+   (A real loopback interface is not counted among our addresses.) */
+static int pt_on_loopback(const PT_Context_Internal *ctx)
+{
+    int i;
+    for (i = 0; i < ctx->own_count; i++) {
+        if (*(const unsigned char *)&ctx->own_ip[i] == 127) return 1;
+    }
+    return 0;
+}
+
 int pt_ip_may_be_peer(const PT_Context_Internal *ctx, unsigned long ip)
 {
     /* first byte: 0 is no address, 127 loopback, from 224 multicast and
        255.255.255.255 */
     unsigned char first = *(const unsigned char *)&ip;
 
-    if (first == 127 && !ctx->loopback_peers) return 0;
+    if (first == 127 && !ctx->loopback_peers && !pt_on_loopback(ctx)) return 0;
     return first != 0 && first < 224 && !pt_is_own_ip(ctx, ip) &&
            !pt_is_subnet_broadcast(ctx, ip);
 }

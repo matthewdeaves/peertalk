@@ -2196,6 +2196,19 @@ static void test_discovery_own_address(void)
     CHECK(g_ctx->peer_count == 0, "a peer at our new address was ourselves");
     hear_from("10.0.0.2");
     CHECK(g_ctx->peer_count == 1, "and the old one may be another's");
+    reset_all_peers();
+
+    /* Several programs on one machine, each given a loopback address of its
+       own in place of a network (PeerChess's loopnet) */
+    g_ctx->local_ip = inet_addr("127.0.0.2");
+    g_ctx->own_ip[0] = g_ctx->local_ip;
+    g_ctx->own_mask[0] = inet_addr("255.255.255.0");
+    g_ctx->own_count = 1;
+    hear_from("127.0.0.2");
+    hear_from("127.0.0.255");
+    CHECK(g_ctx->peer_count == 0, "not itself there either");
+    hear_from("127.0.0.3");
+    CHECK(g_ctx->peer_count == 1, "but its neighbour");
 
     g_ctx->platform_ops = saved;
     g_ctx->local_ip = local;
