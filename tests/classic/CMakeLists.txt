@@ -13,9 +13,11 @@ foreach(backend mactcp ot)
         set(source opentransport/pt_ot.c)
     endif()
 
-    # The backend itself, warnings as errors
+    # The backend itself, warnings as errors. pt_link.c is here to keep its
+    # log: every test fails on a move it does not allow.
     add_library(classic_${backend} OBJECT
-        ${src}/platform/${source} ${src}/platform/mac/pt_mac_system.c)
+        ${src}/platform/${source} ${src}/platform/mac/pt_mac_system.c
+        ${src}/core/pt_link.c)
     target_compile_options(classic_${backend} PRIVATE -Werror
         -Wdeclaration-after-statement)
 

@@ -55,12 +55,6 @@
 #endif
 
 /* Endpoint states */
-#define EP_FREE             0
-#define EP_ACCEPTING        1       /* OTAccept issued, not yet connected */
-#define EP_CONNECTING       2
-#define EP_CONNECTED        3
-#define EP_CLOSING          4       /* no owner; orderly close under way */
-#define EP_UNBOUND          5       /* would not rebind; tried again later */
 #define CLOSING_DRAIN_MAX   8       /* events consumed per step */
 
 /* Event flag bit indices for OTAtomicSetBit/ClearBit (0-7 per byte).
@@ -85,12 +79,10 @@
 typedef struct {
     EndpointRef     ep;
     volatile UInt8  flags;
-    int             state;
+    PT_Link         link;
     UInt8           ending;     /* END_BITS seen before this round's UDP */
-    struct PT_Peer_Internal *owner; /* back-pointer to owning peer, NULL if free */
     unsigned char   sent_release, got_release;
-    PT_Parting      parting;    /* valid while EP_CLOSING */
-    unsigned long   accept_ip;  /* these three while EP_ACCEPTING */
+    unsigned long   accept_ip;  /* these three while PT_LINK_ACCEPTING */
     unsigned long   accept_since;
     long            accept_seq; /* the call, to refuse it if the accept fails */
 } OTEndpointSlot;
@@ -147,7 +139,7 @@ static void accept_failed(OTState *st, const void *cookie)
 {
     int i;
     for (i = 0; i < OT_MAX_ENDPOINTS; i++) {
-        if (st->tcp_eps[i].state == EP_ACCEPTING &&
+        if (st->tcp_eps[i].link.state == PT_LINK_ACCEPTING &&
             st->tcp_eps[i].ep == (EndpointRef)cookie) {
             OTAtomicSetBit((UInt8 *)&st->tcp_eps[i].flags,
                            EVT_BIT_ACCEPTFAIL);
@@ -266,7 +258,6 @@ static OSStatus reset_endpoint(OTEndpointSlot *slot)
     TBind req;
     OSStatus err;
 
-    if (slot->state == EP_CLOSING) pt_parting_release(&slot->parting);
     OTSetSynchronous(slot->ep);
     OTSetBlocking(slot->ep);
     OTUnbind(slot->ep);
@@ -280,15 +271,14 @@ static OSStatus reset_endpoint(OTEndpointSlot *slot)
     err = OTBind(slot->ep, &req, NULL);
     if (err != kOTNoError) {
         CLOG_DEBUG("OTBind failed on reset (%d), will retry", (int)err);
-        slot->state = EP_UNBOUND;
+        pt_link_to(&slot->link, PT_LINK_BROKEN);
     } else {
         OTSetAsynchronous(slot->ep);
         OTSetNonBlocking(slot->ep);
-        slot->state = EP_FREE;
+        pt_link_to(&slot->link, PT_LINK_FREE);
     }
 
     slot->flags = 0;
-    slot->owner = NULL;
     slot->sent_release = slot->got_release = 0;
     return err;
 }
@@ -335,16 +325,16 @@ static void closing_step(OTEndpointSlot *slot)
     }
 
     if (!slot->sent_release) {
-        while ((run = pt_parting_next(&slot->parting, &buf)) > 0) {
+        while ((run = pt_parting_next(&slot->link.parting, &buf)) > 0) {
             res = OTSnd(slot->ep, (void *)buf, (OTByteCount)run, 0);
             if (res == 0 || res == kOTFlowErr || res == kOTLookErr) return;
             if (res < 0) {
                 abort_endpoint(slot);
                 return;
             }
-            pt_parting_took(&slot->parting, (size_t)res);
+            pt_parting_took(&slot->link.parting, (size_t)res);
         }
-        pt_parting_release(&slot->parting);     /* all of it is taken */
+        pt_parting_release(&slot->link.parting);     /* all of it is taken */
         res = OTSndOrderlyDisconnect(slot->ep);
         if (res == kOTLookErr || res == kOTFlowErr) return;
         if (res != kOTNoError) {
@@ -357,6 +347,26 @@ static void closing_step(OTEndpointSlot *slot)
 
     if (slot->got_release) reset_endpoint(slot);
 }
+
+static PT_Link *ep_link(int i)
+{
+    OTEndpointSlot *slot = &g_ot.tcp_eps[i];
+    return slot->ep != kOTInvalidEndpointRef ? &slot->link : NULL;
+}
+
+static void abort_ep(int i)
+{
+    abort_endpoint(&g_ot.tcp_eps[i]);
+}
+
+static void step_ep(int i)
+{
+    closing_step(&g_ot.tcp_eps[i]);
+}
+
+static const PT_LinkPool g_eps = {
+    OT_MAX_ENDPOINTS, ep_link, abort_ep, step_ep
+};
 
 /* A call we could not accept stays outstanding, and holds back later ones,
    until it is refused.  One already gone is refused harmlessly. */
@@ -411,52 +421,20 @@ static void finish_accept(PT_Context_Internal *ctx, OTEndpointSlot *slot)
 
     memset(&ppeer, 0, sizeof(ppeer));
     ppeer.endpoint = slot;
-    slot->state = EP_CONNECTED;
+    pt_link_to(&slot->link, PT_LINK_OPEN);
     OTAtomicClearBit((UInt8 *)&slot->flags, EVT_BIT_PASSCON);
 
     adopted = pt_handle_incoming_connection(ctx, slot->accept_ip, &ppeer);
 
     /* Did a peer take this endpoint (and keep it)? */
     if (adopted && adopted->platform_peer.endpoint == slot) {
-        slot->owner = adopted;
+        slot->link.owner = adopted;
     }
     /* one on_connected has already disconnected is closing by itself */
-    if (!slot->owner && slot->state == EP_CONNECTED) {
+    if (!slot->link.owner && slot->link.state == PT_LINK_OPEN) {
         /* No room in peer table -- disconnect */
         abort_endpoint(slot);
     }
-}
-
-/* A peer has at most one close under way.  An older one is left to finish
-   until a new close needs its place: dropping a dial does not. */
-static void drop_closing(const PT_Peer_Internal *peer)
-{
-    int i;
-    for (i = 0; i < OT_MAX_ENDPOINTS; i++) {
-        if (g_ot.tcp_eps[i].state == EP_CLOSING &&
-            g_ot.tcp_eps[i].parting.peer == peer) {
-            abort_endpoint(&g_ot.tcp_eps[i]);
-        }
-    }
-}
-
-static int find_free_ep(void)
-{
-    int i;
-    for (i = 0; i < OT_MAX_ENDPOINTS; i++) {
-        if (g_ot.tcp_eps[i].ep != kOTInvalidEndpointRef &&
-            g_ot.tcp_eps[i].state == EP_FREE) {
-            return i;
-        }
-    }
-    /* Give up on a lingering close rather than refuse a connection. */
-    for (i = 0; i < OT_MAX_ENDPOINTS; i++) {
-        if (g_ot.tcp_eps[i].state == EP_CLOSING) {
-            abort_endpoint(&g_ot.tcp_eps[i]);
-            if (g_ot.tcp_eps[i].state == EP_FREE) return i;
-        }
-    }
-    return -1;
 }
 
 /* An endpoint given its notifier and bound while still synchronous (OTBind
@@ -531,8 +509,7 @@ static int open_tcp_pool(const PT_Context_Internal *ctx, int *wanted)
             g_ot.tcp_upp, &g_ot.tcp_eps[i]);
         if (g_ot.tcp_eps[i].ep == kOTInvalidEndpointRef) break;
 
-        g_ot.tcp_eps[i].state = EP_FREE;
-        g_ot.tcp_eps[i].owner = NULL;
+        pt_link_to(&g_ot.tcp_eps[i].link, PT_LINK_FREE);
     }
     return i;
 }
@@ -760,7 +737,7 @@ static PT_Status ot_tcp_connect(PT_Context_Internal *ctx,
 
     (void)ctx;
 
-    idx = find_free_ep();
+    idx = pt_link_take(&g_eps);
     if (idx < 0) return PT_ERR_NO_ROOM;
 
     slot = &g_ot.tcp_eps[idx];
@@ -785,10 +762,10 @@ static PT_Status ot_tcp_connect(PT_Context_Internal *ctx,
         return PT_ERR_SEND_FAILED;
     }
 
-    slot->state = EP_CONNECTING;
+    pt_link_to(&slot->link, PT_LINK_DIALING);
 
     peer->platform_peer.endpoint = slot;
-    slot->owner = peer;
+    slot->link.owner = peer;
 
     return PT_OK;
 }
@@ -808,7 +785,7 @@ static long ot_tcp_send(PT_Context_Internal *ctx,
     (void)ctx;
 
     slot = (OTEndpointSlot *)peer->platform_peer.endpoint;
-    if (!slot || slot->state != EP_CONNECTED) return -1;
+    if (!slot || slot->link.state != PT_LINK_OPEN) return -1;
 
     while (done < len) {
         res = OTSnd(slot->ep, buf + done, (OTByteCount)(len - done), 0);
@@ -825,21 +802,17 @@ static long ot_tcp_send(PT_Context_Internal *ctx,
 static void ot_tcp_disconnect(PT_Context_Internal *ctx,
                               PT_Peer_Internal *peer)
 {
-    OTEndpointSlot *slot;
+    const OTEndpointSlot *slot;
 
-    slot = (OTEndpointSlot *)peer->platform_peer.endpoint;
+    (void)ctx;
+
+    slot = (const OTEndpointSlot *)peer->platform_peer.endpoint;
     if (!slot) return;
     peer->platform_peer.endpoint = NULL;
 
-    if (slot->state == EP_CONNECTED && OTLook(slot->ep) != T_DISCONNECT) {
-        drop_closing(peer);
-        pt_parting_begin(&slot->parting, peer);
-        slot->state = EP_CLOSING;
-        slot->owner = NULL;
-        closing_step(slot);
-    } else {
-        abort_endpoint(slot);   /* a dial, or the link is already gone */
-    }
+    pt_link_close(&g_eps, (int)(slot - g_ot.tcp_eps), peer,
+                  slot->link.state == PT_LINK_OPEN &&
+                  OTLook(slot->ep) != T_DISCONNECT);
 }
 
 static void poll_udp(PT_Context_Internal *ctx, OTUDPSlot *us,
@@ -947,10 +920,9 @@ static void service_closing(const PT_Context_Internal *ctx)
     int i;
     for (i = 0; i < OT_MAX_ENDPOINTS; i++) {
         OTEndpointSlot *slot = &g_ot.tcp_eps[i];
-        if (slot->state != EP_CLOSING) continue;
+        if (slot->link.state != PT_LINK_PARTING) continue;
         slot->flags = 0;
-        if (pt_parting_over(&slot->parting, ctx)) abort_endpoint(slot);
-        else closing_step(slot);
+        pt_link_service(&g_eps, i, ctx);
     }
 }
 
@@ -977,12 +949,12 @@ static void settle_lost_accepts(PT_Context_Internal *ctx)
     retire_overdue(ctx);
     if (g_ot.lost_accepts <= 0) return;
     for (i = 0; i < OT_MAX_ENDPOINTS; i++) {
-        if (g_ot.tcp_eps[i].state == EP_ACCEPTING) pending++;
+        if (g_ot.tcp_eps[i].link.state == PT_LINK_ACCEPTING) pending++;
     }
     if (pending > g_ot.lost_accepts) return;    /* some will yet connect */
     OTAtomicAdd8(-g_ot.lost_accepts, &g_ot.lost_accepts);
     for (i = 0; i < OT_MAX_ENDPOINTS; i++) {
-        if (g_ot.tcp_eps[i].state != EP_ACCEPTING) continue;
+        if (g_ot.tcp_eps[i].link.state != PT_LINK_ACCEPTING) continue;
         OTAtomicSetBit((UInt8 *)&g_ot.tcp_eps[i].flags, EVT_BIT_ACCEPTFAIL);
         finish_accept(ctx, &g_ot.tcp_eps[i]);
     }
@@ -992,7 +964,7 @@ static void service_accepting(PT_Context_Internal *ctx)
 {
     int i;
     for (i = 0; i < OT_MAX_ENDPOINTS; i++) {
-        if (g_ot.tcp_eps[i].state == EP_ACCEPTING) {
+        if (g_ot.tcp_eps[i].link.state == PT_LINK_ACCEPTING) {
             finish_accept(ctx, &g_ot.tcp_eps[i]);
         }
     }
@@ -1007,7 +979,7 @@ static void heal_pool(PT_Context_Internal *ctx)
     g_ot.healed_at = ctx->current_time;
     for (i = 0; i < OT_MAX_ENDPOINTS; i++) {
         OSStatus err;
-        if (g_ot.tcp_eps[i].state != EP_UNBOUND) continue;
+        if (g_ot.tcp_eps[i].link.state != PT_LINK_BROKEN) continue;
         err = reset_endpoint(&g_ot.tcp_eps[i]);
         if (err != kOTNoError && pt_warn_due(ctx, &ctx->pool_warned)) {
             CLOG_WARN("Cannot rebind an endpoint, error %d; will retry",
@@ -1047,7 +1019,7 @@ static void accept_listening(PT_Context_Internal *ctx)
         }
 
         /* Find a free endpoint to accept onto */
-        idx = find_free_ep();
+        idx = pt_link_take(&g_eps);
         if (idx < 0) {
             /* No room -- reject */
             OTSndDisconnect(g_ot.listener_ep, &call);
@@ -1059,12 +1031,12 @@ static void accept_listening(PT_Context_Internal *ctx)
         }
 
         slot = &g_ot.tcp_eps[idx];
-        slot->state = EP_ACCEPTING;
+        pt_link_to(&slot->link, PT_LINK_ACCEPTING);
         slot->flags = 0;
 
         res = OTAccept(g_ot.listener_ep, slot->ep, &call);
         if (res != kOTNoError) {
-            slot->state = EP_FREE;
+            pt_link_to(&slot->link, PT_LINK_FREE);
             /* kOTLookErr means T_DISCONNECT arrived while we were
              * accepting; refuse_call drains it.  Whatever the error, the
              * call must not be left unanswered. */
@@ -1138,9 +1110,9 @@ static void connected_event(OTEndpointSlot *slot, int had_discon,
     OTResult res = OTRcvConnect(slot->ep, NULL);
 
     out->type = PT_EVT_CONNECTED;
-    out->peer = slot->owner;
-    if (res == kOTNoError && slot->owner) {
-        slot->state = EP_CONNECTED;
+    out->peer = slot->link.owner;
+    if (res == kOTNoError && slot->link.owner) {
+        pt_link_to(&slot->link, PT_LINK_OPEN);
         out->ok = 1;
         /* Look for data next round: it may have come with (or
            ahead of) the confirmation, and so may a close. */
@@ -1168,7 +1140,7 @@ static void closed_event(OTEndpointSlot *slot, int had_discon, PT_Event *out)
 {
     int left;
     size_t got;
-    PT_Peer_Internal *peer = slot->owner;
+    PT_Peer_Internal *peer = slot->link.owner;
 
     got = ot_recv_into_peer(slot, peer, &left);
     out->peer = peer;
@@ -1196,11 +1168,11 @@ static int data_event(OTEndpointSlot *slot, PT_Event *out)
     int left;
     size_t got;
 
-    got = ot_recv_into_peer(slot, slot->owner, &left);
+    got = ot_recv_into_peer(slot, slot->link.owner, &left);
     if (left) OTAtomicSetBit((UInt8 *)&slot->flags, EVT_BIT_DATA);
     if (got > 0) {
         out->type = PT_EVT_DATA;
-        out->peer = slot->owner;
+        out->peer = slot->link.owner;
         return 1;
     }
     return 0;
@@ -1228,7 +1200,7 @@ static void dial_refused(OTEndpointSlot *slot)
     memset(&discon, 0, sizeof(discon));
     OTRcvDisconnect(slot->ep, &discon);
     CLOG_DEBUG("Dial failed, reason %ld", (long)discon.reason);
-    slot->owner->dial_why = dial_why((long)discon.reason);
+    slot->link.owner->dial_why = dial_why((long)discon.reason);
 }
 
 /* What an endpoint with a dial under way has to report. */
@@ -1243,7 +1215,7 @@ static int dialing_event(OTEndpointSlot *slot, int had_discon,
     if (had_discon) {
         dial_refused(slot);
         out->type = PT_EVT_CONNECTED;
-        out->peer = slot->owner;
+        out->peer = slot->link.owner;
         out->ok = 0;
         return 1;
     }
@@ -1258,14 +1230,14 @@ static int ot_slot_event(OTEndpointSlot *slot, PT_Event *out)
 
     if (slot->ep == kOTInvalidEndpointRef) return 0;
     /* the flags of an unfinished accept are read by finish_accept */
-    if (slot->state == EP_ACCEPTING) return 0;
+    if (slot->link.state == PT_LINK_ACCEPTING) return 0;
 
     /* Atomic test-and-clear each flag individually (R27).
        OTAtomicClearBit returns previous state; notifier flags
        set after clear are preserved for the next round. */
     had_data    = OTAtomicClearBit((UInt8 *)&slot->flags, EVT_BIT_DATA);
     /* an open link's end waits until the round after it arrived */
-    due = slot->state == EP_CONNECTED ? slot->ending : (UInt8)END_BITS;
+    due = slot->link.state == PT_LINK_OPEN ? slot->ending : (UInt8)END_BITS;
     had_discon  = (due & (1 << EVT_BIT_DISCONNECT)) &&
         OTAtomicClearBit((UInt8 *)&slot->flags, EVT_BIT_DISCONNECT);
     had_ordrel  = (due & (1 << EVT_BIT_ORDREL)) &&
@@ -1279,11 +1251,11 @@ static int ot_slot_event(OTEndpointSlot *slot, PT_Event *out)
         return 0;
     }
 
-    if (slot->state == EP_CONNECTING) {
+    if (slot->link.state == PT_LINK_DIALING) {
         /* data is left for the confirmation, which looks for it */
         return dialing_event(slot, had_discon, had_ordrel, had_connect, out);
     }
-    if (slot->state != EP_CONNECTED) return 0;
+    if (slot->link.state != PT_LINK_OPEN) return 0;
 
     if (had_discon || had_ordrel) {
         closed_event(slot, had_discon, out);
@@ -1350,8 +1322,9 @@ static void ot_cleanup_streams(PT_Context_Internal *ctx)
         OTEndpointSlot *slot = &g_ot.tcp_eps[i];
         if (slot->ep == kOTInvalidEndpointRef) continue;
         /* a close under way finishes, or times out, by itself */
-        if (slot->state == EP_CLOSING || slot->state == EP_ACCEPTING ||
-            slot->state == EP_UNBOUND) continue;
+        if (slot->link.state == PT_LINK_PARTING ||
+            slot->link.state == PT_LINK_ACCEPTING ||
+            slot->link.state == PT_LINK_BROKEN) continue;
 
         /* Drain any stale events left by the notifier after disconnect.
            Core calls this with no link up, so what is here is free. */

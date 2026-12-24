@@ -391,6 +391,45 @@ void      pt_parting_took(PT_Parting *p, size_t n);
    the queue memory it still reads went to a newer connection. */
 int       pt_parting_over(const PT_Parting *p,
                           const PT_Context_Internal *ctx);
+/* pt_link.c: the life of one TCP stream or endpoint, the same on every
+   transport that keeps a pool of them.  Only pt_link_to changes the state. */
+enum {
+    PT_LINK_FREE,       /* idle, ready for a dial or a call */
+    PT_LINK_LISTENING,  /* waiting for a call (MacTCP) */
+    PT_LINK_DIALING,
+    PT_LINK_ACCEPTING,  /* a call taken, not yet open (Open Transport) */
+    PT_LINK_OPEN,
+    PT_LINK_PARTING,    /* no owner; an orderly close is under way */
+    PT_LINK_BROKEN,     /* unusable until the backend has repaired it */
+    PT_LINK_STATES
+};
+
+typedef struct {
+    unsigned char     state;    /* PT_LINK_ */
+    PT_Peer_Internal *owner;    /* NULL if no peer has it */
+    PT_Parting        parting;  /* valid while PT_LINK_PARTING */
+} PT_Link;
+
+/* What a backend lends so that core can apply the rules to its pool. */
+typedef struct {
+    int      count;
+    PT_Link *(*at)(int i);      /* NULL if slot i holds no stream */
+    void     (*abort)(int i);   /* reset it: PT_LINK_FREE or _BROKEN */
+    void     (*step)(int i);    /* carry its close on without waiting */
+} PT_LinkPool;
+
+void      pt_link_to(PT_Link *link, int state);
+/* A slot to use, or -1.  A close under way is given up for it rather than
+   refuse a connection. */
+int       pt_link_take(const PT_LinkPool *pool);
+/* The app's link to peer in slot i is to go: in the background if it is open
+   and healthy, else at once.  A peer has at most one close under way. */
+void      pt_link_close(const PT_LinkPool *pool, int i,
+                        PT_Peer_Internal *peer, int healthy);
+/* One poll's work on a PT_LINK_PARTING slot. */
+void      pt_link_service(const PT_LinkPool *pool, int i,
+                          const PT_Context_Internal *ctx);
+
 void      pt_messaging_send_goodbye(PT_Context_Internal *ctx,
                                     PT_Peer_Internal *peer);
 void      pt_messaging_send_keepalive(PT_Context_Internal *ctx,

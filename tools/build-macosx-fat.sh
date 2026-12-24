@@ -82,6 +82,7 @@ SDK_SOURCES="
   src/core/pt_memory.c
   src/core/pt_discovery.c
   src/core/pt_messaging.c
+  src/core/pt_link.c
   src/platform/posix/pt_posix.c
   $CLOG_DIR/src/clog_posix.c
 "

@@ -1648,11 +1648,13 @@ static void t_send_after_their_close(void)
 }
 
 static char g_log[4096];
+static int g_bad_moves;     /* link moves core's table does not allow */
 
 static void keep_line(const char *msg, int len, void *u)
 {
     size_t have = strlen(g_log);
     (void)u;
+    if (strstr(msg, "Bad link move")) g_bad_moves++;
     if (have + (size_t)len + 2 < sizeof(g_log)) {
         sprintf(g_log + have, "%.*s\n", len, msg);
     }
@@ -2399,8 +2401,10 @@ int main(int argc, char **argv)
     for (i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
         if (strcmp(argv[1], tests[i].name) == 0) {
             printf("[%s]\n", tests[i].name);
+            keep_log();
             tests[i].fn();
             CHECK(fake_bad_request == 0, "every request well formed");
+            CHECK(g_bad_moves == 0, "every link moved as core allows");
             return g_fail ? 1 : 0;
         }
     }

@@ -30,7 +30,7 @@ rc=0
 fail() { echo "FAIL: $1" >&2; rc=1; }
 
 SDK=(src/core/pt_core.c src/core/pt_memory.c src/core/pt_discovery.c
-     src/core/pt_messaging.c src/platform/posix/pt_posix.c)
+     src/core/pt_messaging.c src/core/pt_link.c src/platform/posix/pt_posix.c)
 INC=(-DPT_PLATFORM_POSIX -I include -I src/core -I "$clog/include")
 cd "$repo" || exit 1
 
