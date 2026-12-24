@@ -506,7 +506,7 @@ static int create_upps(void)
 static int open_tcp_pool(const PT_Context_Internal *ctx, int *wanted)
 {
     int i;
-    int count = ctx->max_peers + 1;
+    int count = ctx->max_links + 1;
 
     *wanted = count;
     for (i = 0; i < count; i++) {

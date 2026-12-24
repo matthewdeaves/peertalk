@@ -333,6 +333,17 @@ static int pt_dial_gives_way(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
     return 1;
 }
 
+/* Buffers for a caller, or a warning that every link is taken. */
+static int pt_link_room(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
+{
+    if (pt_memory_lend(ctx, peer)) return 1;
+    if (pt_warn_due(ctx, &ctx->slots_warned)) {
+        pt_fire_error(ctx, NULL, PT_ERR_NO_ROOM,
+                      "No free link for incoming connection");
+    }
+    return 0;
+}
+
 /* A slot for a caller never heard of; NULL if every one is taken, or no
    peer can be at its address. */
 static PT_Peer_Internal *pt_new_caller(PT_Context_Internal *ctx,
@@ -354,6 +365,10 @@ static PT_Peer_Internal *pt_new_caller(PT_Context_Internal *ctx,
             pt_fire_error(ctx, NULL, PT_ERR_NO_ROOM,
                           "No peer slots for incoming connection");
         }
+        return NULL;
+    }
+    if (!pt_link_room(ctx, peer)) {
+        peer->in_use = 0;       /* a stranger we cannot hold is not kept */
         return NULL;
     }
     peer->ip_addr = peer_ip;
@@ -386,6 +401,7 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
         !pt_dial_gives_way(ctx, peer, peer_ip)) return NULL;
 
     if (!peer) peer = pt_new_caller(ctx, peer_ip);
+    else if (!pt_link_room(ctx, peer)) return NULL;
     if (!peer) return NULL;
 
     /* Accept the connection.  A slot without a link has empty buffers: a
@@ -797,6 +813,11 @@ static PT_Status pt_connect(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
         peer->dial_held = 1;
         return PT_OK;
     }
+    if (!pt_memory_lend(ctx, peer)) {
+        if (!pt_memory_closing(ctx)) return PT_ERR_NO_ROOM;
+        peer->dial_held = 1;    /* a link is on its way out */
+        return PT_OK;
+    }
     return pt_dial(ctx, peer);
 }
 
@@ -975,6 +996,8 @@ static void pt_mesh_dial(PT_Context_Internal *ctx, PT_Peer_Internal *p)
 {
     PT_Status status;
 
+    /* every link taken: nothing to report, the next sweep looks again */
+    if (!pt_memory_lend(ctx, p) && !pt_memory_closing(ctx)) return;
     p->auto_dial = 1;
     status = pt_connect(ctx, p);
     if (status != PT_OK) pt_report_dial(ctx, p, status);
@@ -1020,7 +1043,7 @@ static void pt_dial_held(PT_Context_Internal *ctx)
         if (!p->in_use || !p->dial_held || p->txq_holder) continue;
         p->dial_held = 0;
         {
-            PT_Status status = pt_dial(ctx, p);
+            PT_Status status = pt_connect(ctx, p);
             if (status != PT_OK) pt_fail_dial(ctx, p, status);
         }
     }

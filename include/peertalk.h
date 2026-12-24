@@ -210,7 +210,13 @@ PT_Status PT_SetAppID(PT_Context *ctx, const char *app_id);
    the last link to that peer is still closing waits for that first (up to
    8 s more). PT_OK also means a dial is already under way, or the peer is
    already connected (then nothing is done and nothing fires). Any other
-   status means no dial was started. */
+   status means no dial was started.
+
+   A classic Mac knows up to 15 peers and links up to 8 of them (eight
+   players and a server; fewer with little memory), whichever it heard
+   first. With every link taken PT_Connect returns PT_ERR_NO_ROOM,
+   auto-mesh leaves the rest alone and a ninth caller is refused. So an
+   array indexed by PT_GetPeerCount needs 15 places. */
 PT_Status PT_Connect(PT_Context *ctx, PT_Peer *peer);
 void      PT_Disconnect(PT_Context *ctx, PT_Peer *peer);
 void      PT_DisconnectAll(PT_Context *ctx);

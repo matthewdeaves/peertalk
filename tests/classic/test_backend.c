@@ -1637,11 +1637,11 @@ static void t_memory(void)
     printf("  allocated %ld bytes\n", fake_allocated);
     CHECK(fake_allocated < 250000L, "under 250 KB");
     CHECK(buffers_inside_the_block(), "the peers' buffers are all inside it");
-    for (i = 0; i < 9; i++) {
+    for (i = 0; i < 10; i++) {
         accept_one(PEER_IP + 10UL + (unsigned long)i);
     }
     accepted = g_conn;
-    CHECK(accepted == 7, "seven peers");
+    CHECK(accepted == 8, "eight links: eight players and a server");
 #ifndef PT_PLATFORM_OT
     accepted = fake_tcp_aborts();
     accept_one(PEER_IP + 30UL);
@@ -2174,7 +2174,7 @@ static void t_accept_bounded(void)
     CHECK(taken > 0 && taken <= 4, "one poll takes a few callers");
     poll_n(10);
     CHECK(fake_listener_queued() == 0, "the others follow");
-    CHECK(g_conn == 7, "and every peer slot is filled");
+    CHECK(g_conn == 8, "and every link is taken");
 }
 
 /* OTAccept itself failing: the call is refused so the next one is not held
@@ -2249,12 +2249,77 @@ static void t_init_says_why(void)
     clog_shutdown();
 }
 
+#define MANY_IP(i) (PEER_IP + 100UL + (unsigned long)(i))
+
+static PT_Peer *peer_at(unsigned long ip)
+{
+    int i;
+    for (i = 0; i < PT_GetPeerCount(ctx); i++) {
+        PT_Peer *p = PT_GetPeer(ctx, i);
+        if (((const PT_Peer_Internal *)p)->ip_addr == ip) return p;
+    }
+    return NULL;
+}
+
+static void hear_many(int n)
+{
+    int i;
+    for (i = 0; i < n; i++) disc_pkt(MANY_IP(i));
+    poll_n(n + 2);
+}
+
+/* More machines are known than linked: the one heard last is as reachable
+   as the first, and a link given up serves another. */
+static void t_known_peers(void)
+{
+    int i, ok = 1;
+    fake_free_mem = 2500000L;
+    start();
+    hear_many(18);
+    CHECK(PT_GetPeerCount(ctx) == 15, "fifteen are known");
+    accept_one(MANY_IP(14));
+    for (i = 13; i >= 7; i--) {
+        ok = ok && PT_Connect(ctx, peer_at(MANY_IP(i))) == PT_OK;
+    }
+    CHECK(ok && g_conn == 1, "any eight of them are linked");
+    CHECK(PT_Connect(ctx, peer_at(MANY_IP(0))) == PT_ERR_NO_ROOM,
+          "and a ninth is told there is no room");
+    CHECK(buffers_inside_the_block(), "the buffers moved stay in the block");
+    PT_Disconnect(ctx, peer_at(MANY_IP(14)));
+    CHECK(PT_Connect(ctx, peer_at(MANY_IP(0))) == PT_OK,
+          "a link given up is had again");
+    poll_n(5);
+    CHECK(fake_dialed(MANY_IP(0)) >= 0, "and it dials");
+}
+
+/* Auto-mesh with more machines than links says nothing about the rest. */
+static void t_mesh_full(void)
+{
+    fake_free_mem = 2500000L;
+    start();
+    PT_EnableAutoMesh(ctx, 1);
+    hear_many(12);
+    fake_ticks += 60UL * 6;
+    poll_n(5);
+    CHECK(g_errs == 0, "no error for those it cannot link");
+}
+
+/* A stranger that dials when every link is taken is not kept either. */
+static void t_stranger_refused(void)
+{
+    int i;
+    fake_free_mem = 2500000L;
+    start();
+    for (i = 0; i < 9; i++) accept_one(MANY_IP(i));
+    CHECK(g_conn == 8 && PT_GetPeerCount(ctx) == 8, "eight, and no record");
+}
+
 static void t_short_pool(void)
 {
     fake_fail_create = FIRST_POOL_CREATE + 2;
     keep_log();
     start();
-    CHECK(log_lines_with("Only 2 of 8") == 1, "a short pool is said");
+    CHECK(log_lines_with("Only 2 of 9") == 1, "a short pool is said");
     accept_one(PEER_IP);
     accept_one(PEER_IP + 10UL);
     accept_one(PEER_IP + 11UL);
@@ -2986,6 +3051,9 @@ static const Test tests[] = {
     {"disconnect_on_accept", t_disconnect_on_accept},
     {"no_streams", t_no_streams},
     {"short_pool", t_short_pool},
+    {"known_peers", t_known_peers},
+    {"mesh_full", t_mesh_full},
+    {"stranger_refused", t_stranger_refused},
     {"udp_backlog", t_udp_backlog},
     {"close_with_confirm", t_close_with_confirm},
     {"abort_with_confirm", t_abort_with_confirm},

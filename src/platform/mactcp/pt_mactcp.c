@@ -483,7 +483,7 @@ static void udp_step(PT_Context_Internal *ctx, UDPStreamSlot *us)
 static int open_tcp_pool(const PT_Context_Internal *ctx, int *wanted)
 {
     int i;
-    int count = ctx->max_peers + 1;
+    int count = ctx->max_links + 1;
 
     *wanted = count;
     for (i = 0; i < count; i++) {

@@ -73,21 +73,24 @@ void pt_platform_sizes(PT_Sizes *s)
     s->send_buf = s->tcp_send;
 #endif
 
-    budget = avail - PT_STACK_FIXED;
+    s->max_known = PT_MAC_MAX_KNOWN;
+    budget = avail - PT_STACK_FIXED -
+             PT_MAC_MAX_KNOWN * (long)sizeof(PT_Peer_Internal);
     if (budget < 0) budget = 0;
-    per_peer = sizeof(PT_Peer_Internal) + s->tcp_recv + s->send_buf +
-               PT_MAX_MESSAGE_SIZE + PT_TXQ_SIZE(s->backlog) +
+    per_peer = s->tcp_recv + s->send_buf + PT_MAX_MESSAGE_SIZE + PT_TXQ_SIZE(s->backlog) +
                PT_MAC_PEER_HEADROOM + PT_STACK_PER_PEER;
 
     s->max_peers = (int)((size_t)budget / per_peer);
     if (s->max_peers < 2) s->max_peers = 2;
     if (s->max_peers > PT_MAC_MAX_PEERS) s->max_peers = PT_MAC_MAX_PEERS;
 
-    CLOG_INFO("Mac sizing: %d peers, about %lu bytes, tcp_recv=%lu, "
-              "tcp_send=%lu, backlog=%lu", s->max_peers,
+    CLOG_INFO("Mac sizing: %d links, %d known peers, about %lu bytes, "
+              "tcp_recv=%lu, tcp_send=%lu, backlog=%lu", s->max_peers,
+              s->max_known,
               (unsigned long)((size_t)s->max_peers *
                               (per_peer - PT_MAC_PEER_HEADROOM) +
-                              PT_STACK_FIXED),
+                              PT_STACK_FIXED +
+                              PT_MAC_MAX_KNOWN * sizeof(PT_Peer_Internal)),
               (unsigned long)s->tcp_recv,
               (unsigned long)s->tcp_send, (unsigned long)s->backlog);
 }

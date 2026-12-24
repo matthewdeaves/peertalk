@@ -11,15 +11,16 @@ itself from `FreeMem()` at that moment, which is what is left of your
 application's partition (its `SIZE` resource), not of the machine's memory. It
 may take up to 75% of that (the `PeerTalk may take up to` log line, a ceiling),
 but takes far less on any but the smallest heaps. The `Mac sizing` log line
-estimates what it took. For 7 peers:
+estimates what it took. For 8 links and 15 known peers:
 
 | Free heap at `PT_Init` | MacTCP | Open Transport |
 |---|---|---|
-| under 2.7 MB | 183 KB | 132 KB |
-| 2.7 to 10.7 MB | 284 KB | 226 KB |
-| 10.7 MB or more | 704 KB | 632 KB |
+| under 2.7 MB | 207 KB | 151 KB |
+| 2.7 to 10.7 MB | 323 KB | 259 KB |
+| 10.7 MB or more | 803 KB | 723 KB |
 
-With under about 250 KB free it also lowers the number of peers. The stack
+With under about 300 KB free it also lowers the number of links. A program
+that never needs the eighth may configure with `-DPT_MAC_MAX_PEERS=7`. The stack
 takes some memory of its own on top (Open Transport per endpoint).
 
 On MacTCP the UDP buffers are in the system heap. If the app quits while

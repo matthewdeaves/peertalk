@@ -75,7 +75,12 @@
    Holds at least one message of PT_MAX_MESSAGE_SIZE with its chunk
    headers, so the backlog passed here must not be smaller than that. */
 #define PT_TXQ_SIZE(backlog)    ((backlog) + (backlog) / 8 + 1024)
-#define PT_MAC_MAX_PEERS        7     /* 8 players */
+/* A classic Mac: links it can hold at once, 8 players and a server (a build
+   may set less to save memory), and machines it knows of. */
+#ifndef PT_MAC_MAX_PEERS
+#define PT_MAC_MAX_PEERS        8
+#endif
+#define PT_MAC_MAX_KNOWN        15
 #define PT_MAX_IFACES           8     /* POSIX: local interfaces tracked */
 
 /* Seconds elapsed since `then`, or 0 if `then` is ahead of `now`.  The
@@ -285,7 +290,8 @@ typedef struct PT_Context_Internal {
 
     /* Peer management */
     PT_Peer_Internal *peers;
-    int               max_peers;
+    int               max_peers;    /* records: machines known at once */
+    int               max_links;    /* buffer sets: links held at once */
     int               peer_count;
 
     /* Message type registry */
@@ -345,11 +351,17 @@ typedef struct PT_Context_Internal {
 /* pt_memory.c */
 int    pt_memory_allocate(PT_Context_Internal *ctx);
 void   pt_memory_free(PT_Context_Internal *ctx);
+/* Where there are more records than links, a record borrows the buffers of
+   one that holds no link.  lend: 1 if `to` has buffers now.  closing: 1 if
+   buffers are about to come free, held by a close that is still sending. */
+int    pt_memory_lend(PT_Context_Internal *ctx, PT_Peer_Internal *to);
+int    pt_memory_closing(const PT_Context_Internal *ctx);
 
 /* The platform layer (pt_posix.c, or pt_mac_system.c for both Mac
    backends): what differs by system and is needed besides moving bytes. */
 typedef struct {
-    int    max_peers;
+    int    max_peers;   /* links: how many sets of buffers */
+    int    max_known;   /* peer records, if more than links; else 0 */
     size_t tcp_recv;    /* receive buffer per peer */
     size_t tcp_send;    /* largest run of the stream framed at once */
     size_t send_buf;    /* bytes per peer the backend sends from; 0 = none */

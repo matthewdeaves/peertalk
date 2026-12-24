@@ -512,6 +512,7 @@ void pt_platform_sizes(PT_Sizes *s)
 {
     if (!g_small_mac) return;
     s->max_peers = PT_MAC_MAX_PEERS;
+    s->max_known = PT_MAC_MAX_KNOWN;
     s->tcp_recv = 4100;
     s->tcp_send = 1024;
     s->backlog = 4096;
