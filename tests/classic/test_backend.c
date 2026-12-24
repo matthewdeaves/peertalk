@@ -1647,6 +1647,34 @@ static void t_send_after_their_close(void)
     CHECK(g_disc == 1 && g_reason == PT_QUIT, "they quit, no error");
 }
 
+static char g_log[4096];
+
+static void keep_line(const char *msg, int len, void *u)
+{
+    size_t have = strlen(g_log);
+    (void)u;
+    if (have + (size_t)len + 2 < sizeof(g_log)) {
+        sprintf(g_log + have, "%.*s\n", len, msg);
+    }
+}
+
+static void keep_log(void)
+{
+    g_log[0] = '\0';
+    clog_set_file("/dev/null");
+    clog_init("test", CLOG_LVL_DBG);
+    clog_set_network_sink(keep_line, NULL);
+}
+
+static int log_lines_with(const char *word)
+{
+    const char *at;
+    int n = 0;
+
+    for (at = g_log; (at = strstr(at, word)) != NULL; at++) n++;
+    return n;
+}
+
 #ifdef PT_PLATFORM_OT
 /* One accept failing leaves the others under way. */
 static void t_one_accept_of_two_fails(void)
@@ -1662,7 +1690,7 @@ static void t_one_accept_of_two_fails(void)
 /* An endpoint that will not rebind is retried, not replaced. */
 static void t_rebind_fails(void)
 {
-    int opens;
+    int opens, i;
     fake_no_orderly_release();
     start();
     accept_one(PEER_IP);
@@ -1671,6 +1699,13 @@ static void t_rebind_fails(void)
     PT_Disconnect(ctx, g_peer);
     CHECK(fake_opens() == opens, "no endpoint opened during play");
     CHECK(fake_unbound() == 1, "the bind did fail");
+    keep_log();
+    for (i = 0; i < 5; i++) {       /* it goes on failing */
+        fake_fail_bind();
+        fake_ticks += 2 * 60;
+        poll_n(1);
+    }
+    CHECK(log_lines_with("; will retry") == 1, "and said once a minute");
     fake_ticks += 2 * 60;
     poll_n(2);
     CHECK(fake_unbound() == 0 && fake_opens() == opens, "bound again later");
@@ -1807,17 +1842,6 @@ static void t_no_streams(void)
     CHECK(fake_allocated == 0 && fake_open_handles() == 0, "nothing left over");
 }
 
-static char g_log[4096];
-
-static void keep_line(const char *msg, int len, void *u)
-{
-    size_t have = strlen(g_log);
-    (void)u;
-    if (have + (size_t)len + 2 < sizeof(g_log)) {
-        sprintf(g_log + have, "%.*s\n", len, msg);
-    }
-}
-
 /* PT_Init with one create failing: 1 if a line of the log has both words. */
 static int init_logs(int *which, int n, const char *port, const char *also)
 {
@@ -1843,9 +1867,7 @@ static void t_init_says_why(void)
 #else
     const char *tcp = "port 7354", *code = "error -1";
 #endif
-    clog_set_file("/dev/null");
-    clog_init("test", CLOG_LVL_DBG);
-    clog_set_network_sink(keep_line, NULL);
+    keep_log();
     CHECK(init_logs(&fake_fail_udp, 1, "port 7353", code), "discovery UDP");
     CHECK(init_logs(&fake_fail_udp, 2, "port 7355", code), "message UDP");
     CHECK(init_logs(&fake_fail_create, 1, tcp, code), "TCP");
@@ -1956,13 +1978,21 @@ static void t_udp_restart_stalled(void)
 /* A stream that cannot be recreated is reported and tried again. */
 static void t_recreate_fails(void)
 {
-    int handles;
+    int handles, i;
     start();
     handles = fake_open_handles();
     PT_StopDiscovery(ctx);
     fake_fail_udp = 1;
     fake_fail_create = 1;       /* and the first TCPCreate */
+    keep_log();
     CHECK(PT_StartDiscovery(ctx) != PT_OK, "failure is reported");
+    for (i = 0; i < 5; i++) {       /* it goes on failing */
+        fake_fail_create = 1;
+        fake_ticks += 2 * 60;
+        poll_n(1);
+    }
+    CHECK(log_lines_with("; will retry") == 1, "and said once a minute");
+    fake_fail_create = 0;
     fake_ticks += 3 * 60;
     poll_n(3);
     CHECK(fake_open_handles() == handles, "every stream is back");

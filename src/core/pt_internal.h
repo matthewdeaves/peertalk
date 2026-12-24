@@ -312,6 +312,7 @@ typedef struct PT_Context_Internal {
     unsigned long big_warned;          /* ... "incoming message too large" */
     unsigned long app_warned;          /* ... "another program" */
     unsigned long nest_warned;         /* ... "PT_Poll inside a callback" */
+    unsigned long pool_warned;         /* ... "cannot reopen a stream" */
 
     /* UDP send buffer (R48: moved from PT_Send stack to avoid
        68k stack overflow on Mac SE with ~8KB stack) */

@@ -260,7 +260,7 @@ static void drain_endpoint_events(EndpointRef ep)
 /* Reset an endpoint to T_IDLE for reuse: unbind then rebind with an
    ephemeral port.  One that will not rebind is kept and tried again: no
    endpoint is opened after PT_Init. */
-static void reset_endpoint(OTEndpointSlot *slot)
+static OSStatus reset_endpoint(OTEndpointSlot *slot)
 {
     InetAddress addr;
     TBind req;
@@ -279,7 +279,7 @@ static void reset_endpoint(OTEndpointSlot *slot)
 
     err = OTBind(slot->ep, &req, NULL);
     if (err != kOTNoError) {
-        CLOG_WARN("OTBind failed on reset (%d), will retry", (int)err);
+        CLOG_DEBUG("OTBind failed on reset (%d), will retry", (int)err);
         slot->state = EP_UNBOUND;
     } else {
         OTSetAsynchronous(slot->ep);
@@ -290,6 +290,7 @@ static void reset_endpoint(OTEndpointSlot *slot)
     slot->flags = 0;
     slot->owner = NULL;
     slot->sent_release = slot->got_release = 0;
+    return err;
 }
 
 /* Abortive close: unsent data may be lost. */
@@ -999,14 +1000,18 @@ static void service_accepting(PT_Context_Internal *ctx)
 }
 
 /* Once a second, try again to rebind the endpoints that would not. */
-static void heal_pool(const PT_Context_Internal *ctx)
+static void heal_pool(PT_Context_Internal *ctx)
 {
     int i;
     if (ctx->current_time == g_ot.healed_at) return;
     g_ot.healed_at = ctx->current_time;
     for (i = 0; i < OT_MAX_ENDPOINTS; i++) {
-        if (g_ot.tcp_eps[i].state == EP_UNBOUND) {
-            reset_endpoint(&g_ot.tcp_eps[i]);
+        OSStatus err;
+        if (g_ot.tcp_eps[i].state != EP_UNBOUND) continue;
+        err = reset_endpoint(&g_ot.tcp_eps[i]);
+        if (err != kOTNoError && pt_warn_due(ctx, &ctx->pool_warned)) {
+            CLOG_WARN("Cannot rebind an endpoint, error %d; will retry",
+                      (int)err);
         }
     }
 }

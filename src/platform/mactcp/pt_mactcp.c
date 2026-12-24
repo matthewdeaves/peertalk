@@ -140,6 +140,7 @@ typedef struct {
     TCPStreamSlot tcp_streams[MAX_TCP_STREAMS];
     int           listen_active;
     unsigned long tcp_retry_at;     /* after a failed TCPCreate */
+    OSErr         create_err;       /* why the last create failed */
 
     UDPMemory *udp_mem;
     int        udp_mem_survives;    /* it is in the system heap */
@@ -240,8 +241,9 @@ static StreamPtr create_tcp_stream(short driverRef, Ptr buffer,
 
     err = PBControlSync((ParmBlkPtr)&pb);
     if (err != noErr) {
-        CLOG_WARN("TCPCreate failed, port %u, error %d",
+        CLOG_DEBUG("TCPCreate failed, port %u, error %d",
                   (unsigned)PT_TCP_PORT, (int)err);
+        g_mactcp.create_err = err;
         return 0;
     }
 
@@ -265,8 +267,9 @@ static StreamPtr create_udp_stream(short driverRef, Ptr buffer,
 
     err = PBControlSync((ParmBlkPtr)&pb);
     if (err != noErr) {
-        CLOG_WARN("UDPCreate failed, port %u, error %d",
+        CLOG_DEBUG("UDPCreate failed, port %u, error %d",
                   (unsigned)localPort, (int)err);
+        g_mactcp.create_err = err;
         return 0;
     }
 
@@ -442,7 +445,7 @@ static void udp_release(UDPStreamSlot *us)
 }
 
 /* Carry a restart as far as it can go without waiting. */
-static void udp_step(UDPStreamSlot *us)
+static void udp_step(PT_Context_Internal *ctx, UDPStreamSlot *us)
 {
     if (!us->restart) return;
     if (us->stream) {
@@ -454,6 +457,10 @@ static void udp_step(UDPStreamSlot *us)
     us->stream = create_udp_stream(g_mactcp.driver_ref, us->buffer,
                                    us->buffer_len, us->port);
     if (!us->stream) {
+        if (pt_warn_due(ctx, &ctx->pool_warned)) {
+            CLOG_WARN("Cannot open UDP port %u, error %d; will retry",
+                      (unsigned)us->port, (int)g_mactcp.create_err);
+        }
         us->retry_at = TickCount() + RETRY_TICKS;
         return;
     }
@@ -640,10 +647,14 @@ static PT_Status mactcp_init(PT_Context_Internal *ctx)
 
     i = open_tcp_pool(ctx, &count);
     if (i == 0) {
-        CLOG_ERR("No TCP streams");
+        CLOG_ERR("No TCP streams on port %u, error %d",
+                  (unsigned)PT_TCP_PORT, (int)g_mactcp.create_err);
         goto fail;
     }
-    if (i < count) CLOG_WARN("Only %d of %d TCP streams", i, count);
+    if (i < count) {
+        CLOG_WARN("Only %d of %d TCP streams, port %u, error %d", i, count,
+                  (unsigned)PT_TCP_PORT, (int)g_mactcp.create_err);
+    }
 
     if (!open_udp(&g_mactcp.discovery_udp, 0, PT_DISCOVERY_PORT) ||
         !open_udp(&g_mactcp.message_udp, 1, PT_UDP_MSG_PORT)) goto fail;
@@ -671,8 +682,6 @@ static void mactcp_cleanup_streams(PT_Context_Internal *ctx)
 {
     int i;
     TCPiopb pb;
-
-    (void)ctx;
 
     CLOG_INFO("Cleaning up streams for rediscovery");
 
@@ -707,14 +716,14 @@ static void mactcp_cleanup_streams(PT_Context_Internal *ctx)
     g_mactcp.discovery_udp.retry_at = TickCount();
     g_mactcp.message_udp.restart = 1;
     g_mactcp.message_udp.retry_at = TickCount();
-    udp_step(&g_mactcp.discovery_udp);
-    udp_step(&g_mactcp.message_udp);
+    udp_step(ctx, &g_mactcp.discovery_udp);
+    udp_step(ctx, &g_mactcp.message_udp);
 
     CLOG_INFO("Stream cleanup complete");
 }
 
 /* A stream that could not be recreated is tried again. */
-static void heal_tcp_pool(void)
+static void heal_tcp_pool(PT_Context_Internal *ctx)
 {
     int i;
 
@@ -726,6 +735,10 @@ static void heal_tcp_pool(void)
                                        TCP_BUF_SIZE, g_mactcp.tcp_upp,
                                        (Ptr)ts);
         if (!ts->stream) {
+            if (pt_warn_due(ctx, &ctx->pool_warned)) {
+                CLOG_WARN("Cannot reopen a TCP stream, error %d; will retry",
+                          (int)g_mactcp.create_err);
+            }
             g_mactcp.tcp_retry_at = TickCount() + RETRY_TICKS;
             return;
         }
@@ -810,13 +823,12 @@ static PT_Status mactcp_udp_listen(PT_Context_Internal *ctx,
                                    unsigned short port)
 {
     UDPStreamSlot *us;
-    (void)ctx;
 
     us = (port == PT_DISCOVERY_PORT) ?
          &g_mactcp.discovery_udp : &g_mactcp.message_udp;
 
     us->listening = 1;
-    udp_step(us);
+    udp_step(ctx, us);
     if (!us->stream) return PT_ERR_INIT;
     if (!us->reading) start_udp_reads(us);
     return PT_OK;
@@ -1353,9 +1365,9 @@ static int mactcp_next_event(PT_Context_Internal *ctx, PT_Event *out)
     int i;
 
     if (!g_mactcp.ev_started) {
-        udp_step(&g_mactcp.discovery_udp);
-        udp_step(&g_mactcp.message_udp);
-        heal_tcp_pool();
+        udp_step(ctx, &g_mactcp.discovery_udp);
+        udp_step(ctx, &g_mactcp.message_udp);
+        heal_tcp_pool(ctx);
         note_endings();
         mactcp_poll_udp(ctx);
         PT_ROUND_WINDOW();
