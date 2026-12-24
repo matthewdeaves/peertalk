@@ -1222,6 +1222,21 @@ UNDER_EACH_COOKIE(t_two_accepts)
 UNDER_EACH_COOKIE(t_accept_fails_late)
 UNDER_EACH_COOKIE(t_accept_never_fails)
 
+/* A flood of callers cannot hold PT_Poll: a few are taken each time, and
+   the rest at the next without another event. */
+static void t_accept_bounded(void)
+{
+    int i, taken;
+    start();
+    for (i = 0; i < 20; i++) fake_incoming(OTHER_IP + i);
+    poll_n(1);
+    taken = 20 - fake_listener_queued();
+    CHECK(taken > 0 && taken <= 4, "one poll takes a few callers");
+    poll_n(10);
+    CHECK(fake_listener_queued() == 0, "the others follow");
+    CHECK(g_conn == 7, "and every peer slot is filled");
+}
+
 /* OTAccept itself failing: the call is refused so the next one is not held
    back. */
 static void t_accept_refused_sync(void)
@@ -1694,6 +1709,7 @@ int main(int argc, char **argv)
         {"accept_never_fails_listener", t_accept_never_fails_listener},
         {"accept_never_fails_opaque", t_accept_never_fails_opaque},
         {"accept_refused_sync", t_accept_refused_sync},
+        {"accept_bounded", t_accept_bounded},
         {"events_at_bind", t_events_at_bind},
         {"rebind_fails", t_rebind_fails},
         {"abort_keeps_pool", t_abort_keeps_pool},

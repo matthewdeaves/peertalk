@@ -31,7 +31,7 @@ struct FakeEP {
     long          window;
     int           flow_blocked, godata_inline;
     int           pend;      /* T_CONNECT / T_DISCONNECT / T_ORDREL bits */
-    InetHost      listen_ip[8];
+    InetHost      listen_ip[24];
     int           nlisten;
     int           uderr, unbound;
 };

@@ -45,6 +45,7 @@
 /* ------------------------------------------------------------------ */
 
 #define OT_TCP_QLEN         4
+#define OT_ACCEPT_MAX       OT_TCP_QLEN     /* callers answered per poll */
 #define OT_MAX_ENDPOINTS    (PT_MAC_MAX_PEERS + 1)
 #define UDP_DRAIN_MAX       32      /* datagrams/errors per socket per poll */
 
@@ -1000,12 +1001,14 @@ static void heal_pool(const PT_Context_Internal *ctx)
     }
 }
 
-/* Take every connection waiting on the listener. */
+/* Answer the connections waiting on the listener.  A few each poll, so a
+   host that calls faster than we refuse cannot keep PT_Poll. */
 static void accept_listening(PT_Context_Internal *ctx)
 {
     int look_retries = 3; /* safety limit for kOTLookErr drain-retry */
+    int taken;
 
-    for (;;) {
+    for (taken = 0; taken < OT_ACCEPT_MAX; taken++) {
         TCall call;
         InetAddress remote_addr;
         OTResult res;
@@ -1059,6 +1062,10 @@ static void accept_listening(PT_Context_Internal *ctx)
         slot->accept_since = ctx->current_time;
         slot->accept_seq = call.sequence;
         finish_accept(ctx, slot);
+    }
+    /* there may be more, and OT does not say so again */
+    if (taken == OT_ACCEPT_MAX) {
+        OTAtomicSetBit((UInt8 *)&g_ot.listener_flags, EVT_BIT_LISTEN);
     }
 }
 
