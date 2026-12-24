@@ -8,7 +8,7 @@
 # cppcheck sees only src/ (the library), not tests/ or the demo apps, so:
 #  * every exported PT_* function looks "never used" (unusedFunction), and
 #  * public entry points only called by a sibling in the same .c (e.g.
-#    PT_Send from PT_Broadcast, PT_EnableDebugBroadcast) look TU-local
+#    PT_Send from PT_Broadcast, PT_StartDebugBroadcast) look TU-local
 #    (staticFunction).
 # They are the SDK's public interface (include/peertalk.h) and must stay
 # extern.  Two internal helpers -- pt_complete_connect / pt_drain_disconnect

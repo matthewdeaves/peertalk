@@ -99,12 +99,6 @@ static int error_paths(PT_Context *ctx)
           PT_Broadcast(NULL, MSG_CHAT, "test", 4) == PT_ERR_INVALID_ARG);
     check("PT_LocalAddress", here && here[0] != '\0');
     check("PT_LocalAddress(NULL)", nowhere && nowhere[0] == '\0');
-    check("PT_SendUDPBroadcast(NULL ctx)",
-          PT_SendUDPBroadcast(NULL, 7355, "test", 4) == PT_ERR_INVALID_ARG);
-    check("PT_SendUDPBroadcast(NULL data)",
-          PT_SendUDPBroadcast(ctx, 7355, NULL, 10) == PT_ERR_INVALID_ARG);
-    check("PT_SendUDPBroadcast(valid)",
-          PT_SendUDPBroadcast(ctx, 7355, "hello", 5) == PT_OK);
     CLOG_INFO("Error paths: %d/%d passed", g_passed, g_tried);
     return g_passed == g_tried;
 }

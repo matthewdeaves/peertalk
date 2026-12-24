@@ -86,7 +86,7 @@ static void on_broadcast_recv(PT_Peer *peer, const void *data,
                  safe_peer_name(peer), (int)(len < 64 ? len : 64),
                  msg, g_num_broadcast_recv);
     } else {
-        TEST_WARN("[BROADCAST] unexpected payload from %s (%lu bytes)",
+        TEST_FAIL("broadcast: unexpected payload from %s (%lu bytes)",
                   safe_peer_name(peer), (unsigned long)len);
     }
 }
@@ -102,6 +102,13 @@ static void on_error(PT_Peer *peer, PT_Status error, const char *desc,
 /* ------------------------------------------------------------------ */
 /* Main                                                                */
 /* ------------------------------------------------------------------ */
+
+static int multi_done(void)
+{
+    return g_expected_peers >= 1 && g_broadcast_sent &&
+           g_num_broadcast_recv >= g_expected_peers &&
+           g_num_disconnected >= g_expected_peers;
+}
 
 int main(int argc, char **argv)
 {
@@ -275,9 +282,7 @@ int main(int argc, char **argv)
     TEST_LOG("Disconnected: %d", g_num_disconnected);
     TEST_LOG("Broadcast sent: %s", g_broadcast_sent ? "yes" : "no");
 
-    passed = (g_expected_peers >= 1) &&
-             (g_num_broadcast_recv >= g_expected_peers) &&
-             g_broadcast_sent;
+    passed = test_verdict(multi_done());
 
     if (passed) {
         TEST_LOG("*** PASS ***");

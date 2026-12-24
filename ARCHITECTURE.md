@@ -176,7 +176,9 @@ graph LR
         t5["<b>test_multi</b><br/><i>2-4 peer broadcast</i>"]
         t6["<b>test_init_only</b><br/><i>Init + error paths</i>"]
         t7["<b>test_clog_minimal</b><br/><i>Logging only</i>"]
-        t8["<b>test_mesh</b><br/><i>Auto-mesh</i>"]
+        t8["<b>test_mesh</b><br/><i>Mesh stability</i>"]
+        t9["<b>net_node</b><br/><i>Auto-mesh, kill and restart</i>"]
+        t10["<b>test_seam</b><br/><i>Core logic, mock backend</i>"]
     end
 
     style t1 fill:#438dd5,stroke:#2e6295,color:#fff
@@ -187,6 +189,8 @@ graph LR
     style t6 fill:#438dd5,stroke:#2e6295,color:#fff
     style t7 fill:#438dd5,stroke:#2e6295,color:#fff
     style t8 fill:#438dd5,stroke:#2e6295,color:#fff
+    style t9 fill:#438dd5,stroke:#2e6295,color:#fff
+    style t10 fill:#438dd5,stroke:#2e6295,color:#fff
 ```
 
 ## Discovery and Connection Sequence

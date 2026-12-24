@@ -1,33 +1,8 @@
 # PeerTalk in detail
 
-What to know once your app is talking. The functions themselves are described in
+What to know once your app is talking. The functions, and the rules for calling
+them (timeouts, delivery, disconnecting, program identities), are in
 [`include/peertalk.h`](../include/peertalk.h).
-
-## Other PeerTalk programs on the network
-
-They are all found and joined unless each says which it is:
-`PT_SetAppID(ctx, "chess 2");` before `PT_StartDiscovery`. Programs with an
-identity meet only those with the same one, and are invisible to programs
-built with 1.14.1 or older. So set none if you must still meet your own earlier
-release. `include/peertalk.h` has the details.
-
-## Connections and messages
-
-- A peer that goes silent is disconnected after 8 s, or 20 s if only its
-  reliable link is silent and fast messages still arrive (a lossy Wi-Fi). Call
-  `PT_Poll` at least every few seconds, or the other side drops you.
-- Don't call `PT_Poll` from inside a callback.
-- `PT_Send` with `PT_RELIABLE` returning `PT_OK` means the message is delivered
-  or the peer is reported disconnected. The application does not retry or
-  acknowledge.
-- A new connection from an already connected peer (crossed dials, or a restart)
-  replaces the old one and is reported as `PT_OnDisconnected` (error) followed by
-  `PT_OnConnected`, because messages queued on the old one are lost.
-- `PT_Disconnect` returns at once. What was queued, then the goodbye, is sent
-  by later `PT_Poll` calls, for up to 8 s, so keep polling for a moment before
-  `PT_Shutdown`.
-- A peer that announced it was leaving (`PT_Shutdown` on its side) is reported
-  as `PT_QUIT`. Data still unread from it is lost.
 
 ## Memory on Classic Mac
 
@@ -47,9 +22,6 @@ estimates what it took. For 7 peers:
 With under about 250 KB free it also lowers the number of peers. The stack
 takes some memory of its own on top (Open Transport per endpoint).
 
-Allocate the memory your app must have before calling `PT_Init`, so that
-PeerTalk sizes itself from what is left.
-
 On MacTCP the UDP buffers are in the system heap. If the app quits while
 the driver still holds a UDP write (a few seconds are allowed for it), that
 stream and up to 24 KB are left behind until restart, not freed under it.
@@ -67,8 +39,21 @@ wait between two calls of `PT_Poll`; beyond that, or beyond 8 KB, they are lost.
 
 ## Upgrading to the release after 1.14.1
 
-Build every machine's program with the same release. Nothing is removed from
-the API and the wire format is that of 1.14, but a few results differ:
+Build every machine's program with the same release. The wire format is that
+of 1.14.
+
+`PT_SendUDPBroadcast` is removed, so the release needs a new version number that
+says the API changed. A program that used it can send through a socket of its
+own, or with `PT_Broadcast` to reach the other players.
+
+New:
+
+- `PT_SetAppID`. A program that does not call it behaves as before.
+- `PT_PeerIP` and `PT_LocalIP`, the addresses as numbers.
+- `PT_StartDebugBroadcast` and `PT_StopDebugBroadcast`. The old names,
+  `PT_EnableDebugBroadcast` and `PT_DisableDebugBroadcast`, still work.
+
+Results that differ:
 
 - `PT_Connect` on a connected peer returns `PT_OK` (was
   `PT_ERR_NOT_CONNECTED`).
@@ -86,7 +71,7 @@ the API and the wire format is that of 1.14, but a few results differ:
 - A peer that was never connected stays `PT_PEER_DISCOVERED` after a failed
   dial (was `PT_PEER_DISCONNECTED`).
 - A failed `PT_Init` sets the context pointer to `NULL`.
-- New: `PT_SetAppID`. A program that does not call it behaves as before.
+- `PT_Poll` called from inside a callback does nothing but log an error.
 - A message over 4096 bytes from the other end is refused: the link is
   dropped, or for one that arrives in chunks only the message is. And `PT_OnMessage` ignores types 254 and 255.
 

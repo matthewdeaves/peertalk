@@ -94,13 +94,28 @@ static void test_emit_log(int is_warn, const char *fmt, ...)
 #define TEST_LOG(fmt, ...)  test_emit_log(0, fmt, ##__VA_ARGS__)
 #define TEST_WARN(fmt, ...) test_emit_log(1, fmt, ##__VA_ARGS__)
 
+/* A check that failed.  Every verdict requires none: a test must not print
+   PASS after one of these. */
+#ifdef __GNUC__
+__attribute__((unused))   /* not every test program counts failures */
+#endif
+static int g_test_failures = 0;
+#define TEST_FAIL(fmt, ...) \
+    do { g_test_failures++; \
+         TEST_WARN("*** FAIL: " fmt " ***", ##__VA_ARGS__); } while (0)
+
+static __attribute__((unused)) int test_verdict(int passed)
+{
+    return passed && g_test_failures == 0;
+}
+
 /* Enable the UDP debug-broadcast log sink.  Call once, right after
    PT_Init, so subsequent TEST_LOG/TEST_WARN lines also stream to the
    host on port 7356.  Harmless if nobody is listening. */
 static __attribute__((unused)) void test_remote_log_enable(PT_Context *ctx)
 {
     g_test_log_ctx = ctx;
-    PT_EnableDebugBroadcast(ctx, 0);
+    PT_StartDebugBroadcast(ctx, 0);
 }
 
 /* ------------------------------------------------------------------ */

@@ -23,6 +23,7 @@
 #include <peertalk.h>
 
 #define MSG_HELLO 1
+#define APP_ID    "pt example"  /* as examples/chat.c, so the two meet */
 #define LINE_MAX  80
 
 static WindowPtr g_window;
@@ -173,6 +174,7 @@ static PT_Status start_network(PT_Context **ctx)
 
     if (status != PT_OK)
         return status;
+    PT_SetAppID(*ctx, APP_ID);
     PT_RegisterMessage(*ctx, MSG_HELLO, PT_RELIABLE);
     PT_OnConnected(*ctx, on_connected, *ctx);
     PT_OnMessage(*ctx, MSG_HELLO, on_hello, NULL);

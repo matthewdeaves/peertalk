@@ -62,11 +62,9 @@ Ignoring <address>: its wire version is 1, ours is 2; build every peer with the 
 
 ## Program identities
 
-A program that calls `PT_SetAppID` sees only programs with the same identity.
-One that does not call it, or was built with PeerTalk 1.14.1 or older, sees
-only others with none. So two machines with the right network, ports and
-versions still never meet if their identities differ. The log says so, once
-for each machine:
+Two machines with the right network, ports and versions still never meet if
+their identities differ (`PT_SetAppID` in `include/peertalk.h`). The log says
+so, once for each machine:
 
 ```
 Ignoring <address>: it runs another program (its identity is "chess1", ours is ""; see PT_SetAppID)
@@ -74,6 +72,6 @@ Ignoring <address>: it runs another program (its identity is "chess1", ours is "
 
 ## Connections that drop
 
-Call `PT_Poll` on every pass of the main loop. A peer that hears nothing for
-8 s gives up, and long work, a modal dialog or a held mouse button on a classic
-Mac can all take that long.
+Call `PT_Poll` on every pass of the main loop: a machine that stops is dropped
+by the others. Long work, a modal dialog or a held mouse button on a classic
+Mac can all stop it for long enough.

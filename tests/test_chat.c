@@ -62,7 +62,7 @@ static void send_chat_msg(void)
     TEST_LOG("[SEND] %lu bytes", (unsigned long)msg_len);
 
     if (PT_Send(g_ctx, g_peer, MSG_CHAT, buf, msg_len) != PT_OK) {
-        TEST_WARN("Send failed (%lu bytes)",
+        TEST_FAIL("send failed (%lu bytes)",
                   (unsigned long)msg_len);
     } else {
         g_msgs_sent++;
@@ -85,7 +85,7 @@ static void send_chat_msg(void)
     TEST_LOG("[SEND] %lu bytes", (unsigned long)msg_len);
 
     if (PT_Send(g_ctx, g_peer, MSG_CHAT, send_buf, msg_len) != PT_OK) {
-        TEST_WARN("Send failed (%lu bytes)",
+        TEST_FAIL("send failed (%lu bytes)",
                   (unsigned long)msg_len);
     } else {
         g_msgs_sent++;
@@ -236,8 +236,8 @@ int main(int argc, char **argv)
     TEST_LOG("Sent: %d, Received: %d", g_msgs_sent, g_msgs_received);
     TEST_LOG("Integrity: %s", g_integrity_ok ? "ok" : "CORRUPT");
 
-    passed = g_integrity_ok && (g_msgs_sent > 0) &&
-             (g_msgs_received >= 1);
+    passed = test_verdict(g_integrity_ok && (g_msgs_sent > 0) &&
+                          (g_msgs_received >= 1));
 
     if (passed) {
         TEST_LOG("*** PASS ***");

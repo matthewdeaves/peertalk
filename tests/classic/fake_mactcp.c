@@ -6,6 +6,7 @@
 #include <MacTCP.h>
 #include "fake.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -29,7 +30,7 @@ typedef struct {
     unsigned char tx[TXCAP];
     size_t        txlen, seen;
     TCPiopb      *close_pb;
-    int           closed, aborts, peer_closed, fin;
+    int           closed, aborts, peer_closed, fin, fail_send;
     long          window;
 } Stream;
 
@@ -47,6 +48,22 @@ typedef struct {
     Dgram    held[NREAD];
     int      holding[NREAD];
 } UStream;
+
+/* Note a request the real driver would not take as meant. */
+static void require(int ok, const char *what)
+{
+    if (ok) return;
+    if (!fake_bad_request++) printf("  bad request: %s\n", what);
+}
+
+#define REQUIRE(c) require((c) != 0, #c)
+/* "abort the connection if not acknowledged within this long" */
+#define ULP_ABORTS(f) ((f).ulpTimeoutValue > 0 && (f).ulpTimeoutAction == 1 && \
+                       (unsigned char)(f).validityFlags == 0xC0)
+
+static int s_udp_releases;
+static unsigned char s_last[1500];
+static size_t s_last_len;
 
 static void udpw_complete(void);
 static int udp_pending_on(StreamPtr stream);
@@ -98,11 +115,16 @@ static void pump_sends(Stream *s)
     while (s->nsend > 0 && !s->dead) {
         TCPiopb *pb = s->send_pb[0];
         const wdsEntry *w = (const wdsEntry *)(const void *)pb->csParam.send.wdsPtr;
-        if (s->window >= 0 && (long)w->length > s->window) return;
-        if (s->window >= 0) s->window -= w->length;
-        memcpy(s->tx + s->txlen, w->ptr, w->length);
-        s->txlen += w->length;
-        pb->ioResult = noErr;
+        if (s->fail_send) {
+            s->fail_send = 0;
+            pb->ioResult = -1;
+        } else {
+            if (s->window >= 0 && (long)w->length > s->window) return;
+            if (s->window >= 0) s->window -= w->length;
+            memcpy(s->tx + s->txlen, w->ptr, w->length);
+            s->txlen += w->length;
+            pb->ioResult = noErr;
+        }
         s->nsend--;
         memmove(s->send_pb, s->send_pb + 1, sizeof(s->send_pb[0]) * (size_t)s->nsend);
     }
@@ -134,15 +156,144 @@ static void udp_complete(UStream *u)
     }
 }
 
+static OSErr udp_create(UDPiopb *ub)
+{
+    int i;
+
+    /* "at least 2N + 256 bytes", N the largest datagram */
+    if (ub->csParam.create.rcvBuffLen < 2 * 1404 + 256)
+        fake_udp_misuse++;
+    /* no code in the application may be called at interrupt time,
+       and nothing it frees written, if the stream outlives it */
+    if (!fake_no_sys_heap &&
+        (ub->csParam.create.notifyProc ||
+         !fake_in_sys_heap(ub->csParam.create.rcvBuff,
+                           ub->csParam.create.rcvBuffLen)))
+        fake_udp_misuse++;
+    if (fake_fail_udp && !--fake_fail_udp)
+        return ub->ioResult = -1;
+    if (fake_fail_create && !--fake_fail_create)
+        return ub->ioResult = -1;
+    for (i = 0; i < 4; i++) {
+        if (s_udp[i].used) continue;
+        memset(&s_udp[i], 0, sizeof(s_udp[i]));
+        s_udp[i].used = 1;
+        s_udp[i].port = ub->csParam.create.localPort;
+        ub->udpStream = (StreamPtr)i + 1;
+        return noErr;
+    }
+    return ub->ioResult = -1;
+}
+
+static OSErr udp_read(UDPiopb *ub, UStream *u)
+{
+    int i;
+
+    for (i = 0; i < u->nread; i++)
+        if (u->read_pb[i] == ub) fake_udp_misuse++; /* queued */
+    if (u->nread == NREAD) return ub->ioResult = -1;
+    if (!fake_no_sys_heap && !fake_in_sys_heap(ub, sizeof(*ub)))
+        fake_udp_misuse++;
+    u->read_pb[u->nread++] = ub;
+    ub->ioResult = inProgress;
+    if (!fake_udp_late) udp_complete(u);
+    return ub->ioResult == inProgress ? noErr : ub->ioResult;
+}
+
+static OSErr udp_control(UDPiopb *ub, int code)
+{
+    UStream *u = ub->udpStream ? &s_udp[ub->udpStream - 1] : NULL;
+    int i;
+
+    ub->ioResult = noErr;
+    if (code == UDPCreate) return udp_create(ub);
+    if (code == UDPBfrReturn) {
+        /* only a buffer this stream is holding may come back */
+        for (i = 0; i < NREAD; i++)
+            if (u->holding[i] &&
+                ub->csParam.receive.rcvBuff == (Ptr)u->held[i].d) break;
+        if (i == NREAD) fake_udp_misuse++;
+        else u->holding[i] = 0;
+    }
+    if (code == UDPRelease) s_udp_releases++;
+    if (code == UDPRead) {
+        return udp_read(ub, u);
+    } else if (code == UDPRelease) {
+        for (i = 0; i < u->nread; i++)
+            u->read_pb[i]->ioResult = connectionTerminated;
+        u->nread = 0;
+        u->used = 0;
+    }
+    return ub->ioResult == inProgress ? noErr : ub->ioResult;
+}
+
+static OSErr tcp_create(TCPiopb *pb)
+{
+    int i;
+
+    if (fake_fail_create && !--fake_fail_create) return pb->ioResult = -1;
+    if (!pb->csParam.create.rcvBuff ||
+        pb->csParam.create.rcvBuffLen < 4096) return pb->ioResult = -1;
+    for (i = 0; i < NSTREAM; i++) {
+        if (s_tcp[i].used) continue;
+        memset(&s_tcp[i], 0, sizeof(s_tcp[i]));
+        s_tcp[i].used = 1;
+        s_tcp[i].window = -1;
+        s_tcp[i].notify = pb->csParam.create.notifyProc;
+        s_tcp[i].user = pb->csParam.create.userDataPtr;
+        pb->tcpStream = (StreamPtr)i + 1;
+        return noErr;
+    }
+    return pb->ioResult = -1;
+}
+
+static void tcp_open(Stream *s, TCPiopb *pb, int code)
+{
+    require(!s->connected && !s->open_pb, "open on a stream in use");
+    if (code == TCPActiveOpen) {
+        REQUIRE(pb->csParam.open.remotePort == 7354);
+        REQUIRE(pb->csParam.open.commandTimeoutValue > 0);
+        REQUIRE(ULP_ABORTS(pb->csParam.open));
+    } else {
+        REQUIRE(pb->csParam.open.localPort == 7354);
+    }
+    s->open_pb = pb;
+    s->connected = s->dead = 0;
+    s->rxlen = s->txlen = s->seen = 0;
+    s->closed = s->aborts = s->peer_closed = s->fin = 0;
+    s->window = -1;
+    s->remote = pb->csParam.open.remoteHost;
+    pb->ioResult = inProgress;
+}
+
+static OSErr tcp_rcv(Stream *s, TCPiopb *pb)
+{
+    size_t n = pb->csParam.receive.rcvBuffLen;
+    REQUIRE(n > 0);
+    REQUIRE(pb->csParam.receive.commandTimeoutValue > 0);
+    if (s->rxlen == 0) {
+        if (!pb->csParam.receive.commandTimeoutValue) fake_blocked++;
+        pb->csParam.receive.rcvBuffLen = 0;
+        return pb->ioResult = commandTimeout;
+    }
+    if (n > s->rxlen) n = s->rxlen;
+    memcpy(pb->csParam.receive.rcvBuff, s->rx, n);
+    memmove(s->rx, s->rx + n, s->rxlen - n);
+    s->rxlen -= n;
+    pb->csParam.receive.rcvBuffLen = (unsigned short)n;
+    closing_notice(s);
+    return pb->ioResult;
+}
+
 static OSErr control(void *p, int async)
 {
     TCPiopb *pb = (TCPiopb *)p;
     UDPiopb *ub = (UDPiopb *)p;
     int code = pb->csCode;
     Stream *s = NULL;
-    int i;
 
     /* The three PB layouts share their leading fields. */
+    require(pb->ioCRefNum == -49, "the driver's reference number");
     if (code == ipctlGetAddr) {
         GetAddrParamBlock *g = (GetAddrParamBlock *)p;
         if (fake_fail_init == 2) return g->ioResult = -1;
@@ -151,87 +302,20 @@ static OSErr control(void *p, int async)
         return noErr;
     }
     if (code == UDPRelease && udp_pending_on(ub->udpStream)) fake_udp_misuse++;
-    if (code >= UDPCreate && code <= UDPRelease) {
-        UStream *u = ub->udpStream ? &s_udp[ub->udpStream - 1] : NULL;
-        ub->ioResult = noErr;
-        if (code == UDPCreate) {
-            /* "at least 2N + 256 bytes", N the largest datagram */
-            if (ub->csParam.create.rcvBuffLen < 2 * 1404 + 256)
-                fake_udp_misuse++;
-            /* no code in the application may be called at interrupt time,
-               and nothing it frees written, if the stream outlives it */
-            if (!fake_no_sys_heap &&
-                (ub->csParam.create.notifyProc ||
-                 !fake_in_sys_heap(ub->csParam.create.rcvBuff,
-                                   ub->csParam.create.rcvBuffLen)))
-                fake_udp_misuse++;
-            if (fake_fail_udp && !--fake_fail_udp)
-                return ub->ioResult = -1;
-            if (fake_fail_create && !--fake_fail_create)
-                return ub->ioResult = -1;
-            for (i = 0; i < 4; i++) {
-                if (s_udp[i].used) continue;
-                memset(&s_udp[i], 0, sizeof(s_udp[i]));
-                s_udp[i].used = 1;
-                s_udp[i].port = ub->csParam.create.localPort;
-                ub->udpStream = (StreamPtr)i + 1;
-                return noErr;
-            }
-            return ub->ioResult = -1;
-        }
-        if (code == UDPBfrReturn) {
-            /* only a buffer this stream is holding may come back */
-            for (i = 0; i < NREAD; i++)
-                if (u->holding[i] &&
-                    ub->csParam.receive.rcvBuff == (Ptr)u->held[i].d) break;
-            if (i == NREAD) fake_udp_misuse++;
-            else u->holding[i] = 0;
-        }
-        if (code == UDPRead) {
-            for (i = 0; i < u->nread; i++)
-                if (u->read_pb[i] == ub) fake_udp_misuse++; /* queued */
-            if (u->nread == NREAD) return ub->ioResult = -1;
-            if (!fake_no_sys_heap && !fake_in_sys_heap(ub, sizeof(*ub)))
-                fake_udp_misuse++;
-            u->read_pb[u->nread++] = ub;
-            ub->ioResult = inProgress;
-            if (!fake_udp_late) udp_complete(u);
-        } else if (code == UDPRelease) {
-            for (i = 0; i < u->nread; i++)
-                u->read_pb[i]->ioResult = connectionTerminated;
-            u->nread = 0;
-            u->used = 0;
-        }
-        return ub->ioResult == inProgress ? noErr : ub->ioResult;
-    }
+    if (code >= UDPCreate && code <= UDPRelease) return udp_control(ub, code);
 
     if (code != TCPCreate) s = &s_tcp[pb->tcpStream - 1];
     pb->ioResult = noErr;
     switch (code) {
     case TCPCreate:
-        if (fake_fail_create && !--fake_fail_create) return pb->ioResult = -1;
-        for (i = 0; i < NSTREAM; i++) {
-            if (s_tcp[i].used) continue;
-            memset(&s_tcp[i], 0, sizeof(s_tcp[i]));
-            s_tcp[i].used = 1;
-            s_tcp[i].window = -1;
-            s_tcp[i].notify = pb->csParam.create.notifyProc;
-            s_tcp[i].user = pb->csParam.create.userDataPtr;
-            pb->tcpStream = (StreamPtr)i + 1;
-            return noErr;
-        }
-        return pb->ioResult = -1;
+        return tcp_create(pb);
     case TCPPassiveOpen:
     case TCPActiveOpen:
-        s->open_pb = pb;
-        s->connected = s->dead = 0;
-        s->rxlen = s->txlen = s->seen = 0;
-        s->closed = s->aborts = s->peer_closed = s->fin = 0;
-        s->window = -1;
-        s->remote = pb->csParam.open.remoteHost;
-        pb->ioResult = inProgress;
+        tcp_open(s, pb, code);
         break;
     case TCPSend:
+        REQUIRE(ULP_ABORTS(pb->csParam.send));
+        REQUIRE(pb->csParam.send.pushFlag);
         if (!s->connected || s->closed) return pb->ioResult = connectionClosing;
         if (s->nsend >= NSEND) return pb->ioResult = -1;
         pb->ioResult = inProgress;
@@ -244,6 +328,8 @@ static OSErr control(void *p, int async)
         }
         break;
     case TCPClose:
+        REQUIRE(ULP_ABORTS(pb->csParam.close));
+        require(!s->closed, "a second TCPClose");
         if (!s->connected) return pb->ioResult = connectionClosing;
         if (!async) fake_blocked++;
         s->closed = 1;
@@ -251,21 +337,8 @@ static OSErr control(void *p, int async)
         s->close_pb = pb;
         pump_sends(s);
         break;
-    case TCPRcv: {
-        size_t n = pb->csParam.receive.rcvBuffLen;
-        if (s->rxlen == 0) {
-            if (!pb->csParam.receive.commandTimeoutValue) fake_blocked++;
-            pb->csParam.receive.rcvBuffLen = 0;
-            return pb->ioResult = commandTimeout;
-        }
-        if (n > s->rxlen) n = s->rxlen;
-        memcpy(pb->csParam.receive.rcvBuff, s->rx, n);
-        memmove(s->rx, s->rx + n, s->rxlen - n);
-        s->rxlen -= n;
-        pb->csParam.receive.rcvBuffLen = (unsigned short)n;
-        closing_notice(s);
-        break;
-    }
+    case TCPRcv:
+        return tcp_rcv(s, pb);
     case TCPStatus:
         pb->csParam.status.amtUnreadData =
             (unsigned short)(s->rxlen > 65535 ? 65535 : s->rxlen);
@@ -293,7 +366,7 @@ static OSErr control(void *p, int async)
 
 OSErr PBOpenSync(ParamBlockRec *pb)
 {
-    if (fake_fail_init == 1) return -1;
+    if (fake_fail_init == 1 || !pb->ioParam.ioNamePtr) return -1;
     pb->ioParam.ioRefNum = -49;
     return noErr;
 }
@@ -348,12 +421,26 @@ static int udp_pending_on(StreamPtr stream)
     return 0;
 }
 
+static void require_write(const UDPiopb *pb)
+{
+    require(pb->ioCRefNum == -49, "the driver's reference number");
+    require(pb->udpStream > 0 && pb->udpStream <= 4 &&
+            s_udp[pb->udpStream - 1].used, "write on a released stream");
+    REQUIRE(pb->csParam.send.checkSum == 1);
+    REQUIRE(pb->csParam.send.remotePort != 0);
+}
+
 static OSErr udp_write(UDPiopb *pb, int async)
 {
     wdsEntry *w = (wdsEntry *)pb->csParam.send.wdsPtr;
     int i;
 
     fake_tick_hook = udp_tick;
+    require_write(pb);
+    if (w->length <= sizeof(s_last)) {
+        memcpy(s_last, w->ptr, w->length);
+        s_last_len = w->length;
+    }
     if (!async) {
         if (s_udp_stall) fake_blocked++;
         udp_done(pb);
@@ -377,6 +464,24 @@ static OSErr udp_write(UDPiopb *pb, int async)
 }
 
 void fake_udp_stall(int on) { s_udp_stall = on; }
+void fake_fail_send(int c) { s_tcp[c].fail_send = 1; }
+int fake_udp_releases(void) { return s_udp_releases; }
+
+size_t fake_udp_last(unsigned char *out, size_t cap)
+{
+    size_t n = s_last_len < cap ? s_last_len : cap;
+    memcpy(out, s_last, n);
+    return n;
+}
+
+int fake_listening(void)
+{
+    int i, n = 0;
+    for (i = 0; i < NSTREAM; i++)
+        n += s_tcp[i].used && s_tcp[i].open_pb &&
+             s_tcp[i].open_pb->csCode == TCPPassiveOpen;
+    return n;
+}
 void fake_udp_stall_for(unsigned long ticks)
 {
     s_udp_stall = 1;

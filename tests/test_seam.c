@@ -79,6 +79,7 @@ static int                 g_discovered;          /* on_peer_discovered count */
 static int                 g_lost;                /* on_peer_lost count */
 static int                 g_udp_broadcasts;      /* mock udp_broadcast calls */
 static size_t              g_udp_last_len;        /* len of the last one */
+static char                g_udp_last[256];       /* and its first bytes */
 static PT_Status           g_last_error;
 static PT_DisconnectReason g_last_reason;
 static unsigned char       g_last_msg[64];
@@ -118,6 +119,15 @@ static void on_msg(PT_Peer *peer, const void *data, size_t len, void *ud)
         memcpy(g_last_msg, data, len);
     }
     rec_order('M');
+}
+
+static int g_log_hits;
+static const char *g_log_want;
+
+static void count_log(const char *msg, int len, void *ud)
+{
+    (void)len; (void)ud;
+    if (strstr(msg, g_log_want)) g_log_hits++;
 }
 
 static void on_err(PT_Peer *peer, PT_Status error, const char *desc, void *ud)
@@ -392,7 +402,13 @@ static int mock_next_event(PT_Context_Internal *ctx, PT_Event *out)
 
 static PT_Status mock_udp_broadcast(PT_Context_Internal *c, unsigned short p,
                                     const void *d, size_t l)
-{ (void)c; (void)p; (void)d; g_udp_broadcasts++; g_udp_last_len = l; return PT_OK; }
+{
+    (void)c; (void)p;
+    memcpy(g_udp_last, d, l < sizeof(g_udp_last) ? l : sizeof(g_udp_last));
+    g_udp_broadcasts++;
+    g_udp_last_len = l;
+    return PT_OK;
+}
 
 static PT_Status mock_udp_send(PT_Context_Internal *c,
                                const PT_Peer_Internal *pe,
@@ -1142,12 +1158,11 @@ static void null_context_callbacks(void)
     PT_OnMessage(NULL, MSG_TYPE, NULL, NULL);
     PT_OnError(NULL, NULL, NULL);
     PT_EnableAutoMesh(NULL, 1);
-    PT_DisableDebugBroadcast(NULL);
+    PT_DisableDebugBroadcast(NULL);    /* the 1.14 name */
     PT_DebugSend(NULL, "x", 1);
     CHECK(PT_EnableDebugBroadcast(NULL, 0) == PT_ERR_INVALID_ARG &&
-          PT_SetName(NULL, "x") == PT_ERR_INVALID_ARG &&
-          PT_SendUDPBroadcast(NULL, 1, "x", 1) == PT_ERR_INVALID_ARG,
-          "setters and senders say so");
+          PT_SetName(NULL, "x") == PT_ERR_INVALID_ARG,
+          "setters say so");
     CHECK(PT_GetPeerCount(NULL) == 0 && !PT_GetPeer(NULL, 0) &&
           PT_GetPeerRank(NULL, NULL) == -1 &&
           PT_LocalAddress(NULL)[0] == '\0', "getters give nothing");
@@ -1159,6 +1174,7 @@ static void test_accessors(void)
     PT_Context *pub = (PT_Context *)g_ctx;
     PT_Peer_Internal *p, *q;
     char longer[PT_NAME_MAX + 2], name[PT_NAME_MAX + 1];
+    unsigned long now_local;
 
     printf("[accessors]\n");
     null_context_callbacks();
@@ -1181,8 +1197,20 @@ static void test_accessors(void)
     CHECK(PT_SetName(pub, longer) == PT_ERR_INVALID_ARG &&
           PT_SetName(pub, NULL) == PT_ERR_INVALID_ARG &&
           strcmp(g_ctx->name, name) == 0, "a bad name changes nothing");
-    CHECK(PT_SendUDPBroadcast(pub, 1, NULL, 1) == PT_ERR_INVALID_ARG,
-          "no data to broadcast");
+
+    p->ip_addr = htonl(0x0A0102FEUL);
+    pt_format_ip(p->ip_addr, p->addr_str);
+    CHECK(PT_PeerIP((PT_Peer *)p) == 0x0A0102FEUL &&
+          strcmp(PT_PeerAddress((PT_Peer *)p), "10.1.2.254") == 0,
+          "a peer's address as a number, first part highest");
+    now_local = g_ctx->local_ip;
+    g_ctx->local_ip = htonl(0xC0000207UL);
+    CHECK(PT_LocalIP(pub) == 0xC0000207UL &&
+          strcmp(PT_LocalAddress(pub), "192.0.2.7") == 0, "and this one's");
+    g_ctx->local_ip = 0;
+    CHECK(PT_LocalIP(pub) == 0 && PT_LocalIP(NULL) == 0 &&
+          PT_PeerIP(NULL) == 0, "0 when there is none");
+    g_ctx->local_ip = now_local;
 
     /* only links count towards a rank */
     p->ip_addr = 0x0A000005UL;
@@ -2494,6 +2522,93 @@ static void test_stall_keeps_message(void)
     reset_all_peers();
 }
 
+static void on_msg_polls(PT_Peer *peer, const void *data, size_t len,
+                         void *ud)
+{
+    on_msg(peer, data, len, ud);
+    PT_Poll((PT_Context *)g_ctx);
+}
+
+static void on_disc_polls(PT_Peer *peer, PT_DisconnectReason reason, void *ud)
+{
+    on_disc(peer, reason, ud);
+    PT_Poll((PT_Context *)g_ctx);
+}
+
+/* PT_Poll from inside a callback does nothing: no message is delivered
+   twice and no event is taken early. */
+static void test_nested_poll_refused(void)
+{
+    PT_Context *pub = (PT_Context *)g_ctx;
+    PT_PlatformOps *saved;
+    PT_Peer_Internal *p;
+    int i;
+
+    printf("[nested_poll_refused]\n");
+    saved = install_mock_ops();
+    reset_all_peers();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    reset_recorders();
+    g_script_n = g_script_cursor = 0;
+    for (i = 0; i < 2; i++) {
+        g_script[g_script_n].type = PT_EVT_DATA;
+        g_script[g_script_n].peer = p;
+        g_script[g_script_n].bytes = MSG_HI;
+        g_script[g_script_n].len = sizeof(MSG_HI);
+        g_script_n++;
+    }
+    g_ctx->nest_warned = 0;
+    g_log_want = "PT_Poll called from inside a callback";
+    g_log_hits = 0;
+    clog_set_network_sink(count_log, NULL);
+    PT_OnMessage(pub, MSG_TYPE, on_msg_polls, NULL);
+    PT_Poll(pub);
+    PT_OnMessage(pub, MSG_TYPE, on_msg, NULL);
+    CHECK(g_messages == 2, "two messages, each once");
+    CHECK(g_log_hits == 1, "and one line saying why");
+
+    PT_OnDisconnected(pub, on_disc_polls, NULL);
+    g_script_n = g_script_cursor = 0;
+    g_script[0].type = PT_EVT_DATA;
+    g_script[0].peer = p;
+    g_script[0].bytes = MSG_HI;
+    g_script[0].len = sizeof(MSG_HI);
+    g_script_n = 1;
+    PT_Disconnect(pub, (PT_Peer *)p);
+    PT_OnDisconnected(pub, on_disc, NULL);
+    CHECK(g_script_cursor == 0, "nor inside PT_Disconnect");
+    clog_set_network_sink(NULL, NULL);
+
+    g_script_n = g_script_cursor = 0;
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+/* A peer that connected before it was announced has no name: log lines give
+   its address. */
+static void test_log_names_unannounced_peer(void)
+{
+    PT_PlatformOps *saved;
+    PT_Peer_Internal *p;
+
+    printf("[log_names_unannounced_peer]\n");
+    saved = install_mock_ops();
+    reset_all_peers();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    p->name[0] = '\0';
+    strcpy(p->addr_str, "10.0.0.9");
+    p->last_tcp_activity = p->last_udp = 1000;
+    g_ctx->current_time = 1000 + PT_TCP_TIMEOUT + 1;
+    g_log_want = "TCP timeout for 10.0.0.9";
+    g_log_hits = 0;
+    clog_set_network_sink(count_log, NULL);
+    pt_check_peer_timeouts(g_ctx);
+    clog_set_network_sink(NULL, NULL);
+    CHECK(g_log_hits == 1, "the timeout names the address");
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
 /* Discovery is often stopped once a game starts, so nobody has been heard
    from for minutes: a dropped peer still gets redialled. */
 static void test_redial_after_quiet_discovery(void)
@@ -3165,7 +3280,7 @@ static void test_debug_prefix_follows_address(void)
     printf("[debug_prefix_follows_address]\n");
     reset_all_peers();
     g_ctx->local_ip = inet_addr("203.0.113.9");
-    PT_EnableDebugBroadcast((PT_Context *)g_ctx, 0);
+    PT_StartDebugBroadcast((PT_Context *)g_ctx, 0);
     pt_discovery_broadcast(g_ctx);
     CHECK(!strstr(g_ctx->debug_prefix, "203.0.113.9"), "new address in it");
     g_ctx->local_ip = saved;
@@ -4403,7 +4518,7 @@ static void test_shutdown_log_sink(PT_Context *pub)
     ops.tcp_disconnect = mock_tcp_disconnect;
     ops.tcp_read       = mock_tcp_read;
     g_ctx->platform_ops = &ops;
-    PT_EnableDebugBroadcast(pub, 0);
+    PT_StartDebugBroadcast(pub, 0);
     g_sink_ctx = pub;
     g_is_shut = g_sends_after_shutdown = 0;
     clog_set_network_sink(debug_sink, NULL);
@@ -4544,15 +4659,6 @@ static void pick_ports(void)
 /* ------------------------------------------------------------------ */
 /* What is reported, when, and how often                               */
 /* ------------------------------------------------------------------ */
-
-static int g_log_hits;
-static const char *g_log_want;
-
-static void count_log(const char *msg, int len, void *ud)
-{
-    (void)len; (void)ud;
-    if (strstr(msg, g_log_want)) g_log_hits++;
-}
 
 /* Nothing that arrives before PT_StartDiscovery is reported. */
 static void test_nothing_before_start(void)
@@ -4951,7 +5057,220 @@ static void test_chunk_reports_limited(void)
     reset_all_peers();
 }
 
+/* ------------------------------------------------------------------ */
+/* What could be deleted from pt_core.c with every other test green     */
+/* ------------------------------------------------------------------ */
+
+/* Runs first: the packet is still the one PT_Init built. */
+static void test_announces_own_name(void)
+{
+    printf("[announces_own_name]\n");
+    CHECK(strcmp((const char *)g_ctx->discovery_pkt + PT_DISCOVERY_HEADER,
+                 "seam-test") == 0, "the announcement carries our name");
+}
+
+static void note_conn(PT_Peer *peer, void *ud)
+{ (void)peer; rec_order(*(char *)ud); }
+static void note_disc(PT_Peer *peer, PT_DisconnectReason r, void *ud)
+{ (void)peer; (void)r; rec_order(*(char *)ud); }
+static void note_msg(PT_Peer *peer, const void *d, size_t n, void *ud)
+{ (void)peer; (void)d; (void)n; rec_order(*(char *)ud); }
+static void note_err(PT_Peer *peer, PT_Status e, const char *d, void *ud)
+{ (void)peer; (void)e; (void)d; rec_order(*(char *)ud); }
+
+static void test_callback_user_data(void)
+{
+    static char tag[] = "CXMEFL";
+    PT_Context *pub = (PT_Context *)g_ctx;
+    PT_PlatformOps *saved = install_mock_ops();
+    unsigned char pkt[PT_DISCOVERY_MAX];
+    size_t len;
+    PT_Peer_Internal *p;
+
+    printf("[callback_user_data]\n");
+    reset_all_peers();
+    reset_recorders();
+    PT_OnConnected(pub, note_conn, tag);
+    PT_OnDisconnected(pub, note_disc, tag + 1);
+    PT_OnMessage(pub, MSG_TYPE, note_msg, tag + 2);
+    PT_OnError(pub, note_err, tag + 3);
+    PT_OnPeerDiscovered(pub, note_conn, tag + 4);
+    PT_OnPeerLost(pub, note_conn, tag + 5);
+
+    g_ctx->local_ip = 0x0A000001UL;
+    len = build_discovery(pkt, PT_WIRE_VERSION, PT_DISCOVERY_FLAG_ANNOUNCE,
+                          "Bob");
+    heard(pkt, len, 0x0A000009UL);
+    p = pt_find_peer_by_ip(g_ctx, 0x0A000009UL);
+    CHECK(p != NULL, "peer found");
+    if (p) {
+        pt_complete_connect(g_ctx, p, 1);
+        stage_bytes(p, MSG_HI, sizeof(MSG_HI));
+        pt_messaging_process_tcp_data(g_ctx, p);
+        pt_fire_error(g_ctx, p, PT_ERR_SEND_FAILED, "x");
+        pt_remove_peer(g_ctx, p);   /* still connected: it hears of that */
+    }
+    CHECK(strcmp(g_order, "FCMEXL") == 0,
+          "each callback gets the pointer it was registered with");
+
+    PT_OnConnected(pub, on_conn, NULL);
+    PT_OnDisconnected(pub, on_disc, NULL);
+    PT_OnMessage(pub, MSG_TYPE, on_msg, NULL);
+    PT_OnError(pub, on_err, NULL);
+    PT_OnPeerDiscovered(pub, on_disc_found, NULL);
+    PT_OnPeerLost(pub, on_lost, NULL);
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+static void test_debug_datagram(void)
+{
+    PT_Context *pub = (PT_Context *)g_ctx;
+    PT_PlatformOps *saved = install_mock_ops();
+    const char *want = "[seam-test@10.0.0.1] hello\n";
+
+    printf("[debug_datagram]\n");
+    reset_recorders();
+    g_ctx->local_ip = htonl(0x0A000001UL);
+    PT_StartDebugBroadcast(pub, 7356);
+    PT_DebugSend(pub, "hello", 5);
+    CHECK(g_udp_last_len == strlen(want) &&
+          memcmp(g_udp_last, want, strlen(want)) == 0,
+          "who we are, the message, a newline");
+    PT_SetName(pub, "Ann");
+    PT_DebugSend(pub, "hello", 5);
+    CHECK(memcmp(g_udp_last, "[Ann@", 5) == 0, "a new name shows at once");
+    PT_SetName(pub, "seam-test");
+    PT_StopDebugBroadcast(pub);
+    reset_recorders();
+    PT_DebugSend(pub, "hello", 5);
+    CHECK(g_udp_broadcasts == 0, "nothing once stopped");
+    g_ctx->platform_ops = saved;
+}
+
+static void test_quit_says_goodbye(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Peer_Internal *p;
+
+    printf("[quit_says_goodbye]\n");
+    reset_all_peers();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    reset_recorders();
+    PT_DisconnectAll((PT_Context *)g_ctx);
+    CHECK(memcmp(g_tcp_last_frame, GOODBYE, sizeof(GOODBYE)) == 0,
+          "the peer is told we quit");
+    CHECK(p->held == 1, "and auto-mesh leaves it alone");
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+/* Their call arrives while a dial of ours cannot be kept. */
+static void call_while_dialling(unsigned long ours, unsigned long age)
+{
+    PT_PlatformPeer incoming;
+    PT_Peer_Internal *p;
+
+    reset_all_peers();
+    g_ctx->current_time = 100000UL;
+    p = fresh_peer(PT_PEER_DISCOVERED);
+    p->ip_addr = 0x0A000005UL;
+    p->connect_start = g_ctx->current_time - age;
+    p->platform_peer.tcp_fd = 77;
+    g_ctx->local_ip = ours;
+    reset_recorders();
+    memset(&incoming, 0, sizeof(incoming));
+    incoming.tcp_fd = 42;
+    incoming_from(p->ip_addr, &incoming);
+    CHECK(g_disconnect_calls == 1, "our dial's transport is released");
+    CHECK(p->platform_peer.tcp_fd == 42, "theirs is taken");
+}
+
+static void test_dial_given_up_is_released(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+
+    printf("[dial_given_up_is_released]\n");
+    call_while_dialling(0x0A000005UL, 0);              /* same machine */
+    call_while_dialling(0x0A000001UL, PT_DIAL_STUCK);  /* ours is stuck */
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+static void test_new_link_restarts_timers(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_PlatformPeer incoming;
+    PT_Peer_Internal *p;
+
+    printf("[new_link_restarts_timers]\n");
+    reset_all_peers();
+    g_ctx->current_time = 100000UL;
+    p = fresh_peer(PT_PEER_DISCOVERED);
+    p->last_tcp_activity = 1;       /* from a link long gone */
+    p->last_tcp_send = 1;
+    reset_recorders();
+    pt_complete_connect(g_ctx, p, 1);
+    pt_check_peer_timeouts(g_ctx);
+    CHECK(g_disconnected == 0 && g_tcp_sends == 0,
+          "no timeout or keepalive is due on a link just dialled");
+
+    reset_all_peers();
+    memset(&incoming, 0, sizeof(incoming));
+    incoming.tcp_fd = 42;
+    g_ctx->local_ip = 0x0A000001UL;
+    p = incoming_from(htonl(0x0A000009UL), &incoming);
+    CHECK(p && strcmp(PT_PeerAddress((PT_Peer *)p), "10.0.0.9") == 0,
+          "a caller never heard from has an address");
+    reset_recorders();
+    pt_check_peer_timeouts(g_ctx);
+    CHECK(g_disconnected == 0 && g_tcp_sends == 0, "nor on one just taken");
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+static void test_dial_timeout_says_so(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Peer_Internal *p;
+
+    printf("[dial_timeout_says_so]\n");
+    reset_all_peers();
+    p = fresh_peer(PT_PEER_DISCOVERED);
+    reset_recorders();
+    g_ctx->current_time = p->connect_start + PT_CONNECT_TIMEOUT;
+    pt_check_peer_timeouts(g_ctx);
+    CHECK(g_errors == 1 && strcmp(g_last_desc, "Connection timed out") == 0,
+          "the app is told it timed out");
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+static void test_stop_discovery_is_quiet(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+
+    printf("[stop_discovery_is_quiet]\n");
+    reset_all_peers();
+    g_ctx->discovery_active = 1;
+    PT_StopDiscovery((PT_Context *)g_ctx);
+    g_ctx->discovery_timer = 0;
+    g_script_n = g_script_cursor = 0;
+    reset_recorders();
+    PT_Poll((PT_Context *)g_ctx);
+    CHECK(g_udp_broadcasts == 0, "no more announcements");
+    g_ctx->platform_ops = saved;
+}
+
 static void (*const g_tests[])(void) = {
+    test_announces_own_name,
+    test_callback_user_data,
+    test_debug_datagram,
+    test_quit_says_goodbye,
+    test_dial_given_up_is_released,
+    test_new_link_restarts_timers,
+    test_dial_timeout_says_so,
+    test_stop_discovery_is_quiet,
     /* Event-seam transitions */
     test_connect_success,
     test_connect_failure,
@@ -5080,6 +5399,8 @@ static void (*const g_tests[])(void) = {
     test_each_dial_reported,
     test_posix_dial_says_refused,
     test_posix_dial_refused_at_once,
+    test_nested_poll_refused,
+    test_log_names_unannounced_peer,
 };
 
 int main(void)
@@ -5092,6 +5413,11 @@ int main(void)
     printf("=== test_seam (event-seam unit tests) ===\n");
 
     pick_ports();
+    if (PT_Init(&pub, "") == PT_OK) {
+        CHECK(strcmp(((PT_Context_Internal *)pub)->name, "peer") == 0,
+              "PT_Init with no name takes the default one");
+        PT_Shutdown(pub);
+    }
     if (PT_Init(&pub, "seam-test") != PT_OK) {
         printf("*** FAIL: PT_Init failed ***\n");
         return 1;

@@ -311,6 +311,7 @@ typedef struct PT_Context_Internal {
     unsigned long chunk_warned;        /* ... "bad chunk sequence" */
     unsigned long big_warned;          /* ... "incoming message too large" */
     unsigned long app_warned;          /* ... "another program" */
+    unsigned long nest_warned;         /* ... "PT_Poll inside a callback" */
 
     /* UDP send buffer (R48: moved from PT_Send stack to avoid
        68k stack overflow on Mac SE with ~8KB stack) */
@@ -408,6 +409,9 @@ unsigned long pt_local_ip_for(const PT_Context_Internal *ctx,
 /* 1 at most once per PT_WARN_INTERVAL: a fault that repeats with every
    announcement must not be logged (a file write) every time. */
 int       pt_warn_due(const PT_Context_Internal *ctx, unsigned long *last);
+
+/* A peer in a log line: its name, or the address of one not yet announced. */
+const char *pt_who(const PT_Peer_Internal *peer);
 
 void      pt_fire_error(PT_Context_Internal *ctx,
                         PT_Peer_Internal *peer,
