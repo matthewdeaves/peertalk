@@ -4361,6 +4361,116 @@ static void test_send_null_data(void)
     reset_all_peers();
 }
 
+/* The other end resets the link: the read fails, and that is its end. */
+static void test_posix_reset_link(void)
+{
+    struct linger now = {1, 0};
+    int sv[2], closed;
+    PT_Event ev;
+
+    printf("[posix_reset_link]\n");
+    if (tcp_pair(sv) != 0) { CHECK(0, "tcp pair"); return; }
+    connected_on(sv[0]);
+    setsockopt(sv[1], SOL_SOCKET, SO_LINGER, &now, sizeof(now));
+    close(sv[1]);
+    CHECK(wait_fd(sv[0], POLLIN, WAIT_MS), "reset arrives");
+    /* at once: a later read of a reset socket says end of file anyway */
+    closed = g_ctx->platform_ops->next_event(g_ctx, &ev) &&
+             ev.type == PT_EVT_CLOSED;
+    CHECK(closed, "reported as closed");
+    reset_all_peers();
+}
+
+static int g_listen_port_fails, g_cleanups;
+
+static PT_Status failing_udp_listen(PT_Context_Internal *ctx,
+                                    unsigned short port)
+{
+    (void)ctx;
+    return port == g_listen_port_fails ? PT_ERR_NO_ROOM : PT_OK;
+}
+static PT_Status failing_tcp_listen(PT_Context_Internal *ctx)
+{
+    (void)ctx;
+    return PT_TCP_PORT == g_listen_port_fails ? PT_ERR_NO_ROOM : PT_OK;
+}
+static void counting_cleanup(PT_Context_Internal *ctx)
+{
+    (void)ctx;
+    g_cleanups++;
+}
+
+/* PT_StartDiscovery frees no streams under a dial in flight, and reports
+   any of its three listeners failing. */
+static void test_start_discovery_rules(void)
+{
+    PT_Context *ctx = (PT_Context *)g_ctx;
+    PT_PlatformOps *saved = install_mock_ops();
+    int listening = g_ctx->discovery_listening;
+    int active = g_ctx->discovery_active;
+    PT_Peer_Internal *p;
+
+    printf("[start_discovery_rules]\n");
+    g_mock_ops.udp_listen = failing_udp_listen;
+    g_mock_ops.tcp_listen = failing_tcp_listen;
+    g_mock_ops.cleanup_streams = counting_cleanup;
+    reset_all_peers();
+    p = fresh_peer(PT_PEER_DISCOVERED);
+    p->connect_start = 1;
+    g_ctx->discovery_listening = 1;
+    g_cleanups = 0;
+    g_listen_port_fails = 0;
+    CHECK(PT_StartDiscovery(ctx) == PT_OK && g_cleanups == 0,
+          "a dial in flight keeps its stream");
+    p->connect_start = 0;
+    CHECK(PT_StartDiscovery(ctx) == PT_OK && g_cleanups == 1,
+          "idle streams are made afresh");
+    g_listen_port_fails = PT_DISCOVERY_PORT;
+    CHECK(PT_StartDiscovery(ctx) == PT_ERR_NO_ROOM, "no discovery listener");
+    g_listen_port_fails = PT_UDP_MSG_PORT;
+    CHECK(PT_StartDiscovery(ctx) == PT_ERR_NO_ROOM, "no message listener");
+    g_listen_port_fails = PT_TCP_PORT;
+    CHECK(PT_StartDiscovery(ctx) == PT_ERR_NO_ROOM, "no TCP listener");
+    g_ctx->platform_ops = saved;
+    g_ctx->discovery_listening = listening;
+    g_ctx->discovery_active = active;
+    reset_all_peers();
+}
+
+static int open_fds(void)
+{
+    int fd, n = 0;
+    for (fd = 0; fd < 256; fd++) n += fcntl(fd, F_GETFD) != -1;
+    return n;
+}
+
+/* A PT_Init that cannot have one of its ports gives back the others. Run
+   with no context alive. */
+static void failed_init(int type, unsigned short port)
+{
+    struct sockaddr_in a;
+    PT_Context *pub;
+    int fd = socket(AF_INET, type, 0), before;
+
+    memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    CHECK(bind(fd, (struct sockaddr *)&a, sizeof(a)) == 0, "port taken");
+    if (type == SOCK_STREAM) listen(fd, 1);
+    before = open_fds();
+    CHECK(PT_Init(&pub, "seam-test") != PT_OK, "init fails");
+    CHECK(open_fds() == before, "and leaves no socket open");
+    close(fd);
+}
+
+static void test_posix_failed_init(void)
+{
+    printf("[posix_failed_init]\n");
+    pick_ports();
+    failed_init(SOCK_STREAM, PT_TCP_PORT);
+    failed_init(SOCK_DGRAM, PT_UDP_MSG_PORT);
+}
+
 static void (*const g_tests[])(void) = {
     /* Event-seam transitions */
     test_connect_success,
@@ -4434,6 +4544,8 @@ static void (*const g_tests[])(void) = {
     test_peer_timeouts,
     test_udp_keeps_link,
     test_send_null_data,
+    test_posix_reset_link,
+    test_start_discovery_rules,
 
     /* POSIX backend */
     test_posix_partial_send_reports_count,
@@ -4509,6 +4621,7 @@ int main(void)
     test_shutdown_log_sink(pub);
     test_shutdown_inside_callback(0);
     test_shutdown_inside_callback(1);
+    test_posix_failed_init();
 
     printf("=== Summary ===\n");
     printf("Checks: %d, Failures: %d\n", g_checks, g_failures);
