@@ -118,6 +118,15 @@ if(PT_PLATFORM STREQUAL "OT")
     endif()
 endif()
 
+# The example program (examples/chat.c uses select(), so not on a classic Mac)
+if(PT_PLATFORM STREQUAL "POSIX" AND PEERTALK_BUILD_TESTS
+   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/examples")
+    add_executable(peertalk_chat examples/chat.c)
+    set_target_properties(peertalk_chat PROPERTIES C_STANDARD 90)
+    target_compile_options(peertalk_chat PRIVATE -Wall -Wextra -Wdeclaration-after-statement)
+    target_link_libraries(peertalk_chat PRIVATE peertalk clog)
+endif()
+
 # Test and demo applications (skip when used as a subdirectory)
 # The release source package has no tests/ directory.
 if(NOT PEERTALK_BUILD_TESTS OR NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests")

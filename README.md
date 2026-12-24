@@ -48,6 +48,14 @@ while (running) {
 PT_Shutdown(ctx);
 ```
 
+A complete program, a small chat, is in
+[`examples/chat.c`](examples/chat.c). On Mac OS X or Linux:
+
+```sh
+cmake -B build && cmake --build build
+./build/peertalk_chat alice      # and on another machine: bob
+```
+
 Every function is explained in one header,
 [`include/peertalk.h`](include/peertalk.h).
 
@@ -62,6 +70,18 @@ Every function is explained in one header,
   to one peer or `PT_Broadcast` to all.
 - **Who is player one?** Peers are ranked by IP address, so every machine works
   out the same order without asking.
+
+## What it does not do
+
+- **No internet play.** It finds machines on the same subnet only. Nothing
+  crosses a router, and there is no matchmaking or NAT traversal. No IPv6.
+- **No security.** Nothing is encrypted or checked for who sent it. Use it on
+  a network you trust, and treat what arrives as untrusted input.
+- **No conversion of your data.** Byte order is yours to handle between
+  68k/PPC (big-endian) and Intel/ARM.
+- **No big transfers.** A message is at most 4096 bytes; split anything longer.
+- **No large crowds.** A classic Mac knows at most 7 other machines.
+- **One program per machine** can use it at a time.
 
 ## Add it to your project
 
@@ -96,6 +116,7 @@ target_link_libraries(myapp PRIVATE peertalk clog)
 
 - [PeerTalk in detail](docs/details.md): lost connections, memory use, how much
   an old Mac can take, and moving up from 1.13
+- [When machines do not see each other](docs/troubleshooting.md)
 - [Building it yourself](docs/building.md) and [testing](docs/testing.md)
 - [How it is designed](ARCHITECTURE.md)
 
