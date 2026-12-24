@@ -6,6 +6,9 @@
  * The same file builds for 68k, PPC and Carbon.
  */
 #include <ConditionalMacros.h>
+#if TARGET_API_MAC_CARBON
+#include <AppleEvents.h>
+#endif
 #include <Dialogs.h>
 #include <Events.h>
 #include <Fonts.h>
@@ -27,6 +30,19 @@ static char      g_said[LINE_MAX] = "Nothing heard yet";
 static int       g_seen = -1;   /* machines shown in the window */
 static int       g_quit = 0;
 
+#if TARGET_API_MAC_CARBON
+/* The Finder asks a Carbon program to quit with an Apple event. */
+static pascal OSErr quit_asked(const AppleEvent *event, AppleEvent *reply,
+                               long refcon)
+{
+    (void)event;
+    (void)reply;
+    (void)refcon;
+    g_quit = 1;
+    return noErr;
+}
+#endif
+
 static void start_toolbox(void)
 {
 #if !TARGET_API_MAC_CARBON
@@ -36,6 +52,9 @@ static void start_toolbox(void)
     InitMenus();
     TEInit();
     InitDialogs(NULL);
+#else
+    AEInstallEventHandler(kCoreEventClass, kAEQuitApplication,
+                          NewAEEventHandlerUPP(quit_asked), 0, false);
 #endif
     InitCursor();
 }
@@ -140,6 +159,11 @@ static void handle_event(void)
         draw();
         EndUpdate(g_window);
         break;
+#if TARGET_API_MAC_CARBON
+    case kHighLevelEvent:
+        AEProcessAppleEvent(&event);
+        break;
+#endif
     }
 }
 

@@ -98,6 +98,9 @@ if(PT_PLATFORM STREQUAL "OT")
         # libOpenTransport.a references SLM dispatch symbols resolved at
         # load time on real Macs. Provide stubs to satisfy the linker.
         add_library(ot_slm_stubs STATIC src/platform/opentransport/ot_slm_stubs.c)
+    elseif(CMAKE_SYSTEM_NAME MATCHES "RetroCarbon")
+        # CarbonLib has Open Transport in it. With the classic libraries linked
+        # as well, "CarbonLib could not start up" when the program is opened.
     else()
         # PPC OT libraries
         find_library(OT_APP_LIB OpenTransportAppPPC)
@@ -130,8 +133,12 @@ endif()
 # The classic Mac example
 if(NOT PT_PLATFORM STREQUAL "POSIX" AND PEERTALK_BUILD_TESTS
    AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/examples")
-    add_application(peertalk_classic examples/classic/main.c
-                    examples/classic/size.r)
+    if(CMAKE_SYSTEM_NAME MATCHES "RetroCarbon")
+        set(EXAMPLE_SIZE examples/classic/size-carbon.r)
+    else()
+        set(EXAMPLE_SIZE examples/classic/size.r)
+    endif()
+    add_application(peertalk_classic examples/classic/main.c ${EXAMPLE_SIZE})
     target_link_libraries(peertalk_classic PRIVATE peertalk clog)
 endif()
 
