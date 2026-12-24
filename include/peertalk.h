@@ -173,16 +173,10 @@ void      PT_DisconnectAll(PT_Context *ctx);
 /* Who dials whom                                                      */
 /* ------------------------------------------------------------------ */
 
-/* Deterministic mesh-connect direction. Returns 1 if THIS node is the one that
-   should PT_Connect to `peer` (this node has the lower IP), or 0 if it should
-   instead wait to receive `peer`'s incoming connection (peer has the lower IP
-   and will dial). In a full-mesh app, gate every PT_Connect with this so each
-   pair is dialed from exactly ONE side: no two peers ever connect to each other
-   simultaneously, which eliminates the simultaneous-connect tiebreaker race by
-   construction. The lower-IP initiator matches the tiebreaker's own
-   "lower-IP-dialed connection wins" rule, so the two are consistent. The
-   listening side needs no discovery of the initiator -- accept is passive --
-   and the initiator's normal reconnect-on-failure covers transient drops. */
+/* 1 if this machine is the one of the pair that should dial peer: the one
+   with the lower IP address. Call PT_Connect only when this is 1 and no two
+   machines dial each other at once. (If they do, both keep the link that the
+   lower address dialled, so nothing breaks.) Auto-mesh does this for you. */
 int       PT_ShouldInitiate(const PT_Context *ctx, const PT_Peer *peer);
 
 /* Automatic full-mesh maintenance. When enabled, PeerTalk keeps a TCP
@@ -340,11 +334,13 @@ int              PT_GetPeerRank(const PT_Context *ctx,
 /* Your own datagrams                                                  */
 /* ------------------------------------------------------------------ */
 
-/* No part of PeerTalk's messaging: the bytes go as they are to every machine
-   on the subnet, PT_OnMessage never sees them, and you read them with your
-   own socket. It saves an application that wants to announce something of
-   its own (a log or status line) from writing MacTCP or Open Transport
-   code. Do not use ports 7353 to 7355, and keep it under 1400 bytes. */
+/* Kept so that programs already calling it still work; nothing in PeerTalk
+   uses it. To send to the other players call PT_Broadcast, and for log lines
+   PT_DebugSend.
+
+   It sends the bytes as they are to every machine on the subnet:
+   PT_OnMessage never sees them, and you need a socket of your own to read
+   them. Do not use ports 7353 to 7355, and keep it under 1400 bytes. */
 PT_Status        PT_SendUDPBroadcast(PT_Context *ctx, unsigned short port,
                                      const void *data, size_t len);
 

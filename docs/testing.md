@@ -16,11 +16,8 @@
 
 ### Core-logic unit tests (no hardware)
 
-`tests/test_seam.c` is the home for white-box unit tests of the
-platform-independent core. Because the event-driven seam moved connection
-lifecycle, framing/reassembly, discovery parsing, ranking, and timeout
-logic out of the backends and into core, all of it is testable with a mock
-backend and synthetic events, with no real hardware. The POSIX-only tests use
+`tests/test_seam.c` tests the platform-independent core with a mock backend and
+made-up events, and the POSIX backend over
 loopback sockets on ports the system picks, so it runs beside a real PeerTalk. Build and run it with the POSIX build:
 
 ```bash
@@ -31,8 +28,7 @@ The MacTCP and Open Transport backends run on the build host too, against
 fake transports (`CLOG_DIR=... tests/classic/run.sh`). The stand-in headers in
 `tests/classic/stubs/` are not Apple's, so a real cross build is still needed.
 
-Each test is written to **fail on pre-seam / broken logic** (verified by
-mutation), so it catches regressions rather than merely exercising code.
+Check a new test by breaking the code it covers and seeing it fail.
 
 ## Several peers on one Linux host
 
@@ -82,7 +78,8 @@ still pull the `PT_<appname>` clog file directly.
 6200 (PPC MacTCP) and Power Macintosh 6400 (Open Transport), all three in one
 match with the same result on each. The Open Transport build for 68k and a
 failed Open Transport accept have only been tested against the fake transport;
-PPC MacTCP changes since 1.14.0 too.
+PPC MacTCP changes since 1.14.0 too. The Carbon build has never run on a real
+Mac; its example has run on emulated Mac OS 9.2.2.
 
 Emulated Macs with 1.14, each talking to a Linux peer:
 

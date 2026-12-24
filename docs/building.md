@@ -42,13 +42,16 @@ cmake --build build-68k
 
 - **Memory.** Give your application a `SIZE` resource of its own. Retro68's
   default of 1 MB is too small once PeerTalk and the network drivers are in;
-  the test apps ask for 2.5 MB, and 1.5 MB at least
-  ([`tests/peertalk_size.r`](../tests/peertalk_size.r), passed to
+  the examples ask for 2.5 MB, and 1.5 MB at least
+  ([`examples/classic/size.r`](../examples/classic/size.r), or
+  [`size-carbon.r`](../examples/classic/size-carbon.r) for Carbon, passed to
   `add_application` with the sources).
 - **Getting it there.** `add_application(name ...)` makes `name.bin`
   (MacBinary) and `name.dsk` (a disk image). A Mac application has a resource
-  fork, which an ordinary file copy loses: send the `.bin` by FTP in binary
-  mode and let the Mac unpack it, or use the disk image in an emulator.
+  fork, which an ordinary file copy loses, so move the `.bin`, which holds
+  both forks. Fetch it over FTP in binary mode (the Mac program Fetch unpacks
+  it as it arrives), or get it across any other way that keeps the bytes and
+  drop it on StuffIt Expander. Emulators can mount the `.dsk`.
 
 ### Fat Mac OS X binary (PPC + Intel, 10.4–10.7)
 

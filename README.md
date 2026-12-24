@@ -37,7 +37,7 @@ for up to four players across four decades of Macs.
 | 68030 and 68040 | 7.6.1 to 8.1 with Open Transport | 68k, Open Transport (built by CI, not run on a real Mac) |
 | Power Mac | with MacTCP | PPC, MacTCP |
 | Power Mac | 7.6.1 to 9 with Open Transport | PPC, Open Transport |
-| Power Mac | 8.6 to 9 with CarbonLib | Carbon |
+| Power Mac | 8.6 to 9 with CarbonLib | Carbon (the example has run on emulated Mac OS 9.2.2; never on a real Mac) |
 | Mac OS X 10.4 and later (PowerPC, Intel, Apple Silicon) | | native |
 | Linux | | native |
 
@@ -92,6 +92,12 @@ Every function is explained in one header,
   out the same order without asking.
 
 ## Add it to your project
+
+v1.14.1 is the latest release. These pages and the examples describe the source
+on `main`, which has later changes: see
+[upgrading](docs/details.md#upgrading-to-the-release-after-1141). To build what
+is described here, put a commit from `main` in `GIT_TAG` and drop
+`GIT_SHALLOW`.
 
 ```cmake
 include(FetchContent)

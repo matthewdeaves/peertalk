@@ -57,7 +57,7 @@ difference. At 20 datagrams a second that is a third of the machine, so put
 several things in one datagram and send slow peers fewer of them. Up to 16 can
 wait between two calls of `PT_Poll`; beyond that, or beyond 8 KB, they are lost.
 
-## Upgrading to this release
+## Upgrading to the release after 1.14.1
 
 Build every machine's program with the same release. Nothing is removed from
 the API and the wire format is that of 1.14, but a few results differ:
@@ -68,6 +68,14 @@ the API and the wire format is that of 1.14, but a few results differ:
   `PT_ERR_SEND_FAILED`), by `PT_Broadcast` even with nobody connected.
 - No peer is reported and no connection taken before `PT_StartDiscovery`.
 - A dial made by `PT_EnableAutoMesh` that fails at once now reaches
-  `PT_OnError`; "no room for another peer" reaches it at most once a minute.
+  `PT_OnError`. Auto-mesh's failures reach it at most once a minute for each
+  peer, as does "no room for another peer".
+- A failed dial's description says why when the system does ("Connection
+  refused" and so on), in place of "TCP connect failed".
+- A peer that was never connected stays `PT_PEER_DISCOVERED` after a failed
+  dial (was `PT_PEER_DISCONNECTED`).
+- A failed `PT_Init` sets the context pointer to `NULL`.
+- A message over 4096 bytes from the other end is refused and the link
+  dropped, and `PT_OnMessage` ignores types 254 and 255.
 
 Coming from 1.13 or older, read the 1.14.0 release notes too.
