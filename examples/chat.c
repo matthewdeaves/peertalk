@@ -52,9 +52,10 @@ static void on_disconnected(PT_Peer *peer, PT_DisconnectReason reason,
 }
 
 /* data is only good until this returns, and has no terminating zero. */
-static void on_chat(PT_Peer *peer, const void *data, size_t len,
-                    void *user_data)
+static void on_chat(PT_Peer *peer, unsigned char type,
+                    const void *data, size_t len, void *user_data)
 {
+    (void)type;
     (void)user_data;
     printf("%s: %.*s\n", who(peer), (int)len, (const char *)data);
 }

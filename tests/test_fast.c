@@ -111,11 +111,11 @@ static void on_connected(PT_Peer *peer, void *data)
 
 static int g_payload_valid = 1;
 
-static void on_position(PT_Peer *peer, const void *data,
+static void on_position(PT_Peer *peer, unsigned char type, const void *data,
                          size_t len, void *user)
 {
     const PositionMsg *pos;
-    (void)peer; (void)user;
+    (void)peer; (void)user; (void)type;
 
     if (len < sizeof(PositionMsg)) return;
 

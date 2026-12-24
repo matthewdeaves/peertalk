@@ -34,8 +34,10 @@ static size_t g_rxlen;
 static void on_conn(PT_Peer *p, void *u) { (void)u; g_peer = p; g_conn++; }
 static void on_disc(PT_Peer *p, PT_DisconnectReason r, void *u)
 { (void)p; (void)u; g_disc++; g_reason = (int)r; }
-static void on_msg(PT_Peer *p, const void *d, size_t n, void *u)
+static void on_msg(PT_Peer *p, unsigned char type,
+                   const void *d, size_t n, void *u)
 {
+    (void)type;
     (void)p; (void)u;
     g_msgs++;
     if (g_rxlen + n <= sizeof(g_rx)) {
@@ -2110,8 +2112,9 @@ static void m_conn(PT_Peer *p, void *u)
 }
 static void m_disc(PT_Peer *p, PT_DisconnectReason r, void *u)
 { (void)r; (void)u; act(IN_DISCONNECTED, p); }
-static void m_msg(PT_Peer *p, const void *d, size_t n, void *u)
-{ (void)d; (void)n; (void)u; act(IN_MESSAGE, p); }
+static void m_msg(PT_Peer *p, unsigned char type,
+                  const void *d, size_t n, void *u)
+{ (void)type; (void)d; (void)n; (void)u; act(IN_MESSAGE, p); }
 static void m_err(PT_Peer *p, PT_Status e, const char *d, void *u)
 { (void)e; (void)d; (void)u; act(IN_ERROR, p); }
 

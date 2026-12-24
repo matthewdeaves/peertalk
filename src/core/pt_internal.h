@@ -208,6 +208,7 @@ typedef struct PT_Peer_Internal {
     PT_PeerState  state;
     unsigned long ip_addr;          /* network byte order */
     char          addr_str[16];     /* dotted-quad string */
+    void         *app_data;         /* PT_SetPeerData's */
     unsigned long last_seen;        /* timestamp (seconds) */
     unsigned long last_tcp_activity;/* for TCP inactivity timeout */
     unsigned long last_udp;         /* last fast message from it */

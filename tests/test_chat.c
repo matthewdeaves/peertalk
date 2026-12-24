@@ -116,13 +116,13 @@ static void on_connected(PT_Peer *peer, void *data)
     TEST_LOG("Sending %d test messages...", NUM_TEST_SIZES);
 }
 
-static void on_chat(PT_Peer *peer, const void *data,
+static void on_chat(PT_Peer *peer, unsigned char type, const void *data,
                      size_t len, void *user)
 {
     const char *msg = (const char *)data;
     int valid = 1;
     size_t i;
-    (void)user;
+    (void)user; (void)type;
     (void)peer;
 
     for (i = 0; i < len; i++) {

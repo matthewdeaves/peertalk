@@ -84,6 +84,7 @@ static PT_Status           g_last_error;
 static PT_DisconnectReason g_last_reason;
 static unsigned char       g_last_msg[64];
 static size_t              g_last_msg_len;
+static unsigned char g_last_type;
 static char                g_order[64];
 
 static void rec_order(char c)
@@ -110,10 +111,12 @@ static void on_disc(PT_Peer *peer, PT_DisconnectReason reason, void *ud)
     rec_order('X');
 }
 
-static void on_msg(PT_Peer *peer, const void *data, size_t len, void *ud)
+static void on_msg(PT_Peer *peer, unsigned char type,
+                   const void *data, size_t len, void *ud)
 {
     (void)peer; (void)ud;
     g_messages++;
+    g_last_type = type;
     g_last_msg_len = len;
     if (len <= sizeof(g_last_msg)) {
         memcpy(g_last_msg, data, len);
@@ -1225,6 +1228,30 @@ static void test_accessors(void)
     reset_all_peers();
 }
 
+/* The app's own pointer lives as long as the peer does. */
+static void test_peer_data(void)
+{
+    static int mine;
+    PT_Peer_Internal *p;
+    PT_Peer *pub;
+
+    printf("[peer_data]\n");
+    reset_all_peers();
+    p = pt_alloc_peer(g_ctx);
+    pub = (PT_Peer *)p;
+    CHECK(PT_PeerData(pub) == NULL && PT_PeerData(NULL) == NULL,
+          "NULL for a new peer and for none");
+    PT_SetPeerData(pub, &mine);
+    PT_SetPeerData(NULL, &mine);
+    p->state = PT_PEER_CONNECTED;
+    pt_handle_peer_disconnect(g_ctx, p, PT_QUIT);
+    CHECK(PT_PeerData(pub) == &mine, "it stays through a disconnect");
+    pt_remove_peer(g_ctx, p);
+    CHECK(pt_alloc_peer(g_ctx) == p && PT_PeerData(pub) == NULL,
+          "and does not pass to the slot's next peer");
+    reset_all_peers();
+}
+
 /* Calls the header rules out change nothing. */
 static void test_refused_calls(void)
 {
@@ -1342,7 +1369,8 @@ static void test_frame_single(void)
 
     pt_messaging_process_tcp_data(g_ctx, p);
 
-    CHECK(g_messages == 1, "single frame delivered once");
+    CHECK(g_messages == 1 && g_last_type == MSG_TYPE,
+          "single frame delivered once, with its type");
     CHECK(g_last_msg_len == 2 && memcmp(g_last_msg, "hi", 2) == 0,
           "payload intact");
     CHECK(p->tcp_recv_len == 0, "buffer fully consumed");
@@ -1429,7 +1457,8 @@ static void test_chunked_reassembly(void)
 
     pt_messaging_process_tcp_data(g_ctx, p);
 
-    CHECK(g_messages == 1, "reassembled message delivered once");
+    CHECK(g_messages == 1 && g_last_type == MSG_TYPE,
+          "reassembled message delivered once, with its type");
     CHECK(g_last_msg_len == 6, "total length = stride*(N-1)+last");
     CHECK(memcmp(g_last_msg, "AAAABB", 6) == 0, "chunks concatenated in order");
     CHECK(p->reassembly_total == 0, "reassembly state cleared after delivery");
@@ -1863,9 +1892,10 @@ static void test_keepalive_with_payload(void)
    parser must not then subtract the frame size from it (size_t underflow
    -> huge memmove) nor keep dispatching buffered frames. */
 static int g_cb_disconnects;
-static void on_msg_disconnect(PT_Peer *peer, const void *d, size_t l, void *ud)
+static void on_msg_disconnect(PT_Peer *peer, unsigned char type,
+                              const void *d, size_t l, void *ud)
 {
-    (void)d; (void)l; (void)ud;
+    (void)d; (void)l; (void)ud; (void)type;
     g_messages++;
     g_cb_disconnects++;
     PT_Disconnect((PT_Context *)g_ctx, peer);
@@ -1908,7 +1938,8 @@ static void test_udp_message(void)
 
     reset_recorders();
     pt_messaging_process_udp_data(g_ctx, PKT, sizeof(PKT), 0x0A000005UL);
-    CHECK(g_messages == 1, "valid UDP message dispatched");
+    CHECK(g_messages == 1 && g_last_type == MSG_TYPE,
+          "valid UDP message dispatched, with its type");
     CHECK(g_last_msg_len == 2 && memcmp(g_last_msg, "hi", 2) == 0,
           "UDP payload intact");
 
@@ -2520,10 +2551,10 @@ static void test_stall_keeps_message(void)
     reset_all_peers();
 }
 
-static void on_msg_polls(PT_Peer *peer, const void *data, size_t len,
-                         void *ud)
+static void on_msg_polls(PT_Peer *peer, unsigned char type,
+                         const void *data, size_t len, void *ud)
 {
-    on_msg(peer, data, len, ud);
+    on_msg(peer, type, data, len, ud);
     PT_Poll((PT_Context *)g_ctx);
 }
 
@@ -4670,10 +4701,10 @@ static void shut_down_from_disc(PT_Peer *peer, PT_DisconnectReason r, void *ud)
     g_shutdowns_in_callback = g_shutdowns;
 }
 
-static void shut_down_from_msg(PT_Peer *peer, const void *d, size_t n,
-                               void *ud)
+static void shut_down_from_msg(PT_Peer *peer, unsigned char type,
+                               const void *d, size_t n, void *ud)
 {
-    (void)peer; (void)d; (void)n;
+    (void)peer; (void)d; (void)n; (void)type;
     g_messages++;
     PT_Shutdown((PT_Context *)ud);
     g_shutdowns_in_callback = g_shutdowns;
@@ -5168,8 +5199,9 @@ static void note_conn(PT_Peer *peer, void *ud)
 { (void)peer; rec_order(*(char *)ud); }
 static void note_disc(PT_Peer *peer, PT_DisconnectReason r, void *ud)
 { (void)peer; (void)r; rec_order(*(char *)ud); }
-static void note_msg(PT_Peer *peer, const void *d, size_t n, void *ud)
-{ (void)peer; (void)d; (void)n; rec_order(*(char *)ud); }
+static void note_msg(PT_Peer *peer, unsigned char type,
+                     const void *d, size_t n, void *ud)
+{ (void)type; (void)peer; (void)d; (void)n; rec_order(*(char *)ud); }
 static void note_err(PT_Peer *peer, PT_Status e, const char *d, void *ud)
 { (void)peer; (void)e; (void)d; rec_order(*(char *)ud); }
 
@@ -5455,6 +5487,7 @@ static void (*const g_tests[])(void) = {
     test_peer_changes_name,
     test_debug_prefix_follows_address,
     test_one_broadcast_per_subnet,
+    test_peer_data,
     test_local_address,
     test_chunk_changes,
     test_self_slot_removed,

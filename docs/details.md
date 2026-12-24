@@ -46,11 +46,49 @@ all the same.
 `PT_SendUDPBroadcast` is removed. A program that used it can send through a socket of its
 own, or with `PT_Broadcast` to reach the other players.
 
+### Moving from 1.x: the message callback
+
+The callback is now told the message type. A function used for one type has to
+take the new argument; one used for many no longer needs the type passed to it
+as `user_data`.
+
+Before:
+
+```c
+static void on_message(PT_Peer *peer, const void *data, size_t len,
+                       void *user_data)
+{
+    handle((unsigned char)(long)user_data, peer, data, len);
+}
+
+PT_OnMessage(ctx, MSG_MOVE, on_message, (void *)(long)MSG_MOVE);
+```
+
+After:
+
+```c
+static void on_message(PT_Peer *peer, unsigned char type, const void *data,
+                       size_t len, void *user_data)
+{
+    handle(type, peer, data, len);
+}
+
+PT_OnMessage(ctx, MSG_MOVE, on_message, NULL);
+```
+
+Change every message callback. A C compiler only warns about one left in the
+old form ("incompatible pointer type"; an error from GCC 14), and the program
+it builds reads the wrong arguments.
+
+What you keep about each machine can hang on its peer, with `PT_SetPeerData`
+and `PT_PeerData`, in place of a table of your own searched by pointer.
+
 New:
 
 - `PT_SetAppID`. A program that does not call it behaves as before.
 - `PT_PeerIP` and `PT_LocalIP`, the addresses as numbers.
   `PT_LocalIP(ctx, peer)` is this machine's address as that peer sees it.
+- `PT_SetPeerData` and `PT_PeerData`, a pointer of the program's own on a peer.
 - `PT_StartDebugBroadcast` and `PT_StopDebugBroadcast`. The old names,
   `PT_EnableDebugBroadcast` and `PT_DisableDebugBroadcast`, still work.
 
@@ -77,6 +115,7 @@ Results that differ:
 - A failed `PT_Init` sets the context pointer to `NULL`.
 - `PT_Poll` called from inside a callback does nothing but log an error.
 - A message over 4096 bytes from the other end is refused: the link is
-  dropped, or for one that arrives in chunks only the message is. And `PT_OnMessage` ignores types 254 and 255.
+  dropped, or for one that arrives in chunks only the message is. And
+  `PT_OnMessage` ignores types 254 and 255.
 
 Coming from 1.13 or older, read the 1.14.0 release notes too.

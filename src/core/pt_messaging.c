@@ -265,6 +265,16 @@ PT_Status PT_Broadcast(PT_Context *pub_ctx, unsigned char type,
 #define PT_FRAME_STOP     1   /* incomplete, or the peer is gone */
 #define PT_FRAME_OVERSIZE 2   /* it can never fit */
 
+/* Hand one whole message to the app, if it asked for this type. */
+static void deliver(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
+                    unsigned char type, const void *data, size_t len)
+{
+    if (ctx->callbacks.on_message[type]) {
+        ctx->callbacks.on_message[type]((PT_Peer *)peer, type, data, len,
+                                        ctx->callbacks.on_message_data[type]);
+    }
+}
+
 /* Add the chunk at the front of the receive buffer to the message being
    reassembled, and deliver it when complete. */
 static void append_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
@@ -304,13 +314,7 @@ static void append_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
                            peer->reassembly_stride +
                            chunk_payload;
 
-        if (ctx->callbacks.on_message[msg_type]) {
-            ctx->callbacks.on_message[msg_type](
-                (PT_Peer *)peer,
-                peer->reassembly_buf,
-                total_len,
-                ctx->callbacks.on_message_data[msg_type]);
-        }
+        deliver(ctx, peer, msg_type, peer->reassembly_buf, total_len);
         peer->reassembly_total = 0;
         peer->reassembly_received = 0;
     }
@@ -421,14 +425,8 @@ static int process_frame(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
         return PT_FRAME_STOP;
     }
 
-    /* Dispatch message callback */
-    if (ctx->callbacks.on_message[msg_type]) {
-        ctx->callbacks.on_message[msg_type](
-            (PT_Peer *)peer,
-            peer->tcp_recv_buf + PT_TCP_HEADER_SIZE,
-            payload_len,
-            ctx->callbacks.on_message_data[msg_type]);
-    }
+    deliver(ctx, peer, msg_type, peer->tcp_recv_buf + PT_TCP_HEADER_SIZE,
+            payload_len);
     return PT_FRAME_CONSUME;
 }
 
@@ -498,12 +496,6 @@ void pt_messaging_process_udp_data(PT_Context_Internal *ctx,
 
     if (payload_len > sizeof(ctx->udp_rx.b)) return;
 
-    if (ctx->callbacks.on_message[msg_type]) {
-        memcpy(ctx->udp_rx.b, pkt + PT_UDP_HEADER_SIZE, payload_len);
-        ctx->callbacks.on_message[msg_type](
-            (PT_Peer *)peer,
-            ctx->udp_rx.b,
-            (size_t)payload_len,
-            ctx->callbacks.on_message_data[msg_type]);
-    }
+    memcpy(ctx->udp_rx.b, pkt + PT_UDP_HEADER_SIZE, payload_len);
+    deliver(ctx, peer, msg_type, ctx->udp_rx.b, (size_t)payload_len);
 }

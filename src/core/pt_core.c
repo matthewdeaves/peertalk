@@ -214,6 +214,7 @@ PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx)
             ctx->peers[i].state = PT_PEER_DISCOVERED;
             ctx->peers[i].ip_addr = 0;
             ctx->peers[i].addr_str[0] = '\0';
+            ctx->peers[i].app_data = NULL;
             ctx->peers[i].last_seen = 0;
             ctx->peers[i].last_tcp_activity = 0;
             ctx->peers[i].last_udp = 0;
@@ -1217,6 +1218,18 @@ const char *PT_PeerAddress(const PT_Peer *pub_peer)
     const PT_Peer_Internal *peer = (const PT_Peer_Internal *)pub_peer;
     if (!peer) return "";
     return peer->addr_str;
+}
+
+void PT_SetPeerData(PT_Peer *pub_peer, void *data)
+{
+    PT_Peer_Internal *peer = (PT_Peer_Internal *)pub_peer;
+    if (peer) peer->app_data = data;
+}
+
+void *PT_PeerData(const PT_Peer *pub_peer)
+{
+    const PT_Peer_Internal *peer = (const PT_Peer_Internal *)pub_peer;
+    return peer ? peer->app_data : NULL;
 }
 
 const char *PT_LocalAddress(const PT_Context *pub_ctx)

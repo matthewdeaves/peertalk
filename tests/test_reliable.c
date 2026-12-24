@@ -101,11 +101,11 @@ static void on_connected(PT_Peer *peer, void *data)
     }
 }
 
-static void on_move(PT_Peer *peer, const void *data,
+static void on_move(PT_Peer *peer, unsigned char type, const void *data,
                      size_t len, void *user)
 {
     const MoveMsg *move;
-    (void)user;
+    (void)user; (void)type;
 
     if (len < sizeof(MoveMsg)) {
         TEST_FAIL("invalid move size: %lu", (unsigned long)len);
@@ -173,10 +173,10 @@ static void on_move(PT_Peer *peer, const void *data,
 }
 
 /* T076: Game-over broadcast callback */
-static void on_game_over(PT_Peer *peer, const void *data,
+static void on_game_over(PT_Peer *peer, unsigned char type, const void *data,
                           size_t len, void *user)
 {
-    (void)peer; (void)user;
+    (void)peer; (void)user; (void)type;
     if (len >= 9 && memcmp(data, "GAME_OVER", 9) == 0) {
         TEST_LOG("[RECV] Broadcast: GAME_OVER from %s",
                  safe_peer_name(peer));

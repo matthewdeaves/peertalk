@@ -87,13 +87,15 @@ static void on_disconnected(PT_Peer *peer, PT_DisconnectReason why, void *ud)
            l ? l->received : 0UL);
 }
 
-static void on_seq(PT_Peer *peer, const void *data, size_t len, void *ud)
+static void on_seq(PT_Peer *peer, unsigned char type,
+                   const void *data, size_t len, void *ud)
 {
     const unsigned char *p = data;
     Link *l = link_for(peer);
     unsigned long seq;
     size_t i;
 
+    (void)type;
     (void)ud;
     if (!l || len < 4) {
         g_corrupt++;
@@ -116,10 +118,12 @@ static void on_seq(PT_Peer *peer, const void *data, size_t len, void *ud)
     l->received++;
 }
 
-static void on_fast(PT_Peer *peer, const void *data, size_t len, void *ud)
+static void on_fast(PT_Peer *peer, unsigned char type,
+                    const void *data, size_t len, void *ud)
 {
     Link *l = link_for(peer);
 
+    (void)type;
     (void)data;
     (void)len;
     (void)ud;

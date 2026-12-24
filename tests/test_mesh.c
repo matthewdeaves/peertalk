@@ -122,10 +122,11 @@ static void on_disconnected(PT_Peer *p, PT_DisconnectReason r, void *d)
     if (should_dial(p)) PT_Connect(g_ctx, p);
 }
 
-static void on_heartbeat(PT_Peer *p, const void *data, size_t len, void *u)
+static void on_heartbeat(PT_Peer *p, unsigned char type,
+                         const void *data, size_t len, void *u)
 {
     int i;
-    (void)data; (void)len; (void)u;
+    (void)data; (void)len; (void)u; (void)type;
     i = track_index(PT_PeerAddress(p));
     if (i >= 0) g_track_hb[i]++;
 }

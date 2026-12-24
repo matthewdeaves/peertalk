@@ -100,9 +100,10 @@ static void on_connected(PT_Peer *peer, void *user_data)
 }
 
 /* data is only good until this returns, and has no terminating zero. */
-static void on_hello(PT_Peer *peer, const void *data, size_t len,
-                     void *user_data)
+static void on_hello(PT_Peer *peer, unsigned char type,
+                     const void *data, size_t len, void *user_data)
 {
+    (void)type;
     char text[LINE_MAX];
 
     (void)peer;

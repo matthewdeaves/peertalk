@@ -73,11 +73,11 @@ static void on_disconnected(PT_Peer *peer,
              g_num_disconnected);
 }
 
-static void on_broadcast_recv(PT_Peer *peer, const void *data,
-                               size_t len, void *user)
+static void on_broadcast_recv(PT_Peer *peer, unsigned char type,
+                              const void *data, size_t len, void *user)
 {
     const char *msg = (const char *)data;
-    (void)user;
+    (void)user; (void)type;
 
     if (len >= 5 && msg[0] == 'H' && msg[1] == 'E' &&
         msg[2] == 'L' && msg[3] == 'L' && msg[4] == 'O') {

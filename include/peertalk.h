@@ -104,6 +104,7 @@ typedef void (*PT_DisconnectCallback)(
 
 typedef void (*PT_MessageCallback)(
     PT_Peer *peer,
+    unsigned char type,
     const void *data,
     size_t len,
     void *user_data
@@ -318,9 +319,10 @@ void PT_OnDisconnected(PT_Context *ctx, PT_DisconnectCallback cb,
 
 /* From a connected peer only: after PT_OnConnected, never after
    PT_OnDisconnected. Reliable messages arrive in the order sent. Types 254
-   and 255 are PeerTalk's own: nothing is registered for them. The callback
-   is not told the type: to use one function for many, register it for each
-   with the type as user_data, (void *)(long)type. */
+   and 255 are PeerTalk's own: nothing is registered for them. One function
+   may be registered for many types: it is told which. A function of the
+   wrong form (1.x had no type) only draws a warning from a C compiler and
+   then reads its arguments wrongly, so do not ignore that warning. */
 void PT_OnMessage(PT_Context *ctx, unsigned char type,
                   PT_MessageCallback cb, void *user_data);
 
@@ -378,6 +380,14 @@ const char      *PT_PeerAddress(const PT_Peer *peer);
 unsigned long    PT_PeerIP(const PT_Peer *peer); /* as PT_LocalIP */
 
 PT_PeerState     PT_GetPeerState(const PT_Peer *peer);
+
+/* A pointer of your own on a peer, for what you keep about that machine.
+   PeerTalk never reads or frees it. NULL for a new peer; it stays through
+   disconnects and reconnects and goes with the peer, so free what it points
+   at in PT_OnPeerLost, where it can still be read. PT_Shutdown calls nothing:
+   free before it. A NULL peer is ignored, and gives NULL. */
+void             PT_SetPeerData(PT_Peer *peer, void *data);
+void            *PT_PeerData(const PT_Peer *peer);
 
 /* Position by IP address among this machine and its connected peers, lowest
    first, from 0; NULL asks for this machine's. -1 if peer is not connected.
