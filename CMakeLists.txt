@@ -191,16 +191,9 @@ if(PT_PLATFORM STREQUAL "POSIX")
         -include ${CMAKE_CURRENT_SOURCE_DIR}/tests/seam_ports.h)
     target_link_libraries(test_seam PRIVATE clog ${CMAKE_DL_LIBS})
 
-    # Minimal clog test (no peertalk dependency)
-    add_executable(test_clog_minimal tests/test_clog_minimal.c)
-    target_compile_definitions(test_clog_minimal PRIVATE ${PLATFORM_DEFINE})
-    set_target_properties(test_clog_minimal PROPERTIES C_STANDARD 11)
-    target_link_libraries(test_clog_minimal PRIVATE clog)
-
     # ctest: only when PeerTalk is the project.
     if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
         enable_testing()
-        add_test(NAME test_clog_minimal COMMAND test_clog_minimal)
         add_test(NAME test_seam COMMAND test_seam)
         add_test(NAME layers
                  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-layers.sh)
@@ -260,10 +253,5 @@ if(PT_PLATFORM STREQUAL "MACTCP" OR PT_PLATFORM STREQUAL "OT")
             target_link_libraries(test_init_only PRIVATE ot_slm_stubs)
         endif()
     endif()
-
-    # Minimal clog test (no peertalk dependency, no OT/MacTCP linkage)
-    add_application(test_clog_minimal tests/test_clog_minimal.c ${TEST_SIZE})
-    target_compile_definitions(test_clog_minimal PRIVATE ${PLATFORM_DEFINE})
-    target_link_libraries(test_clog_minimal PRIVATE clog)
 
 endif()

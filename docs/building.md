@@ -64,16 +64,3 @@ there is no hosted machine with that compiler.
 ```bash
 CLOG_DIR=~/clog tools/build-macosx-fat.sh   # run on the OS X build host
 ```
-
-## Project Structure
-
-```
-include/peertalk.h          # Single public header (C89)
-src/core/                   # Platform-independent core
-src/platform/posix/         # BSD sockets + select()
-src/platform/mactcp/        # MacTCP async parameter blocks
-src/platform/opentransport/ # OT endpoints + notifiers
-examples/chat.c             # a complete program (Mac OS X and Linux)
-examples/classic/           # a complete classic Mac application
-tests/                      # test apps + test_seam core-logic unit tests
-```

@@ -302,7 +302,6 @@ typedef struct PT_Context_Internal {
 
     /* Memory */
     void         *memory_block;
-    size_t        memory_size;
 
     /* Time tracking */
     unsigned long current_time;        /* updated each PT_Poll */

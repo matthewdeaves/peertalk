@@ -22,8 +22,8 @@ jobs:
       - name: Build
         run: cmake -B build && cmake --build build
 
-      # test_clog_minimal, test_seam, the include layering and, on Linux, the
-      # classic backends against fake transports
+      # test_seam, the include layering and, on Linux, the classic backends
+      # against fake transports
       - name: Test
         run: ctest --test-dir build --output-on-failure
 

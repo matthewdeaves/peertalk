@@ -34,7 +34,6 @@ int pt_memory_allocate(PT_Context_Internal *ctx)
     }
 
     ctx->memory_block = block;
-    ctx->memory_size = total;
     ctx->max_peers = sz.max_peers;
     ctx->peers = (PT_Peer_Internal *)block;
     ptr = block + (size_t)sz.max_peers * sizeof(PT_Peer_Internal);
@@ -77,7 +76,6 @@ void pt_memory_free(PT_Context_Internal *ctx)
         pt_sys_free(ctx->memory_block);
         ctx->memory_block = NULL;
     }
-    ctx->memory_size = 0;
     ctx->max_peers = 0;
     ctx->peer_count = 0;
 }

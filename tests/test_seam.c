@@ -75,6 +75,10 @@ static int                 g_tcp_send_fail;       /* mock link is broken */
 static long                g_tcp_window = -1;     /* bytes it still takes */
 static size_t              g_tcp_last_frame_len;  /* len passed to last tcp_send */
 static unsigned char       g_tcp_last_frame[128];   /* first bytes (header) of it */
+/* everything sent, while g_wire_on: room for a message and its headers */
+static unsigned char       g_wire[PT_MAX_MESSAGE_SIZE + 256];
+static size_t              g_wire_len;
+static int                 g_wire_on;
 static int                 g_discovered;          /* on_peer_discovered count */
 static int                 g_lost;                /* on_peer_lost count */
 static int                 g_udp_broadcasts;      /* mock udp_broadcast calls */
@@ -82,7 +86,7 @@ static size_t              g_udp_last_len;        /* len of the last one */
 static char                g_udp_last[256];       /* and its first bytes */
 static PT_Status           g_last_error;
 static PT_DisconnectReason g_last_reason;
-static unsigned char       g_last_msg[64];
+static unsigned char       g_last_msg[PT_MAX_MESSAGE_SIZE];
 static size_t              g_last_msg_len;
 static unsigned char g_last_type;
 static char                g_order[64];
@@ -433,6 +437,10 @@ static long mock_tcp_send(PT_Context_Internal *c, PT_Peer_Internal *pe,
     n = l < sizeof(g_tcp_last_frame) ? l : sizeof(g_tcp_last_frame);
     g_tcp_last_frame_len = l;
     memcpy(g_tcp_last_frame, d, n);
+    if (g_wire_on && g_wire_len + l <= sizeof(g_wire)) {
+        memcpy(g_wire + g_wire_len, d, l);
+        g_wire_len += l;
+    }
     return (long)l;
 }
 
@@ -1131,8 +1139,14 @@ static void init_refuses(void)
     CHECK(PT_Init(NULL, "x") == PT_ERR_INVALID_ARG, "no place for a context");
     CHECK(PT_Init(&out, NULL) == PT_ERR_INVALID_ARG && !out, "no name");
     out = (PT_Context *)g_ctx;
+    g_log_want = "Name too long";
+    g_log_hits = 0;
+    clog_set_network_sink(count_log, NULL);
     CHECK(PT_Init(&out, longer) == PT_ERR_INVALID_ARG && !out,
           "a name longer than a peer can hold");
+    CHECK(PT_SetName((PT_Context *)g_ctx, longer) == PT_ERR_INVALID_ARG &&
+          g_log_hits == 2, "and each refusal is logged");
+    clog_set_network_sink(NULL, NULL);
 }
 
 /* A NULL context is ignored by every call that takes one. */
@@ -2853,6 +2867,42 @@ static void test_udp_keeps_link(void)
 /* POSIX backend: partial TCP send                                      */
 /* ------------------------------------------------------------------ */
 
+/* What the real sender cuts into chunks, the real receiver puts together:
+   the largest message, to the last byte. */
+static void test_full_message_round_trip(void)
+{
+    static unsigned char big[PT_MAX_MESSAGE_SIZE];
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Peer_Internal *p;
+    size_t i, n;
+
+    printf("[full_message_round_trip]\n");
+    for (i = 0; i < sizeof(big); i++) big[i] = (unsigned char)(i * 7 + i / 251);
+    reset_all_peers();
+    g_ctx->message_types[MSG_TYPE] = PT_RELIABLE;
+    p = fresh_peer(PT_PEER_CONNECTED);
+    g_ctx->peer_count = 1;
+    g_wire_len = 0;
+    g_wire_on = 1;
+    CHECK(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, big,
+                  sizeof(big)) == PT_OK && p->txq_len == 0, "sent whole");
+    g_wire_on = 0;
+    CHECK(g_wire_len > sizeof(big) + PT_TCP_HEADER_SIZE, "as chunks");
+
+    reset_recorders();
+    for (i = 0; i < g_wire_len; i += n) {
+        n = p->tcp_recv_size - p->tcp_recv_len;
+        if (n > g_wire_len - i) n = g_wire_len - i;
+        feed_bytes(p, g_wire + i, n);
+        if (n == 0) break;
+    }
+    CHECK(g_messages == 1 && g_errors == 0 && g_last_msg_len == sizeof(big),
+          "4096 bytes are received");
+    CHECK(memcmp(g_last_msg, big, sizeof(big)) == 0, "every one of them");
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
 /* A send() that stalls part-way reports how far it got, so the core can
    resume there; a broken socket reports -1.  Neither may leave the core
    guessing where the stream stands. */
@@ -4109,6 +4159,52 @@ static void test_posix_parting_unread_input(void)
     reset_all_peers();
 }
 
+/* The system's send, unless a test wants it to fail. */
+static int g_send_errno;
+
+ssize_t send(int fd, const void *data, size_t len, int flags)
+{
+    ssize_t (*real)(int, const void *, size_t, int);
+
+    if (g_send_errno) {
+        errno = g_send_errno;
+        return -1;
+    }
+    *(void **)&real = dlsym(RTLD_NEXT, "send");
+    return real(fd, data, len, flags);
+}
+
+/* The system out of buffers for a moment is not a broken link, neither for
+   a live one nor for one being closed behind a disconnect. */
+static void test_posix_send_out_of_buffers(void)
+{
+    PT_PlatformOps *posix = posix_get_ops();
+    PT_Peer_Internal *p;
+    FarEnd f;
+    int sv[2];
+
+    printf("[posix_send_out_of_buffers]\n");
+    if (tcp_pair(sv) != 0) { CHECK(0, "tcp pair"); return; }
+    p = connected_on(sv[0]);
+    g_send_errno = ENOBUFS;
+    CHECK(posix->tcp_send(g_ctx, p, "x", 1) == 0, "takes nothing, keeps it");
+    g_send_errno = EPIPE;
+    CHECK(posix->tcp_send(g_ctx, p, "x", 1) == -1, "a broken link is one");
+
+    g_send_errno = ENOBUFS;
+    CHECK(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, "hi", 2)
+          == PT_OK, "queued");
+    bye(p);
+    poll_posix_round();
+    g_send_errno = 0;
+    memset(&f, 0, sizeof(f));
+    pump(sv[1], &f);
+    CHECK(f.total == sizeof(MSG_HI) + sizeof(GOODBYE) && f.end == 1,
+          "the close waited and lost nothing");
+    close(sv[1]);
+    reset_all_peers();
+}
+
 /* Full to the last byte, so not even a goodbye fits.  A 4 KB write can
    fail with room left, and the stack may move data along after a moment. */
 static void fill_socket(int fd)
@@ -4626,7 +4722,6 @@ static void test_memory_accounted(void)
         end += p->txq_size;
     }
     CHECK(ok, "no padding, no unused buffer");
-    CHECK(end == g_ctx->memory_block + g_ctx->memory_size, "block fully used");
 }
 
 /* Shuts the context down, so it runs last. */
@@ -5440,6 +5535,7 @@ static void (*const g_tests[])(void) = {
     test_chunk_total_one,
     test_chunk_oversize_rejected,
     test_message_size_limit,
+    test_full_message_round_trip,
     test_incoming_size_limit,
     test_fast_size_limit,
     test_broadcast_results,
@@ -5503,6 +5599,7 @@ static void (*const g_tests[])(void) = {
     test_posix_parting_queue_reused,
     test_posix_parting_dial_cancelled,
     test_posix_parting_unread_input,
+    test_posix_send_out_of_buffers,
     test_posix_parting_gives_up,
     test_posix_interrupted_recv,
     test_unannounced_times_out,

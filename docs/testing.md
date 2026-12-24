@@ -11,7 +11,6 @@
 | test_multi | Multi-peer | N-way discovery, connect all, broadcast to all, verify receipt |
 | test_mesh | Mesh stability | Lower address connects; heartbeats flag a link that carries nothing; reconnects after a drop |
 | test_init_only | Init/shutdown | Memory allocation, error path validation |
-| test_clog_minimal | Logging | clog library verification |
 | test_seam | Core logic (white-box) | Event-seam transitions, framing/reassembly, discovery v2 parse, ranking, timeout sweeps, send-error paths, POSIX close and accept over loopback |
 | net_node | LAN mesh | One node of `tools/mesh-test.sh`: ordered delivery, kill/restart, silent peer |
 
