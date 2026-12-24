@@ -120,6 +120,15 @@ static void on_msg(PT_Peer *peer, const void *data, size_t len, void *ud)
     rec_order('M');
 }
 
+static int g_log_hits;
+static const char *g_log_want;
+
+static void count_log(const char *msg, int len, void *ud)
+{
+    (void)len; (void)ud;
+    if (strstr(msg, g_log_want)) g_log_hits++;
+}
+
 static void on_err(PT_Peer *peer, PT_Status error, const char *desc, void *ud)
 {
     (void)peer; (void)ud;
@@ -1142,12 +1151,11 @@ static void null_context_callbacks(void)
     PT_OnMessage(NULL, MSG_TYPE, NULL, NULL);
     PT_OnError(NULL, NULL, NULL);
     PT_EnableAutoMesh(NULL, 1);
-    PT_DisableDebugBroadcast(NULL);
+    PT_DisableDebugBroadcast(NULL);    /* the 1.14 name */
     PT_DebugSend(NULL, "x", 1);
     CHECK(PT_EnableDebugBroadcast(NULL, 0) == PT_ERR_INVALID_ARG &&
-          PT_SetName(NULL, "x") == PT_ERR_INVALID_ARG &&
-          PT_SendUDPBroadcast(NULL, 1, "x", 1) == PT_ERR_INVALID_ARG,
-          "setters and senders say so");
+          PT_SetName(NULL, "x") == PT_ERR_INVALID_ARG,
+          "setters say so");
     CHECK(PT_GetPeerCount(NULL) == 0 && !PT_GetPeer(NULL, 0) &&
           PT_GetPeerRank(NULL, NULL) == -1 &&
           PT_LocalAddress(NULL)[0] == '\0', "getters give nothing");
@@ -1181,8 +1189,6 @@ static void test_accessors(void)
     CHECK(PT_SetName(pub, longer) == PT_ERR_INVALID_ARG &&
           PT_SetName(pub, NULL) == PT_ERR_INVALID_ARG &&
           strcmp(g_ctx->name, name) == 0, "a bad name changes nothing");
-    CHECK(PT_SendUDPBroadcast(pub, 1, NULL, 1) == PT_ERR_INVALID_ARG,
-          "no data to broadcast");
 
     /* only links count towards a rank */
     p->ip_addr = 0x0A000005UL;
@@ -2494,6 +2500,93 @@ static void test_stall_keeps_message(void)
     reset_all_peers();
 }
 
+static void on_msg_polls(PT_Peer *peer, const void *data, size_t len,
+                         void *ud)
+{
+    on_msg(peer, data, len, ud);
+    PT_Poll((PT_Context *)g_ctx);
+}
+
+static void on_disc_polls(PT_Peer *peer, PT_DisconnectReason reason, void *ud)
+{
+    on_disc(peer, reason, ud);
+    PT_Poll((PT_Context *)g_ctx);
+}
+
+/* PT_Poll from inside a callback does nothing: no message is delivered
+   twice and no event is taken early. */
+static void test_nested_poll_refused(void)
+{
+    PT_Context *pub = (PT_Context *)g_ctx;
+    PT_PlatformOps *saved;
+    PT_Peer_Internal *p;
+    int i;
+
+    printf("[nested_poll_refused]\n");
+    saved = install_mock_ops();
+    reset_all_peers();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    reset_recorders();
+    g_script_n = g_script_cursor = 0;
+    for (i = 0; i < 2; i++) {
+        g_script[g_script_n].type = PT_EVT_DATA;
+        g_script[g_script_n].peer = p;
+        g_script[g_script_n].bytes = MSG_HI;
+        g_script[g_script_n].len = sizeof(MSG_HI);
+        g_script_n++;
+    }
+    g_ctx->nest_warned = 0;
+    g_log_want = "PT_Poll called from inside a callback";
+    g_log_hits = 0;
+    clog_set_network_sink(count_log, NULL);
+    PT_OnMessage(pub, MSG_TYPE, on_msg_polls, NULL);
+    PT_Poll(pub);
+    PT_OnMessage(pub, MSG_TYPE, on_msg, NULL);
+    CHECK(g_messages == 2, "two messages, each once");
+    CHECK(g_log_hits == 1, "and one line saying why");
+
+    PT_OnDisconnected(pub, on_disc_polls, NULL);
+    g_script_n = g_script_cursor = 0;
+    g_script[0].type = PT_EVT_DATA;
+    g_script[0].peer = p;
+    g_script[0].bytes = MSG_HI;
+    g_script[0].len = sizeof(MSG_HI);
+    g_script_n = 1;
+    PT_Disconnect(pub, (PT_Peer *)p);
+    PT_OnDisconnected(pub, on_disc, NULL);
+    CHECK(g_script_cursor == 0, "nor inside PT_Disconnect");
+    clog_set_network_sink(NULL, NULL);
+
+    g_script_n = g_script_cursor = 0;
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+/* A peer that connected before it was announced has no name: log lines give
+   its address. */
+static void test_log_names_unannounced_peer(void)
+{
+    PT_PlatformOps *saved;
+    PT_Peer_Internal *p;
+
+    printf("[log_names_unannounced_peer]\n");
+    saved = install_mock_ops();
+    reset_all_peers();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    p->name[0] = '\0';
+    strcpy(p->addr_str, "10.0.0.9");
+    p->last_tcp_activity = p->last_udp = 1000;
+    g_ctx->current_time = 1000 + PT_TCP_TIMEOUT + 1;
+    g_log_want = "TCP timeout for 10.0.0.9";
+    g_log_hits = 0;
+    clog_set_network_sink(count_log, NULL);
+    pt_check_peer_timeouts(g_ctx);
+    clog_set_network_sink(NULL, NULL);
+    CHECK(g_log_hits == 1, "the timeout names the address");
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
 /* Discovery is often stopped once a game starts, so nobody has been heard
    from for minutes: a dropped peer still gets redialled. */
 static void test_redial_after_quiet_discovery(void)
@@ -3165,7 +3258,7 @@ static void test_debug_prefix_follows_address(void)
     printf("[debug_prefix_follows_address]\n");
     reset_all_peers();
     g_ctx->local_ip = inet_addr("203.0.113.9");
-    PT_EnableDebugBroadcast((PT_Context *)g_ctx, 0);
+    PT_StartDebugBroadcast((PT_Context *)g_ctx, 0);
     pt_discovery_broadcast(g_ctx);
     CHECK(!strstr(g_ctx->debug_prefix, "203.0.113.9"), "new address in it");
     g_ctx->local_ip = saved;
@@ -4403,7 +4496,7 @@ static void test_shutdown_log_sink(PT_Context *pub)
     ops.tcp_disconnect = mock_tcp_disconnect;
     ops.tcp_read       = mock_tcp_read;
     g_ctx->platform_ops = &ops;
-    PT_EnableDebugBroadcast(pub, 0);
+    PT_StartDebugBroadcast(pub, 0);
     g_sink_ctx = pub;
     g_is_shut = g_sends_after_shutdown = 0;
     clog_set_network_sink(debug_sink, NULL);
@@ -4544,15 +4637,6 @@ static void pick_ports(void)
 /* ------------------------------------------------------------------ */
 /* What is reported, when, and how often                               */
 /* ------------------------------------------------------------------ */
-
-static int g_log_hits;
-static const char *g_log_want;
-
-static void count_log(const char *msg, int len, void *ud)
-{
-    (void)len; (void)ud;
-    if (strstr(msg, g_log_want)) g_log_hits++;
-}
 
 /* Nothing that arrives before PT_StartDiscovery is reported. */
 static void test_nothing_before_start(void)
@@ -5080,6 +5164,8 @@ static void (*const g_tests[])(void) = {
     test_each_dial_reported,
     test_posix_dial_says_refused,
     test_posix_dial_refused_at_once,
+    test_nested_poll_refused,
+    test_log_names_unannounced_peer,
 };
 
 int main(void)

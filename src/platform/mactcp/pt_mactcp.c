@@ -1116,7 +1116,7 @@ static size_t mactcp_recv_into_peer(const TCPStreamSlot *ts,
             peer->tcp_recv_len += got;
         } else {
             CLOG_INFO("TCPRcv err %d peer=%s", (int)err,
-                      peer->name[0] ? peer->name : "(unnamed)");
+                      pt_who(peer));
             return 0;
         }
     }

@@ -135,7 +135,7 @@ static PT_Status send_reliable(PT_Context_Internal *ctx,
 
     if (wire > peer->txq_size - peer->txq_len) pt_txq_flush(ctx, peer);
     if (wire > peer->txq_size - peer->txq_len) {
-        CLOG_WARN("Send queue full for %s, dropping the link", peer->name);
+        CLOG_WARN("Send queue full for %s, dropping the link", pt_who(peer));
         peer->tx_failed = 1;
         return PT_ERR_SEND_FAILED;
     }
@@ -338,7 +338,7 @@ static void check_chunk_order(PT_Context_Internal *ctx,
               chunk_payload != peer->reassembly_stride))) {
         if (pt_warn_due(ctx, &ctx->chunk_warned)) {
             CLOG_WARN("Bad chunk sequence from %s, dropping message",
-                      peer->name);
+                      pt_who(peer));
         }
         peer->reassembly_total = 0;
         peer->reassembly_received = 0;
@@ -455,7 +455,7 @@ void pt_messaging_process_tcp_data(PT_Context_Internal *ctx,
         if (next == PT_FRAME_OVERSIZE) {
             /* no sender of ours does this, and on a small buffer the
                stream would stall here for ever */
-            CLOG_WARN("Oversize frame from %s", peer->name);
+            CLOG_WARN("Oversize frame from %s", pt_who(peer));
             pt_fire_error(ctx, peer, PT_ERR_NO_ROOM,
                           "Incoming frame too large");
             pt_handle_peer_disconnect(ctx, peer, PT_DISCONNECT_ERROR);

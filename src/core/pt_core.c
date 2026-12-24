@@ -73,6 +73,11 @@ void pt_format_ip(unsigned long ip, char *buf)
     buf[pos] = '\0';
 }
 
+const char *pt_who(const PT_Peer_Internal *peer)
+{
+    return peer->name[0] != '\0' ? peer->name : peer->addr_str;
+}
+
 /* ------------------------------------------------------------------ */
 /* Error firing                                                        */
 /* ------------------------------------------------------------------ */
@@ -243,10 +248,10 @@ static int pt_drop_for_incoming(PT_Context_Internal *ctx,
                PT_KEEPALIVE_INTERVAL + 1) {
         /* A live peer sends at least a keepalive per interval: this one
            restarted and the old connection is a corpse. */
-        CLOG_INFO("%s reconnected, dropping the old link", peer->name);
+        CLOG_INFO("%s reconnected, dropping the old link", pt_who(peer));
     } else {
         CLOG_INFO("Rejecting duplicate incoming from %s "
-                  "(already connected)", peer->name);
+                  "(already connected)", pt_who(peer));
         return 0;
     }
     pt_handle_peer_disconnect(ctx, peer, PT_DISCONNECT_ERROR);
@@ -379,7 +384,7 @@ void pt_handle_peer_disconnect(PT_Context_Internal *ctx,
     peer->last_seen = ctx->current_time;
 
     CLOG_INFO("Peer %s disconnected (reason: %d)",
-              peer->name, (int)reason);
+              pt_who(peer), (int)reason);
 
     if (ctx->callbacks.on_disconnected) {
         ctx->callbacks.on_disconnected((PT_Peer *)peer, reason,
@@ -439,7 +444,7 @@ void pt_complete_connect(PT_Context_Internal *ctx,
         peer->inbound = 0;
         peer->last_tcp_activity = ctx->current_time;
         peer->last_tcp_send = ctx->current_time;
-        CLOG_INFO("TCP connected to %s", peer->name);
+        CLOG_INFO("TCP connected to %s", pt_who(peer));
         if (ctx->callbacks.on_connected) {
             ctx->callbacks.on_connected(
                 (PT_Peer *)peer,
@@ -729,7 +734,7 @@ static PT_Status pt_dial(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
        dial in flight", so it is never stored. */
     peer->connect_start = pt_platform_time();
     if (peer->connect_start == 0) peer->connect_start = 1;
-    CLOG_INFO("Connecting to %s...", peer->name);
+    CLOG_INFO("Connecting to %s...", pt_who(peer));
     return PT_OK;
 }
 
@@ -891,7 +896,7 @@ void pt_check_peer_timeouts(PT_Context_Internal *ctx)
         if (ctx->peers[i].connect_start > 0 &&
             PT_ELAPSED(ctx->current_time, ctx->peers[i].connect_start) >=
                 PT_CONNECT_TIMEOUT) {
-            CLOG_WARN("Connect timeout for %s", ctx->peers[i].name);
+            CLOG_WARN("Connect timeout for %s", pt_who(&ctx->peers[i]));
             ctx->peers[i].dial_why = PT_WHY_TIMEOUT;
             pt_fail_dial(ctx, &ctx->peers[i], PT_ERR_SEND_FAILED);
         }
@@ -907,7 +912,7 @@ void pt_check_peer_timeouts(PT_Context_Internal *ctx)
         /* TCP inactivity timeout */
         if (ctx->peers[i].state == PT_PEER_CONNECTED &&
             pt_link_dead(ctx, &ctx->peers[i])) {
-            CLOG_WARN("TCP timeout for %s", ctx->peers[i].name);
+            CLOG_WARN("TCP timeout for %s", pt_who(&ctx->peers[i]));
             pt_handle_peer_disconnect(ctx, &ctx->peers[i],
                                       PT_TIMEOUT);
         }
@@ -1005,6 +1010,15 @@ void PT_Poll(PT_Context *pub_ctx)
     PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
 
     if (!ctx) return;
+
+    /* From inside a callback the events being handled would be handled
+       again: messages repeat and others are lost. */
+    if (ctx->api_depth > 0) {
+        if (pt_warn_due(ctx, &ctx->nest_warned)) {
+            CLOG_ERR("PT_Poll called from inside a callback: ignored");
+        }
+        return;
+    }
 
     pt_api_enter(ctx);
     ctx->current_time = pt_platform_time();
@@ -1156,15 +1170,6 @@ const char *PT_LocalAddress(const PT_Context *pub_ctx)
     return local_addr_str;
 }
 
-PT_Status PT_SendUDPBroadcast(PT_Context *pub_ctx, unsigned short port,
-                              const void *data, size_t len)
-{
-    PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
-    if (!ctx) return PT_ERR_INVALID_ARG;
-    if (!data && len > 0) return PT_ERR_INVALID_ARG;
-    return ctx->platform_ops->udp_broadcast(ctx, port, data, len);
-}
-
 PT_PeerState PT_GetPeerState(const PT_Peer *pub_peer)
 {
     const PT_Peer_Internal *peer = (const PT_Peer_Internal *)pub_peer;
@@ -1192,7 +1197,7 @@ PT_Status PT_SetName(PT_Context *pub_ctx, const char *name)
 
     /* Rebuild debug prefix if debug broadcast is active */
     if (ctx->debug_port != 0) {
-        PT_EnableDebugBroadcast((PT_Context *)ctx, ctx->debug_port);
+        PT_StartDebugBroadcast((PT_Context *)ctx, ctx->debug_port);
     }
     return PT_OK;
 }
@@ -1299,7 +1304,7 @@ static void pt_build_debug_prefix(PT_Context_Internal *ctx)
     ctx->debug_prefix_len = pos;
 }
 
-PT_Status PT_EnableDebugBroadcast(PT_Context *pub_ctx, unsigned short port)
+PT_Status PT_StartDebugBroadcast(PT_Context *pub_ctx, unsigned short port)
 {
     PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
     if (!ctx) return PT_ERR_INVALID_ARG;
@@ -1334,7 +1339,7 @@ void PT_DebugSend(PT_Context *pub_ctx, const char *msg, size_t len)
                                      debug_buf, (size_t)total);
 }
 
-void PT_DisableDebugBroadcast(PT_Context *pub_ctx)
+void PT_StopDebugBroadcast(PT_Context *pub_ctx)
 {
     PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
     if (!ctx) return;

@@ -8,8 +8,8 @@
  * must be called from a single thread (the main loop). Do not call
  * PT_Poll(), PT_Send(), or callback registration from different threads.
  *
- * Do not call PT_Poll() from inside a callback. PT_Shutdown() may be
- * called from one: it takes effect when the PT_ call that ran the
+ * Do not call PT_Poll() from inside a callback (it does nothing there but
+ * log an error). PT_Shutdown() may be called from one: it takes effect when the PT_ call that ran the
  * callback returns, so do not use ctx afterwards, and do not quit the
  * application from inside that same callback.
  *
@@ -230,9 +230,7 @@ int       PT_ShouldInitiate(const PT_Context *ctx, const PT_Peer *peer);
    use PT_Disconnect/PT_DisconnectAll to tear them down). A dial that fails
    is tried again; its failures are reported to PT_OnError at most once a
    minute for each peer. A peer that either app disconnected is left alone,
-   as said at PT_Disconnect; enable=1 ends that for every peer.
-   Here the second argument is on (1) or off (0). PT_EnableDebugBroadcast's
-   is not: it is a port. */
+   as said at PT_Disconnect; enable=1 ends that for every peer. */
 void      PT_EnableAutoMesh(PT_Context *ctx, int enable);
 
 /* ------------------------------------------------------------------ */
@@ -265,7 +263,7 @@ PT_Status PT_Send(PT_Context *ctx, PT_Peer *peer,
 /* PT_Send to every connected peer (not to peers only discovered). PT_OK if
    at least one took it, or if none is connected; PT_ERR_SEND_FAILED if none
    took it. A message that is too long is PT_ERR_NO_ROOM either way. Not the
-   same as PT_SendUDPBroadcast or PT_DebugSend below. */
+   same as PT_DebugSend below. */
 PT_Status PT_Broadcast(PT_Context *ctx, unsigned char type,
                        const void *data, size_t len);
 
@@ -275,7 +273,9 @@ PT_Status PT_Broadcast(PT_Context *ctx, unsigned char type,
 
 /* Does all the work and runs all the callbacks. Call it on every pass of
    your main loop: on a classic Mac nothing moves between calls, and a peer
-   silent for 8 s is dropped. */
+   silent for 8 s is dropped. Not from inside a callback: that call does
+   nothing and logs an error, so a loop there that waits for a PeerTalk
+   event never ends. */
 void PT_Poll(PT_Context *ctx);
 
 /* ------------------------------------------------------------------ */
@@ -369,32 +369,20 @@ int              PT_GetPeerRank(const PT_Context *ctx,
                                 const PT_Peer *peer);
 
 /* ------------------------------------------------------------------ */
-/* Your own datagrams                                                  */
-/* ------------------------------------------------------------------ */
-
-/* Kept so that programs already calling it still work; nothing in PeerTalk
-   uses it. To send to the other players call PT_Broadcast, and for log lines
-   PT_DebugSend.
-
-   It sends the bytes as they are to every machine on the subnet:
-   PT_OnMessage never sees them, and you need a socket of your own to read
-   them. Do not use ports 7353 to 7355, and keep it under 1400 bytes. */
-PT_Status        PT_SendUDPBroadcast(PT_Context *ctx, unsigned short port,
-                                     const void *data, size_t len);
-
-/* ------------------------------------------------------------------ */
 /* Debug broadcast                                                     */
 /* ------------------------------------------------------------------ */
 
 /* Log lines broadcast on the subnet for another machine to read (port 0
    means 7356). PT_DebugSend adds "[name@address] " and a newline, cuts the
-   line to fit 255 bytes, and does nothing unless enabled. Peers do not
-   receive it as a message.
-   The second argument is a port, not on/off: PT_EnableDebugBroadcast(ctx, 0)
-   turns logging ON. To turn it off call PT_DisableDebugBroadcast. */
-PT_Status PT_EnableDebugBroadcast(PT_Context *ctx, unsigned short port);
+   line to fit 255 bytes, and does nothing unless started. Peers do not
+   receive it as a message. */
+PT_Status PT_StartDebugBroadcast(PT_Context *ctx, unsigned short port);
 void      PT_DebugSend(PT_Context *ctx, const char *msg, size_t len);
-void      PT_DisableDebugBroadcast(PT_Context *ctx);
+void      PT_StopDebugBroadcast(PT_Context *ctx);
+
+/* The names these had up to 1.14.1. */
+#define PT_EnableDebugBroadcast PT_StartDebugBroadcast
+#define PT_DisableDebugBroadcast PT_StopDebugBroadcast
 
 #ifdef __cplusplus
 }

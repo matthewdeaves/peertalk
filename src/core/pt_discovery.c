@@ -71,7 +71,7 @@ void pt_discovery_broadcast(PT_Context_Internal *ctx)
     }
 
     if (ctx->local_ip != before && ctx->debug_port != 0) {
-        PT_EnableDebugBroadcast((PT_Context *)ctx, ctx->debug_port);
+        PT_StartDebugBroadcast((PT_Context *)ctx, ctx->debug_port);
     }
 
     /* A slot created before we knew an address was ours is ourselves. */
@@ -194,7 +194,7 @@ static void refresh_peer(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
     /* Re-fire on_discovered for disconnected peers (R43) */
     if (peer->state == PT_PEER_DISCONNECTED) {
         peer->state = PT_PEER_DISCOVERED;
-        CLOG_INFO("Re-discovered disconnected peer: %s", peer->name);
+        CLOG_INFO("Re-discovered disconnected peer: %s", pt_who(peer));
         notify_discovered(ctx, peer);
     }
 }
@@ -205,7 +205,7 @@ static void drop_departed(PT_Context_Internal *ctx, unsigned long source_ip)
     PT_Peer_Internal *peer = pt_find_peer_by_ip(ctx, source_ip);
 
     if (!peer) return;
-    CLOG_INFO("Peer leaving: %s", peer->name);
+    CLOG_INFO("Peer leaving: %s", pt_who(peer));
     /* It quit, however its link ends: backends read UDP before the
        connections, so this is heard first.  Removing the peer then
        releases any transport it still has.  Attribution is by
@@ -261,7 +261,7 @@ static void add_peer(PT_Context_Internal *ctx, unsigned long source_ip,
     peer->state = PT_PEER_DISCOVERED;
     ctx->peer_count++;
 
-    CLOG_INFO("Discovered peer: %s", peer->name);
+    CLOG_INFO("Discovered peer: %s", pt_who(peer));
     notify_discovered(ctx, peer);
 }
 
@@ -338,7 +338,7 @@ void pt_discovery_check_timeouts(PT_Context_Internal *ctx)
             PT_ELAPSED(ctx->current_time, ctx->peers[i].last_seen) >=
                 PT_DISCOVERY_TIMEOUT) {
 
-            CLOG_INFO("Peer lost (timeout): %s", ctx->peers[i].name);
+            CLOG_INFO("Peer lost (timeout): %s", pt_who(&ctx->peers[i]));
             pt_remove_peer(ctx, &ctx->peers[i]);
         }
     }

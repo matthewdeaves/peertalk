@@ -96,6 +96,9 @@ static void test_emit_log(int is_warn, const char *fmt, ...)
 
 /* A check that failed.  Every verdict requires none: a test must not print
    PASS after one of these. */
+#ifdef __GNUC__
+__attribute__((unused))   /* not every test program counts failures */
+#endif
 static int g_test_failures = 0;
 #define TEST_FAIL(fmt, ...) \
     do { g_test_failures++; \
@@ -107,7 +110,7 @@ static int g_test_failures = 0;
 static __attribute__((unused)) void test_remote_log_enable(PT_Context *ctx)
 {
     g_test_log_ctx = ctx;
-    PT_EnableDebugBroadcast(ctx, 0);
+    PT_StartDebugBroadcast(ctx, 0);
 }
 
 /* ------------------------------------------------------------------ */
