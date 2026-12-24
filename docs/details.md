@@ -3,6 +3,14 @@
 What to know once your app is talking. The functions themselves are described in
 [`include/peertalk.h`](../include/peertalk.h).
 
+## Other PeerTalk programs on the network
+
+They are all found and joined unless each says which it is:
+`PT_SetAppID(ctx, "chess 2");` before `PT_StartDiscovery`. Programs with an
+identity meet only those with the same one, and are invisible to programs
+built with 1.14.1 or older. So set none if you must still meet your own earlier
+release. `include/peertalk.h` has the details.
+
 ## Connections and messages
 
 - A peer that goes silent is disconnected after 8 s, or 20 s if only its
@@ -75,6 +83,7 @@ the API and the wire format is that of 1.14, but a few results differ:
 - A peer that was never connected stays `PT_PEER_DISCOVERED` after a failed
   dial (was `PT_PEER_DISCONNECTED`).
 - A failed `PT_Init` sets the context pointer to `NULL`.
+- New: `PT_SetAppID`. A program that does not call it behaves as before.
 - A message over 4096 bytes from the other end is refused and the link
   dropped, and `PT_OnMessage` ignores types 254 and 255.
 

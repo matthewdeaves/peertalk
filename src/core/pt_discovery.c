@@ -13,11 +13,16 @@
 
 /*
  * pt_discovery_build_packet -- Pre-build the cached discovery packet.
- * Call after ctx->name changes (PT_Init, PT_SetName).
+ * Call after ctx->name or ctx->app_id changes.
+ *
+ * With an app identity an empty string goes where the name was, then the
+ * identity, then the name.  Releases before PT_SetAppID take an empty name
+ * for a bad packet and drop it, so they never see such a program.
  */
 void pt_discovery_build_packet(PT_Context_Internal *ctx)
 {
-    size_t namelen;
+    size_t namelen, applen;
+    size_t at = PT_DISCOVERY_HEADER;
 
     ctx->discovery_pkt[0] = PT_MAGIC_0;
     ctx->discovery_pkt[1] = PT_MAGIC_1;
@@ -26,11 +31,18 @@ void pt_discovery_build_packet(PT_Context_Internal *ctx)
     ctx->discovery_pkt[4] = PT_WIRE_VERSION;
     ctx->discovery_pkt[5] = PT_DISCOVERY_FLAG_ANNOUNCE;
 
+    applen = strlen(ctx->app_id);
+    if (applen > 0) {
+        ctx->discovery_pkt[at++] = '\0';
+        memcpy(ctx->discovery_pkt + at, ctx->app_id, applen + 1);
+        at += applen + 1;
+    }
+
     namelen = strlen(ctx->name);
     if (namelen > PT_NAME_MAX) namelen = PT_NAME_MAX;
-    memcpy(ctx->discovery_pkt + PT_DISCOVERY_HEADER, ctx->name, namelen);
-    ctx->discovery_pkt[PT_DISCOVERY_HEADER + namelen] = '\0';
-    ctx->discovery_pkt_len = PT_DISCOVERY_HEADER + namelen + 1;
+    memcpy(ctx->discovery_pkt + at, ctx->name, namelen);
+    ctx->discovery_pkt[at + namelen] = '\0';
+    ctx->discovery_pkt_len = at + namelen + 1;
 }
 
 static int pt_is_own_ip(const PT_Context_Internal *ctx, unsigned long ip)
@@ -86,12 +98,28 @@ void pt_discovery_broadcast_leave(PT_Context_Internal *ctx)
 /* Discovery receive                                                   */
 /* ------------------------------------------------------------------ */
 
-/* Is this a discovery packet we understand?  1: yes, and the sender's name
-   is set; 0: no; -1: PeerTalk, but another wire version. */
-static int parse_discovery(const unsigned char *pkt, size_t len,
-                           const char **name, size_t *namelen)
+/* The string at *at, which must end inside the packet and be 1 to max
+   bytes.  NULL if not; else *at is moved past it. */
+static const char *take_string(const unsigned char *pkt, size_t len,
+                               size_t *at, size_t max)
 {
+    const char *s = (const char *)(pkt + *at);
     const char *nul;
+
+    if (*at >= len) return NULL;
+    nul = (const char *)memchr(s, '\0', len - *at);
+    if (!nul || nul == s || (size_t)(nul - s) > max) return NULL;
+    *at += (size_t)(nul - s) + 1;
+    return s;
+}
+
+/* Is this a discovery packet we understand?  1: yes, and the sender's name
+   and app identity ("" none) are set; 0: no; -1: PeerTalk, but another wire
+   version. */
+static int parse_discovery(const unsigned char *pkt, size_t len,
+                           const char **app, const char **name)
+{
+    size_t at = PT_DISCOVERY_HEADER;
 
     /* Validate minimum size: header + at least 1 byte name + null */
     if (len < PT_DISCOVERY_HEADER + 2) return 0;
@@ -103,12 +131,31 @@ static int parse_discovery(const unsigned char *pkt, size_t len,
     /* Validate version */
     if (pkt[4] != PT_WIRE_VERSION) return -1;
 
-    /* Extract name — must find null terminator within received bytes */
-    *name = (const char *)(pkt + PT_DISCOVERY_HEADER);
-    nul = (const char *)memchr(*name, '\0', len - PT_DISCOVERY_HEADER);
-    if (!nul) return 0; /* no null terminator — discard */
-    *namelen = (size_t)(nul - *name);
-    return *namelen != 0 && *namelen <= PT_NAME_MAX;
+    *app = "";
+    if (pkt[at] == '\0') {   /* see pt_discovery_build_packet */
+        at++;
+        *app = take_string(pkt, len, &at, PT_APP_ID_MAX);
+        if (!*app) return 0;
+    }
+    *name = take_string(pkt, len, &at, PT_NAME_MAX);
+    return *name != NULL;
+}
+
+int pt_discovery_is_other_app(const PT_Context_Internal *ctx, unsigned long ip)
+{
+    int i;
+    for (i = 0; i < PT_OTHER_APPS; i++) {
+        if (ctx->other_app[i] == ip) return 1;
+    }
+    return 0;
+}
+
+static void forget_other_app(PT_Context_Internal *ctx, unsigned long ip)
+{
+    int i;
+    for (i = 0; i < PT_OTHER_APPS; i++) {
+        if (ctx->other_app[i] == ip) ctx->other_app[i] = 0;
+    }
 }
 
 /* Say why a peer is invisible, but not for each of its announcements. */
@@ -136,13 +183,13 @@ static void notify_discovered(PT_Context_Internal *ctx,
 
 /* Another announcement from a peer we already have. */
 static void refresh_peer(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
-                         const char *name, size_t namelen)
+                         const char *name)
 {
     /* Update last_seen */
     peer->last_seen = ctx->current_time;
     /* Update name if it changed (rare) */
     if (strcmp(peer->name, name) != 0) {
-        memcpy(peer->name, name, namelen + 1);
+        memcpy(peer->name, name, strlen(name) + 1);
     }
     /* Re-fire on_discovered for disconnected peers (R43) */
     if (peer->state == PT_PEER_DISCONNECTED) {
@@ -152,8 +199,35 @@ static void refresh_peer(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
     }
 }
 
+/* The program we knew at this address is gone. */
+static void drop_departed(PT_Context_Internal *ctx, unsigned long source_ip)
+{
+    PT_Peer_Internal *peer = pt_find_peer_by_ip(ctx, source_ip);
+
+    if (!peer) return;
+    CLOG_INFO("Peer leaving: %s", peer->name);
+    /* It quit, however its link ends: backends read UDP before the
+       connections, so this is heard first.  Removing the peer then
+       releases any transport it still has.  Attribution is by
+       source IP, as for every UDP packet (ARCHITECTURE.md, trust
+       boundary). */
+    pt_handle_peer_disconnect(ctx, peer, PT_QUIT);
+    pt_remove_peer(ctx, peer);
+}
+
+/* Its program is not ours: whoever we had there has left, and it is not to
+   be let in. */
+static void note_other_app(PT_Context_Internal *ctx, unsigned long source_ip)
+{
+    if (!pt_discovery_is_other_app(ctx, source_ip)) {
+        ctx->other_app[ctx->other_next] = source_ip;
+        ctx->other_next = (ctx->other_next + 1) % PT_OTHER_APPS;
+    }
+    drop_departed(ctx, source_ip);
+}
+
 static void add_peer(PT_Context_Internal *ctx, unsigned long source_ip,
-                     const char *name, size_t namelen)
+                     const char *name)
 {
     PT_Peer_Internal *peer = pt_alloc_peer(ctx);
     if (!peer) {
@@ -166,7 +240,7 @@ static void add_peer(PT_Context_Internal *ctx, unsigned long source_ip,
 
     peer->ip_addr = source_ip;
     pt_format_ip(source_ip, peer->addr_str);
-    memcpy(peer->name, name, namelen + 1);
+    memcpy(peer->name, name, strlen(name) + 1);
     peer->last_seen = ctx->current_time;
     peer->state = PT_PEER_DISCOVERED;
     ctx->peer_count++;
@@ -182,8 +256,8 @@ void pt_discovery_receive(PT_Context_Internal *ctx,
                           unsigned long source_ip)
 {
     const unsigned char *pkt = (const unsigned char *)data;
+    const char *app;
     const char *name;
-    size_t namelen;
     int parsed;
     PT_Peer_Internal *peer;
 
@@ -191,7 +265,7 @@ void pt_discovery_receive(PT_Context_Internal *ctx,
        endpoints bound from PT_Init, so packets do arrive by then. */
     if (!ctx->discovery_listening) return;
 
-    parsed = parse_discovery(pkt, len, &name, &namelen);
+    parsed = parse_discovery(pkt, len, &app, &name);
     if (!parsed) return;
 
     /* Filter own IP */
@@ -202,28 +276,23 @@ void pt_discovery_receive(PT_Context_Internal *ctx,
         return;
     }
 
-    /* Handle leave packet — immediately remove peer */
+    if (strcmp(app, ctx->app_id) != 0) {
+        note_other_app(ctx, source_ip);
+        return;
+    }
+    forget_other_app(ctx, source_ip);
+
     if (pkt[5] == PT_DISCOVERY_FLAG_LEAVE) {
-        peer = pt_find_peer_by_ip(ctx, source_ip);
-        if (peer) {
-            CLOG_INFO("Peer leaving: %s", peer->name);
-            /* It quit, however its link ends: backends read UDP before the
-               connections, so this is heard first.  Removing the peer then
-               releases any transport it still has.  Attribution is by
-               source IP, as for every UDP packet (ARCHITECTURE.md, trust
-               boundary). */
-            pt_handle_peer_disconnect(ctx, peer, PT_QUIT);
-            pt_remove_peer(ctx, peer);
-        }
+        drop_departed(ctx, source_ip);
         return;
     }
 
     /* Find existing peer or create new one */
     peer = pt_find_peer_by_ip(ctx, source_ip);
     if (peer) {
-        refresh_peer(ctx, peer, name, namelen);
+        refresh_peer(ctx, peer, name);
     } else {
-        add_peer(ctx, source_ip, name, namelen);
+        add_peer(ctx, source_ip, name);
     }
 }
 

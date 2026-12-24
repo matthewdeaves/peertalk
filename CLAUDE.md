@@ -162,7 +162,7 @@ Both sides' logs land in one file; filter by IP. Verified on the Mac SE (68k/Mac
 
 - **Listener counter**: `g_mactcp.listener_count` tracks active listeners via increment/decrement instead of scanning every TCP stream at the end of each poll.
 - **Pooled param blocks**: `g_mactcp.recv_pb` (TCPRcv) and `g_mactcp.bfr_ret_pb` (UDPBfrReturn) are pre-initialized at `mactcp_init()` with immutable fields (`ioCRefNum`, `csCode`, `ioCompletion`). Hot-path poll only sets per-call fields (`tcpStream`, `rcvBuff`, `rcvBuffLen`). Eliminates 4+ `memset()` calls per poll cycle.
-- **Cached discovery packet**: `ctx->discovery_pkt[]` is pre-built by `pt_discovery_build_packet()` at init and on `PT_SetName()`. Broadcast sends the cached buffer directly — no `strlen()`, `memcpy()`, or stack allocation per broadcast.
+- **Cached discovery packet**: `ctx->discovery_pkt[]` is pre-built by `pt_discovery_build_packet()` at init and on `PT_SetName()` and `PT_SetAppID()`. Broadcast sends the cached buffer directly — no `strlen()`, `memcpy()`, or stack allocation per broadcast.
 
 ## Code Style
 

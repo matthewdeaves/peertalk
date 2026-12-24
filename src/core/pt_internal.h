@@ -38,7 +38,11 @@
 
 #define PT_NAME_MAX         31
 #define PT_DISCOVERY_HEADER 6   /* 4 magic + 1 version + 1 flags */
-#define PT_DISCOVERY_MAX    38  /* header + 32 name bytes */
+/* header, then an empty string and the app identity if there is one, then
+   the name; each string with its NUL */
+#define PT_DISCOVERY_MAX    (PT_DISCOVERY_HEADER + 1 + PT_APP_ID_MAX + 1 + \
+                             PT_NAME_MAX + 1)
+#define PT_OTHER_APPS       16  /* addresses remembered as other programs */
 
 #define PT_TCP_HEADER_SIZE      4   /* 2 len + 1 type + 1 flags */
 #define PT_TCP_CHUNK_HEADER     8   /* 2 len + 1 type + 1 flags + 2 seq + 2 total */
@@ -249,6 +253,10 @@ typedef struct PT_Peer_Internal {
 
 typedef struct PT_Context_Internal {
     char          name[PT_NAME_MAX + 1];
+    char          app_id[PT_APP_ID_MAX + 1];   /* "" none */
+    /* addresses whose latest announcement was another program's; 0 free */
+    unsigned long other_app[PT_OTHER_APPS];
+    int           other_next;       /* the slot to overwrite next */
     unsigned long local_ip;         /* network byte order */
 
     /* Every address of this host and its netmask (POSIX fills these;
@@ -345,6 +353,8 @@ void      pt_discovery_broadcast_leave(PT_Context_Internal *ctx);
 void      pt_discovery_receive(PT_Context_Internal *ctx,
                                const void *data, size_t len,
                                unsigned long source_ip);
+int       pt_discovery_is_other_app(const PT_Context_Internal *ctx,
+                                    unsigned long ip);
 void      pt_discovery_check_timeouts(PT_Context_Internal *ctx);
 
 /* pt_messaging.c */

@@ -149,6 +149,26 @@ void      PT_Shutdown(PT_Context *ctx);
 PT_Status PT_StartDiscovery(PT_Context *ctx);
 void      PT_StopDiscovery(PT_Context *ctx);
 
+/* Optional: say which program this is, so that other PeerTalk programs on
+   the network are left alone. Call it before PT_StartDiscovery. app_id is
+   copied, at most PT_APP_ID_MAX bytes; put your protocol version in it
+   ("chess 2") if old and new builds should not meet. NULL or "" sets none,
+   which is how things were before this call existed. PT_ERR_INVALID_ARG if
+   it is too long or discovery has begun.
+
+   Peers whose identity differs, "none" included, are not reported or dialled,
+   and their connections are refused. So a program with an identity cannot
+   meet one built with PeerTalk 1.14.1 or older, your own releases included:
+   those never see it (they discard its announcements).
+
+   The refusal goes by announcements; a connection carries no identity. A
+   program that has just started may accept one from another program before
+   hearing it announce, and drops it when it does (within 2 s). The other
+   program only tries if this address was running its own kind of program
+   moments ago. */
+#define PT_APP_ID_MAX 15
+PT_Status PT_SetAppID(PT_Context *ctx, const char *app_id);
+
 /* ------------------------------------------------------------------ */
 /* Connections                                                         */
 /* ------------------------------------------------------------------ */

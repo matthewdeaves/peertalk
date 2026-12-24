@@ -27,6 +27,8 @@ for up to four players across four decades of Macs.
 - **No big transfers.** A message is at most 4096 bytes; split anything longer.
 - **No large crowds.** A classic Mac knows at most 7 other machines.
 - **One program per machine** can use it at a time.
+- **No matching of programs unless you ask.** Every PeerTalk program on the
+  network joins every other, unless each names itself with `PT_SetAppID`.
 
 ## Works on
 

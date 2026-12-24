@@ -3099,6 +3099,147 @@ static void test_reserved_types(void)
     reset_all_peers();
 }
 
+/* parse_discovery as release 1.14.1 has it, to show what that release makes
+   of an announcement carrying an app identity. */
+static int parse_discovery_1_14_1(const unsigned char *pkt, size_t len,
+                                  const char **name, size_t *namelen)
+{
+    const char *nul;
+
+    if (len < PT_DISCOVERY_HEADER + 2) return 0;
+    if (pkt[0] != PT_MAGIC_0 || pkt[1] != PT_MAGIC_1 ||
+        pkt[2] != PT_MAGIC_2 || pkt[3] != PT_MAGIC_3) return 0;
+    if (pkt[4] != PT_WIRE_VERSION) return 0;
+    *name = (const char *)(pkt + PT_DISCOVERY_HEADER);
+    nul = (const char *)memchr(*name, '\0', len - PT_DISCOVERY_HEADER);
+    if (!nul) return 0;
+    *namelen = (size_t)(nul - *name);
+    return *namelen != 0 && *namelen <= PT_NAME_MAX;
+}
+
+/* What a program with this identity and name announces. */
+static size_t announcement(unsigned char *buf, const char *app,
+                           const char *name, unsigned char flags)
+{
+    PT_Context *pub = (PT_Context *)g_ctx;
+    char saved[PT_NAME_MAX + 1];
+    int listening = g_ctx->discovery_listening;
+    char mine[PT_APP_ID_MAX + 1];
+    size_t len;
+
+    strcpy(saved, g_ctx->name);
+    strcpy(mine, g_ctx->app_id);
+    g_ctx->discovery_listening = 0;
+    PT_SetAppID(pub, app);
+    PT_SetName(pub, name);
+    len = g_ctx->discovery_pkt_len;
+    memcpy(buf, g_ctx->discovery_pkt, len);
+    buf[5] = flags;
+    PT_SetAppID(pub, mine);
+    PT_SetName(pub, saved);
+    g_ctx->discovery_listening = listening;
+    return len;
+}
+
+static void hear(const char *app, unsigned char flags, unsigned long ip)
+{
+    unsigned char pkt[PT_DISCOVERY_MAX];
+    size_t len = announcement(pkt, app, "Bob", flags);
+    pt_discovery_receive(g_ctx, pkt, len, ip);
+}
+
+static void test_app_id_packet(void)
+{
+    PT_Context *pub = (PT_Context *)g_ctx;
+    unsigned char pkt[PT_DISCOVERY_MAX];
+    const char *name;
+    size_t namelen, len;
+    static const unsigned char plain[] =
+        { 'P', 'T', 'L', 'K', 2, 0, 'B', 'o', 'b', 0 };
+    static const unsigned char with[] =
+        { 'P', 'T', 'L', 'K', 2, 0, 0, 'g', '1', 0, 'B', 'o', 'b', 0 };
+
+    printf("[app_id_packet]\n");
+    len = announcement(pkt, NULL, "Bob", PT_DISCOVERY_FLAG_ANNOUNCE);
+    CHECK(len == sizeof(plain) && memcmp(pkt, plain, len) == 0,
+          "no identity: the bytes are as before");
+    CHECK(parse_discovery_1_14_1(pkt, len, &name, &namelen) == 1,
+          "1.14.1 reads them");
+    len = announcement(pkt, "g1", "Bob", PT_DISCOVERY_FLAG_ANNOUNCE);
+    CHECK(len == sizeof(with) && memcmp(pkt, with, len) == 0,
+          "with identity: as documented");
+    CHECK(parse_discovery_1_14_1(pkt, len, &name, &namelen) == 0,
+          "1.14.1 drops it");
+    len = announcement(pkt, "123456789012345",
+                       "1234567890123456789012345678901",
+                       PT_DISCOVERY_FLAG_ANNOUNCE);
+    CHECK(len == PT_DISCOVERY_MAX, "the longest fills the packet exactly");
+    CHECK(PT_SetAppID(pub, "1234567890123456") == PT_ERR_INVALID_ARG,
+          "16 bytes is too long");
+    g_ctx->discovery_listening = 1;
+    CHECK(PT_SetAppID(pub, "late") == PT_ERR_INVALID_ARG,
+          "not once discovery has begun");
+    g_ctx->discovery_listening = 0;
+}
+
+static void test_app_id_peers(void)
+{
+    PT_Context *pub = (PT_Context *)g_ctx;
+    PT_PlatformPeer link;
+    unsigned char pkt[PT_DISCOVERY_MAX];
+    unsigned long a = 0x0A000005UL, b = 0x0A000006UL;
+    size_t len;
+
+    printf("[app_id_peers]\n");
+    reset_all_peers();
+    reset_recorders();
+    memset(&link, 0, sizeof(link));
+    CHECK(PT_SetAppID(pub, "g1") == PT_OK, "set");
+    g_ctx->discovery_listening = 1;
+
+    hear("g1", PT_DISCOVERY_FLAG_ANNOUNCE, a);
+    CHECK(g_discovered == 1 && pt_find_peer_by_ip(g_ctx, a),
+          "the same identity is reported");
+    CHECK(pt_find_peer_by_ip(g_ctx, a) &&
+          strcmp(pt_find_peer_by_ip(g_ctx, a)->name, "Bob") == 0, "by name");
+    hear("g2", PT_DISCOVERY_FLAG_ANNOUNCE, b);
+    hear(NULL, PT_DISCOVERY_FLAG_ANNOUNCE, b + 1);
+    CHECK(g_discovered == 1 && g_ctx->peer_count == 1,
+          "another, or none, is not");
+    CHECK(!pt_handle_incoming_connection(g_ctx, b, &link) &&
+          !pt_handle_incoming_connection(g_ctx, b + 1, &link),
+          "nor are their connections taken");
+
+    /* cut short inside the identity */
+    len = announcement(pkt, "g1", "Bob", PT_DISCOVERY_FLAG_ANNOUNCE);
+    pt_discovery_receive(g_ctx, pkt, len - 5, b + 2);
+    CHECK(g_ctx->peer_count == 1, "a cut packet is nobody");
+
+    /* the machine at a now runs something else */
+    hear("g2", PT_DISCOVERY_FLAG_ANNOUNCE, a);
+    CHECK(g_ctx->peer_count == 0 && g_lost == 1, "another program: gone");
+    CHECK(!pt_handle_incoming_connection(g_ctx, a, &link), "and refused");
+    hear("g1", PT_DISCOVERY_FLAG_ANNOUNCE, a);
+    CHECK(pt_handle_incoming_connection(g_ctx, a, &link) != NULL,
+          "ours again: taken");
+
+    /* no identity: identified programs are not seen either */
+    reset_all_peers();
+    reset_recorders();
+    g_ctx->discovery_listening = 0;
+    PT_SetAppID(pub, "");
+    g_ctx->discovery_listening = 1;
+    hear("g1", PT_DISCOVERY_FLAG_ANNOUNCE, b);
+    CHECK(g_discovered == 0 && g_ctx->peer_count == 0, "not reported");
+    CHECK(!pt_handle_incoming_connection(g_ctx, b, &link), "not taken");
+    CHECK(pt_handle_incoming_connection(g_ctx, b + 7, &link) != NULL,
+          "a caller not yet heard is taken, as before");
+
+    g_ctx->discovery_listening = 0;
+    PT_SetAppID(pub, NULL);
+    reset_all_peers();
+}
+
 /* A peer dropped and another dialled onto the same fd number must not be
    read as connected from the events select() saw for the old one. */
 static void test_reused_fd(void)
@@ -4222,6 +4363,8 @@ int main(void)
     test_udp_drain_bounded();
     test_empty_datagram();
     test_reserved_types();
+    test_app_id_packet();
+    test_app_id_peers();
     test_reused_fd();
     test_posix_parting_full_socket();
     test_posix_parting_queue_reused();

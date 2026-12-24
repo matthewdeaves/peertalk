@@ -242,6 +242,11 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
     /* not before PT_StartDiscovery: Open Transport listens from PT_Init */
     if (!ctx->discovery_listening) return NULL;
 
+    if (pt_discovery_is_other_app(ctx, peer_ip)) {
+        CLOG_DEBUG("Refusing a connection from another program");
+        return NULL;
+    }
+
     peer = pt_find_peer_by_ip(ctx, peer_ip);
 
     if (peer && peer->state == PT_PEER_CONNECTED) {
@@ -616,6 +621,20 @@ static PT_Status pt_listen_all(PT_Context_Internal *ctx)
     tcp = ctx->platform_ops->tcp_listen(ctx);
     if (disc != PT_OK) return disc;
     return msg != PT_OK ? msg : tcp;
+}
+
+PT_Status PT_SetAppID(PT_Context *pub_ctx, const char *app_id)
+{
+    PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
+    size_t len;
+
+    if (!ctx || ctx->discovery_listening) return PT_ERR_INVALID_ARG;
+    if (!app_id) app_id = "";
+    len = strlen(app_id);
+    if (len > PT_APP_ID_MAX) return PT_ERR_INVALID_ARG;
+    memcpy(ctx->app_id, app_id, len + 1);
+    pt_discovery_build_packet(ctx);
+    return PT_OK;
 }
 
 PT_Status PT_StartDiscovery(PT_Context *pub_ctx)

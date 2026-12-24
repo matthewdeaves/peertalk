@@ -149,7 +149,7 @@ graph LR
 ```mermaid
 graph LR
     subgraph wire ["Wire Protocol v2"]
-        disc["<b>Discovery</b><br/>UDP :7353<br/><i>6B hdr + name, every 2s</i>"]
+        disc["<b>Discovery</b><br/>UDP :7353<br/><i>6B hdr + name (and app identity), every 2s</i>"]
         tcp["<b>TCP Frame</b><br/>TCP :7354<br/><i>4B hdr + payload</i>"]
         chunk["<b>TCP Chunk</b><br/>TCP :7354<br/><i>8B hdr + seq/total</i>"]
         udp["<b>UDP Fast</b><br/>UDP :7355<br/><i>3B hdr, max 1400B</i>"]
@@ -369,6 +369,21 @@ graph TB
     style events fill:#438dd5,stroke:#2e6295,color:#fff
     style done fill:#1168bd,stroke:#0b4884,color:#fff
 ```
+
+## Which program is it (PT_SetAppID)
+
+Every PeerTalk program uses the same ports, so without this two different games on one network join each other. The identity travels only in the discovery announcement:
+
+| | Bytes after the 6-byte header |
+|---|---|
+| No identity (as before) | name, NUL |
+| With identity | NUL, identity, NUL, name, NUL |
+
+- **Why the empty string first.** Releases up to 1.14.1 read a name of no bytes and drop the packet without a word. So they never list, dial or warn about a program with an identity. Appending the identity after the name would have been ignored by them, and they would have joined it.
+- **No new wire version.** Programs with no identity send and read exactly what they did, so they still meet older releases.
+- **Another identity** (or none, to a program that has one) is treated as that address having left, and the address is remembered (16 of them) so that a connection from it is refused.
+- **Nothing on TCP.** Saying the identity on the connection would mean holding every link back until it had spoken, on all four backends, to cover only a program that started within the last 2 s and is dialled by one with stale news of its address. That case is described in the header.
+- **A string, set by its own call**, rather than a new argument to `PT_Init`: existing programs compile as they are. A version, if wanted, is part of the string.
 
 ## Trust boundary and sender identity
 
