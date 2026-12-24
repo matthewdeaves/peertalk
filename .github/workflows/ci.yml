@@ -85,6 +85,14 @@ jobs:
             -DPT_PLATFORM=MACTCP
           cmake --build build-68k
 
+      # running it takes a Mac SE ROM, which CI does not have
+      - name: Build the empty-poll bench
+        run: |
+          cmake -B build-sebench -S tools/sebench \
+            -DCMAKE_TOOLCHAIN_FILE=/Retro68-build/toolchain/m68k-apple-macos/cmake/retro68.toolchain.cmake \
+            -DPT_PLATFORM=MACTCP
+          cmake --build build-sebench
+
   build-ppc-mactcp:
     runs-on: ubuntu-24.04
     container:
