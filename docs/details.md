@@ -69,13 +69,20 @@ A keep-alive is 10 bytes each way (6 of them for
 link with nothing else to send, and every 5 s while fast messages go to a
 2.0 peer: seven links of a game that sends fast messages all the time cost 1.4
 keep-alives a second each way, not 3.5. Each machine also sends one
-announcement every 2 s. To count again after a change:
+announcement every 2 s.
+
+A game of four Macs, each sending every other one a 40-byte fast message ten
+times a second and polling every tick, costs about 38 ms of each second in
+PeerTalk's own code, and its longest poll 3.7 ms. The calls that change who is
+there hold an SE for less: a join 1.3 ms, `PT_Disconnect` 0.6 ms, the poll that
+finds a peer gone silent 6 ms, `PT_Shutdown` 1.9 ms. MacTCP's own work comes on
+top and is the larger part of a game's traffic.
+
+To count again after a change (it needs Docker, Retro68 and GameKit's
+simulator, and fails when a figure or the code's size passes its limit):
 
 ```sh
-cmake -S tools/cost68k -B build-cost \
-  -DCMAKE_TOOLCHAIN_FILE=$T/m68k-apple-macos/cmake/retro68.toolchain.cmake \
-  -DCLOG_DIR=/path/to/clog -DSIM68K_DIR=/path/to/gamekit/tools/sim68k
-cmake --build build-cost --target cost
+CLOG_DIR=/path/to/clog SIM68K_DIR=/path/to/gamekit/tools/sim68k tools/cost68k/run.sh
 ```
 
 ## Upgrading to the release after 1.14.1
