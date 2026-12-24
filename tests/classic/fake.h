@@ -34,6 +34,7 @@ void   fake_accept_cookie_listener(void);    /* cookie = listener ("ref") */
 void   fake_accept_cookie_opaque(void);      /* cookie = neither */
 void   fake_udp_stall(int on);               /* MacTCP: UDPWrite hangs (ARP) */
 void   fake_udp_stall_for(unsigned long ticks); /* ... then completes */
+void   fake_udp_hang_release(void);         /* MacTCP: no release completes */
 void   fake_fail_write(void);                /* MacTCP: the next UDPWrite */
 void   fake_lose_fin(int c);                 /* MacTCP: TCPClose unanswered */
 int    fake_sends_pending(int c);            /* MacTCP: TCPSends under way */

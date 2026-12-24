@@ -115,6 +115,7 @@ typedef struct {
 typedef struct {
     UDPTxBlock  tx[UDP_TX_BLOCKS];
     UDPiopb     read_pb[2][UDP_READS];
+    UDPiopb     release_pb;     /* for the release at quit */
     char        discovery_rcv[UDP_BUF_SIZE];
     char        message_rcv[UDP_MSG_BUF_SIZE];
 } UDPMemory;
@@ -425,6 +426,29 @@ static void udp_release(UDPStreamSlot *us)
     us->released = 1;
 }
 
+/* The release at quit, for memory that survives us: a driver that stopped
+   sending may not answer this either, so it gets the same wait.  1 if the
+   stream is gone. */
+static int udp_release_in_time(UDPStreamSlot *us)
+{
+    UDPiopb *pb = &g_mactcp.udp_mem->release_pb;
+    unsigned long start = TickCount();
+
+    memset(pb, 0, sizeof(*pb));
+    pb->ioCRefNum = g_mactcp.driver_ref;
+    pb->udpStream = us->stream;
+    pb->csCode = UDPRelease;
+    PBControlAsync((ParmBlkPtr)pb);
+    while (pb->ioResult == inProgress &&
+           TickCount() - start < UDP_QUIT_TICKS) {
+        /* mull-ignore-next: cxx_remove_void_call, yields to the Mac */
+        SystemTask();
+    }
+    if (pb->ioResult == inProgress) return 0;
+    us->stream = 0;
+    return 1;
+}
+
 /* Carry a restart as far as it can go without waiting. */
 static void udp_step(PT_Context_Internal *ctx, UDPStreamSlot *us)
 {
@@ -522,8 +546,8 @@ static void wait_for_writes(void)
 }
 
 /* Release both UDP streams.  With memory in the system heap, one whose write
-   is stuck stays open, and so does the memory: its port is then taken until
-   restart.  Without it, quitting waits for the write. */
+   or release is stuck stays open, and so does the memory: its port is then
+   taken until restart.  Without it, quitting waits for the driver. */
 static void close_udp(void)
 {
     UDPStreamSlot *both[2];
@@ -538,8 +562,11 @@ static void close_udp(void)
         if (g_mactcp.udp_mem_survives && udp_writing(both[i])) {
             CLOG_WARN("UDPWrite stuck; port %u left open", both[i]->port);
             left = 1;
-        } else {
+        } else if (!g_mactcp.udp_mem_survives) {
             udp_release(both[i]);
+        } else if (!udp_release_in_time(both[i])) {
+            CLOG_WARN("UDPRelease stuck; port %u left open", both[i]->port);
+            left = 1;
         }
     }
     if (!left) DisposePtr((Ptr)g_mactcp.udp_mem);

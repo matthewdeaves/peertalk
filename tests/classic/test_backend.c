@@ -2498,6 +2498,22 @@ static void t_udp_quit_stalled(void)
     CHECK(fake_allocated == 0, "nothing left in our own heap");
 }
 
+/* Quit while the driver does not answer even a release: the same wait, and
+   the streams and their memory are left. */
+static void t_udp_quit_no_answer(void)
+{
+    unsigned long before;
+    start();
+    fake_udp_hang_release();
+    before = fake_ticks;
+    PT_Shutdown(ctx);
+    CHECK(fake_ticks - before >= 2 * 180 && fake_ticks - before <= 7 * 60,
+          "each of the two releases is waited for, and no longer");
+    CHECK(fake_udp_misuse == 0, "no UDPRelease with a write pending");
+    CHECK(fake_sys_allocated > 0, "their memory is left");
+    CHECK(fake_allocated == 0, "nothing left in our own heap");
+}
+
 /* A restart with a write stuck is finished by later polls, never by
    waiting. */
 static void t_udp_restart_stalled(void)
@@ -2955,6 +2971,7 @@ static const Test tests[] = {
     {"one_listener", t_one_listener},
     {"streams_start_clean", t_streams_start_clean},
     {"udp_quit_stalled", t_udp_quit_stalled},
+    {"udp_quit_no_answer", t_udp_quit_no_answer},
     {"udp_restart_stalled", t_udp_restart_stalled},
     {"recreate_fails", t_recreate_fails},
     {"udp_no_sys_heap", t_udp_no_sys_heap},

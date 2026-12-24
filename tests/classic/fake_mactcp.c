@@ -200,6 +200,9 @@ static OSErr udp_read(UDPiopb *ub, UStream *u)
     return ub->ioResult == inProgress ? noErr : ub->ioResult;
 }
 
+static int s_hang_release;     /* UDPRelease never completes */
+void fake_udp_hang_release(void) { s_hang_release = 1; }
+
 static OSErr udp_control(UDPiopb *ub, int code)
 {
     UStream *u = ub->udpStream ? &s_udp[ub->udpStream - 1] : NULL;
@@ -216,6 +219,10 @@ static OSErr udp_control(UDPiopb *ub, int code)
         else u->holding[i] = 0;
     }
     if (code == UDPRelease) s_udp_releases++;
+    if (code == UDPRelease && s_hang_release) {
+        ub->ioResult = inProgress;
+        return noErr;
+    }
     if (code == UDPRead) {
         return udp_read(ub, u);
     } else if (code == UDPRelease) {
@@ -414,7 +421,7 @@ static void udp_tick(void)
         s_stall_until = 0;
         s_udp_stall = 0;
     }
-    if (s_udp_stall) fake_ticks++;
+    if (s_udp_stall || s_hang_release) fake_ticks++;
     else udpw_complete();
 }
 
