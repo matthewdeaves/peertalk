@@ -27,6 +27,16 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
+  sanitize:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Test under AddressSanitizer and UBSan
+        run: |
+          cmake -B build -DPT_SANITIZE=ON && cmake --build build -j
+          ctest --test-dir build --output-on-failure
+
   static-analysis:
     runs-on: ubuntu-24.04
     steps:

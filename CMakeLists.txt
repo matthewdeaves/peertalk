@@ -18,6 +18,14 @@ endif()
 
 message(STATUS "PeerTalk platform: ${PT_PLATFORM}")
 
+# Everything, clog and the tests included, under the sanitizers.
+option(PT_SANITIZE "Build with AddressSanitizer and UBSan" OFF)
+if(PT_SANITIZE)
+    set(sanitize -fsanitize=address,undefined -fno-sanitize-recover=undefined)
+    add_compile_options(${sanitize} -fno-omit-frame-pointer -g)
+    add_link_options(${sanitize})
+endif()
+
 # --- clog dependency ---
 # If the clog target already exists (parent project set it up), use it.
 # Otherwise: use local dir if provided, or fetch from GitHub.
