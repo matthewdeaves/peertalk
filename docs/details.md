@@ -39,11 +39,11 @@ wait between two calls of `PT_Poll`; beyond that, or beyond 8 KB, they are lost.
 
 ## Upgrading to the release after 1.14.1
 
-Build every machine's program with the same release. The wire format is that
-of 1.14.
+It will be 2.0.0, because a call is gone, not because the network changed: the
+wire format is that of 1.14. Build every machine's program with the same release
+all the same.
 
-`PT_SendUDPBroadcast` is removed, so the release needs a new version number that
-says the API changed. A program that used it can send through a socket of its
+`PT_SendUDPBroadcast` is removed. A program that used it can send through a socket of its
 own, or with `PT_Broadcast` to reach the other players.
 
 New:

@@ -106,9 +106,9 @@ A disconnect holds under auto-mesh: `PT_Disconnect`, `PT_DisconnectAll` and a re
 
 PeerTalk provides a general-purpose UDP debug broadcast channel (no clog coupling — Principle VII). Apps wire clog or any other output into it if desired.
 
-- `PT_EnableDebugBroadcast(ctx, 0)` — enables on default port `PT_DEBUG_PORT` (7356). Pass non-zero to override.
+- `PT_StartDebugBroadcast(ctx, 0)` — starts it on default port `PT_DEBUG_PORT` (7356). Pass non-zero to override.
 - `PT_DebugSend(ctx, msg, len)` — auto-prefixes `[name@ip] `, appends newline, broadcasts via UDP. No-op if disabled.
-- `PT_DisableDebugBroadcast(ctx)` — tears down cleanly, idempotent.
+- `PT_StopDebugBroadcast(ctx)` — tears down cleanly, idempotent.
 - Uses a separate static buffer (not `udp_send_buf`) to avoid conflicts with `PT_Send` during callbacks.
 - `PT_SetName()` rebuilds the debug prefix automatically if broadcast is active.
 - Monitor with: `socat -u UDP-RECV:7356,reuseaddr -`
