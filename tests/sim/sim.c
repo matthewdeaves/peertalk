@@ -83,6 +83,11 @@ unsigned long pt_platform_time(void)
     return (g_clock_start + g_now_ms / 1000) % CLOCK_WRAP + 1;
 }
 
+unsigned long pt_platform_ms(void)
+{
+    return g_now_ms;
+}
+
 static unsigned long delay(void)
 {
     unsigned long d = sim_rand(sim_faults.delay_ms + 1);

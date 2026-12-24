@@ -156,9 +156,39 @@ static PT_Status send_reliable(PT_Context_Internal *ctx,
 void pt_messaging_send_keepalive(PT_Context_Internal *ctx,
                                  PT_Peer_Internal *peer)
 {
+    unsigned char p[PT_KEEPALIVE_SIZE];
+    unsigned short now, held;
+
     /* Queued data keeps the link alive by itself. */
     if (peer->txq_len > 0) return;
-    send_reliable(ctx, peer, PT_MSG_TYPE_KEEPALIVE, NULL, 0);
+    now = (unsigned short)pt_platform_ms();
+    if (now == 0) now = 1;
+    held = (unsigned short)(now - peer->echo_at);
+    p[0] = (unsigned char)(now >> 8);
+    p[1] = (unsigned char)now;
+    p[2] = (unsigned char)(peer->echo_stamp >> 8);
+    p[3] = (unsigned char)peer->echo_stamp;
+    p[4] = (unsigned char)(held >> 8);
+    p[5] = (unsigned char)held;
+    peer->echo_stamp = 0;       /* sent back once: later it would be old */
+    send_reliable(ctx, peer, PT_MSG_TYPE_KEEPALIVE, p, sizeof(p));
+}
+
+void pt_messaging_keepalive_heard(PT_Peer_Internal *peer,
+                                  const unsigned char *p, size_t len)
+{
+    unsigned short now, echo, held, trip;
+
+    if (len < PT_KEEPALIVE_SIZE) return;    /* 1.14: no payload */
+    now = (unsigned short)pt_platform_ms();
+    peer->stamps = 1;
+    peer->echo_stamp = (unsigned short)((p[0] << 8) | p[1]);
+    peer->echo_at = now;
+    echo = (unsigned short)((p[2] << 8) | p[3]);
+    if (echo == 0) return;
+    held = (unsigned short)((p[4] << 8) | p[5]);
+    trip = (unsigned short)(now - echo - held);
+    peer->delay = trip ? trip : 1;
 }
 
 void pt_messaging_send_goodbye(PT_Context_Internal *ctx,
@@ -179,6 +209,7 @@ static PT_Status send_fast(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
     buf[0] = (unsigned char)((len >> 8) & 0xFF);
     buf[1] = (unsigned char)(len & 0xFF);
     buf[2] = type;
+    peer->last_fast = ctx->current_time;
     /* data may be NULL with nothing to copy; copying nothing changes nothing */
     if (len > 0) memcpy(buf + PT_UDP_HEADER_SIZE, data, len);   /* mull-ignore: cxx_gt_to_ge */
 
@@ -401,7 +432,12 @@ static int process_frame(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
        silently consumed (receipt already updated last_tcp_activity; the
        whole declared frame goes, so a non-zero length cannot desync the
        stream); goodbye (255) disconnects. */
-    if (msg_type == PT_MSG_TYPE_KEEPALIVE) return PT_FRAME_CONSUME;
+    if (msg_type == PT_MSG_TYPE_KEEPALIVE) {
+        pt_messaging_keepalive_heard(peer,
+                                     peer->tcp_recv_buf + PT_TCP_HEADER_SIZE,
+                                     payload_len);
+        return PT_FRAME_CONSUME;
+    }
 
     if (msg_type == PT_MSG_TYPE_GOODBYE) {
         peer->held = 1;     /* they asked: do not dial straight back */

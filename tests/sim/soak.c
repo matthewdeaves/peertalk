@@ -299,6 +299,10 @@ static void settle(void)
             fail("not connected after the network recovered", a, b);
             continue;
         }
+        /* the faults are off: a poll each way and the network's own */
+        if (peer_for(a, b)->delay == 0 || peer_for(a, b)->delay > 500) {
+            fail("no sensible round trip time", a, b);
+        }
         fill(m, sizeof(m), a, ++g.sent[a][b]);
         PT_Send((PT_Context *)sim_node(a), (PT_Peer *)peer_for(a, b),
                 RELIABLE_MSG, m, sizeof(m));

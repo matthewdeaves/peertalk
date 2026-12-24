@@ -163,6 +163,10 @@ void pt_peer_reset_rx(PT_Peer_Internal *peer)
     peer->txq_head = 0;
     peer->txq_len = 0;
     peer->tx_failed = 0;
+    peer->last_fast = 0;
+    peer->echo_stamp = 0;
+    peer->delay = 0;
+    peer->stamps = 0;
 }
 
 /* Cancel a dial in flight: release the half-open transport and clear the
@@ -258,6 +262,19 @@ static void pt_read_old_link(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
     }
 }
 
+/* A live peer sends a keepalive at least every interval.  A 2.0 peer
+   sends them further apart while its fast messages arrive, so those count
+   for it too. */
+static int pt_link_quiet(const PT_Context_Internal *ctx,
+                         const PT_Peer_Internal *peer)
+{
+    if (peer->stamps && peer->last_udp != 0 &&
+        PT_ELAPSED(ctx->current_time, peer->last_udp) <=
+            PT_KEEPALIVE_INTERVAL + 1) return 0;
+    return PT_ELAPSED(ctx->current_time, peer->last_tcp_activity) >
+           PT_KEEPALIVE_INTERVAL + 1;
+}
+
 /* T020: peer already connected.  Two cases replace the link, and both
    report it: whatever was queued on the old one is lost. Returns 0 if the
    old link stays. */
@@ -278,8 +295,7 @@ static int pt_drop_for_incoming(PT_Context_Internal *ctx,
         pt_ip_cmp(pt_local_ip_for(ctx, peer_ip), peer_ip) > 0) {
         CLOG_INFO("Tiebreaker: replacing our outbound with incoming "
                   "(lower IP wins)");
-    } else if (PT_ELAPSED(ctx->current_time, peer->last_tcp_activity) >
-               PT_KEEPALIVE_INTERVAL + 1) {
+    } else if (pt_link_quiet(ctx, peer)) {
         /* A live peer sends at least a keepalive per interval: this one
            restarted and the old connection is a corpse. */
         CLOG_INFO("%s reconnected, dropping the old link", pt_who(peer));
@@ -930,6 +946,17 @@ static int pt_link_dead(const PT_Context_Internal *ctx,
     return PT_ELAPSED(ctx->current_time, peer->last_udp) >= PT_TCP_TIMEOUT;
 }
 
+/* Seconds of TCP silence before a keepalive.  A 2.0 peer that our fast
+   messages reach has another sign of life and needs fewer. */
+static unsigned long pt_keepalive_due(const PT_Context_Internal *ctx,
+                                      const PT_Peer_Internal *peer)
+{
+    if (peer->stamps && peer->last_fast != 0 &&
+        PT_ELAPSED(ctx->current_time, peer->last_fast) <
+            PT_KEEPALIVE_INTERVAL) return PT_KEEPALIVE_SPARSE;
+    return PT_KEEPALIVE_INTERVAL;
+}
+
 /* Per-peer connect/keepalive/inactivity sweep.  Split out of PT_Poll so
    the core-logic unit tests can drive it directly by setting
    ctx->current_time, as with pt_discovery_check_timeouts(). */
@@ -966,7 +993,7 @@ void pt_check_peer_timeouts(PT_Context_Internal *ctx)
         /* TCP keepalive — send if no TCP data sent recently */
         if (ctx->peers[i].state == PT_PEER_CONNECTED &&
             PT_ELAPSED(ctx->current_time, ctx->peers[i].last_tcp_send) >=
-                PT_KEEPALIVE_INTERVAL) {
+                pt_keepalive_due(ctx, &ctx->peers[i])) {
             pt_messaging_send_keepalive(ctx, &ctx->peers[i]);
         }
 
@@ -1277,6 +1304,12 @@ const char *PT_LocalAddress(const PT_Context *pub_ctx)
     if (ip == 0) return "";
     pt_format_ip(ip, local_addr_str);
     return local_addr_str;
+}
+
+unsigned long PT_PeerDelay(const PT_Peer *pub_peer)
+{
+    const PT_Peer_Internal *peer = (const PT_Peer_Internal *)pub_peer;
+    return peer ? peer->delay : 0;
 }
 
 PT_PeerState PT_GetPeerState(const PT_Peer *pub_peer)

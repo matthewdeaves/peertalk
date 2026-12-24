@@ -2847,9 +2847,10 @@ static void test_peer_timeouts(void)
     g_ctx->current_time = 1000 + PT_KEEPALIVE_INTERVAL;
     pt_check_peer_timeouts(g_ctx);
     CHECK(g_tcp_sends == 1, "keepalive: exactly one frame sent");
-    CHECK(g_tcp_last_frame_len == PT_TCP_HEADER_SIZE &&
+    CHECK(g_tcp_last_frame_len == PT_TCP_HEADER_SIZE + 6 &&
+          g_tcp_last_frame[1] == 6 &&
           g_tcp_last_frame[2] == PT_MSG_TYPE_KEEPALIVE,
-          "keepalive: zero-payload type-254 frame");
+          "keepalive: a type-254 frame of six bytes");
     CHECK(g_disconnected == 0, "keepalive: peer not disconnected");
 
     /* --- inactivity: connected, no RX for PT_TCP_TIMEOUT --- */
@@ -2867,6 +2868,128 @@ static void test_peer_timeouts(void)
     pt_check_peer_timeouts(g_ctx);
     CHECK(g_disconnected == 1, "inactivity: on_disconnected fired");
     CHECK(g_last_reason == PT_TIMEOUT, "inactivity: reason is TIMEOUT");
+
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+/* A connected peer that was heard by TCP at 1000 and written to then. */
+static PT_Peer_Internal *kept_peer(void)
+{
+    PT_Peer_Internal *p;
+
+    reset_all_peers();
+    reset_recorders();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    p->ip_addr = 0x0A000005UL;
+    p->last_tcp_activity = p->last_tcp_send = 1000;
+    g_ctx->current_time = 1000;
+    return p;
+}
+
+static unsigned short sent16(int at)
+{
+    const unsigned char *b = g_tcp_last_frame + PT_TCP_HEADER_SIZE + at;
+
+    return (unsigned short)((b[0] << 8) | b[1]);
+}
+
+static void hear_keepalive(PT_Peer_Internal *p, unsigned short stamp,
+                           unsigned short echo, unsigned short held)
+{
+    unsigned char f[10] = { 0, 6, PT_MSG_TYPE_KEEPALIVE, 0 };
+
+    f[4] = (unsigned char)(stamp >> 8);
+    f[5] = (unsigned char)stamp;
+    f[6] = (unsigned char)(echo >> 8);
+    f[7] = (unsigned char)echo;
+    f[8] = (unsigned char)(held >> 8);
+    f[9] = (unsigned char)held;
+    feed_bytes(p, f, sizeof(f));
+}
+
+/* The round trip comes from the stamp we sent coming back, less the time
+   the other side held it. */
+static void test_keepalive_delay(void)
+{
+    static const unsigned char OLD[] = { 0, 0, PT_MSG_TYPE_KEEPALIVE, 0 };
+    PT_PlatformOps *saved;
+    PT_Peer_Internal *p;
+    const PT_Peer *pub;
+    unsigned short now;
+
+    printf("[keepalive_delay]\n");
+    saved = install_mock_ops();
+    p = kept_peer();
+    pub = (const PT_Peer *)p;
+    feed_bytes(p, OLD, sizeof(OLD));
+    CHECK(!p->stamps && PT_PeerDelay(pub) == 0, "1.14: empty, no delay");
+    pt_messaging_send_keepalive(g_ctx, p);
+    CHECK(sent16(0) != 0 && sent16(2) == 0, "a stamp, nothing to echo");
+
+    hear_keepalive(p, 0x1234, 0, 0);
+    CHECK(p->stamps && PT_PeerDelay(pub) == 0, "2.0, no round trip yet");
+    pt_messaging_send_keepalive(g_ctx, p);
+    CHECK(sent16(2) == 0x1234 && sent16(4) < 1000, "its stamp goes back");
+    pt_messaging_send_keepalive(g_ctx, p);
+    CHECK(sent16(2) == 0, "once");
+
+    now = (unsigned short)pt_platform_ms();
+    hear_keepalive(p, 1, (unsigned short)(now - 500), 200);
+    CHECK(PT_PeerDelay(pub) >= 300 && PT_PeerDelay(pub) < 1300,
+          "round trip less the time held");
+    hear_keepalive(p, 1, (unsigned short)(now - 5), 5000);
+    CHECK(PT_PeerDelay(pub) > 0, "never zero once measured");
+    PT_Disconnect((PT_Context *)g_ctx, (PT_Peer *)p);
+    CHECK(PT_PeerDelay(pub) == 0 && PT_PeerDelay(NULL) == 0,
+          "gone with the link");
+
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+/* 1 if a keepalive is sent after quiet seconds of TCP silence. */
+static int due_after(PT_Peer_Internal *p, unsigned long quiet)
+{
+    g_tcp_sends = 0;
+    p->last_tcp_send = p->last_tcp_activity = 1000;
+    g_ctx->current_time = 1000 + quiet;
+    pt_check_peer_timeouts(g_ctx);
+    return g_tcp_sends;
+}
+
+static void test_keepalive_sparse(void)
+{
+    PT_PlatformOps *saved;
+    PT_Peer_Internal *p;
+
+    printf("[keepalive_sparse]\n");
+    saved = install_mock_ops();
+    p = kept_peer();
+    p->last_fast = 1000 + PT_KEEPALIVE_INTERVAL;
+    CHECK(due_after(p, PT_KEEPALIVE_INTERVAL) == 1, "1.14: as before");
+
+    p->stamps = 1;
+    CHECK(due_after(p, PT_KEEPALIVE_INTERVAL) == 0,
+          "2.0 with fast messages going: not yet");
+    p->last_fast = 1000 + PT_KEEPALIVE_SPARSE;
+    CHECK(due_after(p, PT_KEEPALIVE_SPARSE) == 1, "but after five seconds");
+    p->last_fast = 1000;
+    CHECK(due_after(p, PT_KEEPALIVE_INTERVAL) == 1,
+          "with them stopped: as before");
+
+    /* a second call while connected: replaced only if the old link is
+       quiet, and fast messages from a 2.0 peer are not quiet */
+    p = kept_peer();
+    p->inbound = 1;
+    p->stamps = 1;
+    g_ctx->current_time = 1000 + PT_KEEPALIVE_INTERVAL + 3;
+    p->last_udp = g_ctx->current_time;
+    CHECK(incoming_from(p->ip_addr, &p->platform_peer) == NULL,
+          "a peer heard by fast messages keeps its link");
+    p->stamps = 0;
+    CHECK(incoming_from(p->ip_addr, &p->platform_peer) != NULL,
+          "a 1.14 peer silent by TCP has restarted");
 
     g_ctx->platform_ops = saved;
     reset_all_peers();
@@ -6678,6 +6801,8 @@ static void (*const g_tests[])(void) = {
     test_redial_after_quiet_discovery,
     test_discovery_timeout,
     test_peer_timeouts,
+    test_keepalive_delay,
+    test_keepalive_sparse,
     test_udp_keeps_link,
     test_memory_layout,
     test_reused_slot_starts_clean,

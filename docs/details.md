@@ -59,7 +59,11 @@ quarter more. Times are at 7.83 MHz.
 | `PT_Poll` with one reliable message of 32 bytes in | 5,254 | 0.67 |
 
 On the wire a 32-byte message is a 35-byte datagram or 36 bytes of the stream.
-An idle link costs 4 bytes each way every 2 s, and each machine also sends one
+A keep-alive is 10 bytes each way (6 of them for
+`PT_PeerDelay`'s round trip time, which an older peer skips), every 2 s on a
+link with nothing else to send, and every 5 s while fast messages go to a
+2.0 peer: seven links of a game that sends fast messages all the time cost 1.4
+keep-alives a second each way, not 3.5. Each machine also sends one
 announcement every 2 s. To count again after a change:
 
 ```sh

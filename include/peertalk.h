@@ -411,6 +411,13 @@ unsigned long    PT_PeerIP(const PT_Peer *peer); /* as PT_LocalIP */
 
 PT_PeerState     PT_GetPeerState(const PT_Peer *peer);
 
+/* The last measured round trip to a connected peer in milliseconds, both
+   machines' PT_Poll waits included; 0 if not known (not connected, the
+   first seconds of a link, or a peer older than 2.0.0).  It comes from the
+   keep-alives, so it is a few seconds old, and a classic Mac counts in
+   steps of 17 ms. */
+unsigned long    PT_PeerDelay(const PT_Peer *peer);
+
 /* A pointer of your own on a peer, for what you keep about that machine.
    PeerTalk never reads or frees it. NULL for a new peer; it stays through
    disconnects and reconnects and goes with the peer, so free what it points

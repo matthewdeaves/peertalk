@@ -57,6 +57,8 @@
 #define PT_TCP_TIMEOUT          8  /* seconds of TCP inactivity */
 #define PT_TCP_STALLED          20 /* the same, while UDP still arrives */
 #define PT_KEEPALIVE_INTERVAL   2  /* seconds between TCP keepalives */
+#define PT_KEEPALIVE_SPARSE     5  /* while fast messages go to a 2.0 peer */
+#define PT_KEEPALIVE_SIZE       6  /* stamp, echo, held: see below */
 #define PT_CONNECT_TIMEOUT      15  /* seconds to establish TCP */
 #define PT_MESH_RETRY_INTERVAL  2   /* seconds between auto-mesh dial sweeps */
 #define PT_MESH_FALLBACK        10  /* then the higher IP dials too */
@@ -222,6 +224,14 @@ typedef struct PT_Peer_Internal {
     unsigned long last_tcp_activity;/* for TCP inactivity timeout */
     unsigned long last_udp;         /* last fast message from it */
     unsigned long last_tcp_send;    /* for keepalive scheduling */
+    unsigned long last_fast;        /* last fast message to it */
+    /* A 2.0 keepalive carries three 16-bit counts of milliseconds: when it
+       was sent (never 0), the last such stamp heard from the other side (0
+       if none) and how long that was held before going back. */
+    unsigned short echo_stamp;      /* theirs, not yet sent back */
+    unsigned short echo_at;         /* our clock when it came */
+    unsigned short delay;           /* round trip, 0 unknown */
+    unsigned short stamps;          /* it sends them: it is 2.0 or later */
     unsigned long connect_start;    /* when tcp_connect was initiated */
     unsigned long mesh_wait;        /* auto-mesh: waiting for their dial */
     int           in_use;
@@ -374,6 +384,7 @@ void   pt_platform_sizes(PT_Sizes *s);     /* in: defaults */
 void  *pt_sys_alloc(size_t n);             /* zeroed; PT_Init only */
 void   pt_sys_free(void *p);
 unsigned long pt_platform_time(void);      /* seconds, never 0 or set back */
+unsigned long pt_platform_ms(void);        /* milliseconds, any start, wraps */
 void   pt_platform_log_info(void);
 void   pt_platform_peer_clear(PT_PlatformPeer *p);
 
@@ -454,6 +465,9 @@ void      pt_messaging_send_goodbye(PT_Context_Internal *ctx,
                                     PT_Peer_Internal *peer);
 void      pt_messaging_send_keepalive(PT_Context_Internal *ctx,
                                       PT_Peer_Internal *peer);
+/* The payload of a keepalive from peer, len bytes of it. */
+void      pt_messaging_keepalive_heard(PT_Peer_Internal *peer,
+                                       const unsigned char *p, size_t len);
 void      pt_messaging_process_tcp_data(PT_Context_Internal *ctx,
                                         PT_Peer_Internal *peer);
 void      pt_messaging_process_udp_data(PT_Context_Internal *ctx,

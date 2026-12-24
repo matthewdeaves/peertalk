@@ -115,6 +115,7 @@ PT_PlatformOps *mactcp_get_ops(void) { return &g_ops; }
 void pt_platform_prepare(void) {}
 void pt_platform_log_info(void) {}
 unsigned long pt_platform_time(void) { return g_seconds; }
+unsigned long pt_platform_ms(void) { return g_seconds << 10; }
 void pt_platform_peer_clear(PT_PlatformPeer *p) { p->tcp_stream = NULL; }
 
 /* as pt_mac_system.c sizes a 4 MB Mac */

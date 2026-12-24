@@ -397,7 +397,7 @@ poll-based architecture eliminates the need for locks.
 
 | Value | Reserved For |
 |-------|-------------|
-| Message type 254 | Internal TCP keepalive |
+| Message type 254 | Internal TCP keepalive; from 2.0.0 six bytes of timing (older peers skip them) |
 | Message type 255 | Internal goodbye message |
 | Discovery magic "PTLK" | Protocol identification |
 | Discovery version 2 | Current wire protocol version |
