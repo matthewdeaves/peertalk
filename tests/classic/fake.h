@@ -45,6 +45,10 @@ extern int fake_fail_create;  /* TCPCreate/UDPCreate or OTOpenEndpoint */
 extern int fake_fail_udp;     /* Nth UDPCreate from now fails */
 extern int fake_fail_init;    /* 1 = driver / Open Transport, 2 = address */
 int    fake_open_handles(void); /* streams or endpoints not yet released */
+/* Requests a real driver would refuse or treat differently: a parameter
+   block not filled in, or a stream used in the wrong state.  Every test
+   requires none. */
+extern int fake_bad_request;
 
 extern unsigned long fake_local_ip; /* OT interface address, 0 = none yet */
 
@@ -52,6 +56,10 @@ void   fake_udp(int port, const void *data, size_t len, unsigned long ip);
 int    fake_udp_pending(int port);
 
 /* MacTCP only */
+void   fake_fail_send(int c);                /* the next TCPSend fails */
+int    fake_listening(void);                 /* passive opens pending */
+int    fake_udp_releases(void);
+size_t fake_udp_last(unsigned char *out, size_t cap); /* last datagram sent */
 void   fake_stale_data_flag(int c);          /* ASR says data, none there */
 void   fake_at_asr_window(void (*fn)(void)); /* run once inside the poll */
 void   fake_fail_listen(void);

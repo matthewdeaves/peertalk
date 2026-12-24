@@ -291,7 +291,6 @@ static void reset_send_state(TCPStreamSlot *ts)
     int i;
     for (i = 0; i < SEND_PBS; i++) ts->send_busy[i] = 0;
     ts->send_failed = 0;
-    ts->send_from = NULL;
 }
 
 /* Collect finished sends.  Returns how many are still in flight. */
@@ -474,7 +473,6 @@ static int open_tcp_pool(const PT_Context_Internal *ctx, int *wanted)
     int i;
     int count = ctx->max_peers + 1;
 
-    if (count > MAX_TCP_STREAMS) count = MAX_TCP_STREAMS;
     *wanted = count;
     for (i = 0; i < count; i++) {
         TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
@@ -905,8 +903,6 @@ static long queue_sends(TCPStreamSlot *ts, const PT_Peer_Internal *peer,
 
     reap_sends(ts);
     if (ts->send_failed) return -1;
-    ts->send_from = peer;
-
     for (i = 0; i < SEND_PBS && taken < len; i++) {
         TCPiopb *pb = &ts->send_pb[i];
         unsigned char *buf = peer->tcp_send_buf + (size_t)i * half;
@@ -958,7 +954,7 @@ static long mactcp_tcp_send(PT_Context_Internal *ctx,
     for (i = 0; i < MAX_TCP_STREAMS; i++) {
         const TCPStreamSlot *old = &g_mactcp.tcp_streams[i];
         if (old->state == STREAM_CLOSING && !old->close_sent &&
-            (old->send_from == peer || old->parting.peer == peer)) {
+            old->parting.peer == peer) {
             abort_stream(i);
         }
     }
@@ -1281,8 +1277,7 @@ static void close_event(int i, int closing, int terminated, PT_Event *out)
     CLOG_INFO("TCP close stream=%d flags=%s peer=%s", i,
               (terminated || ts->send_failed) ? "TERMINATED"
                                               : "REMOTE_CLOSE",
-              (ts->owner && ts->owner->name[0]) ? ts->owner->name
-                                                : "(unnamed)");
+              ts->owner ? pt_who(ts->owner) : "none");
     out->type = PT_EVT_CLOSED;
 }
 

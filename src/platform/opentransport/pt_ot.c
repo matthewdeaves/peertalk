@@ -526,7 +526,6 @@ static int open_tcp_pool(const PT_Context_Internal *ctx, int *wanted)
     int i;
     int count = ctx->max_peers + 1;
 
-    if (count > OT_MAX_ENDPOINTS) count = OT_MAX_ENDPOINTS;
     *wanted = count;
     for (i = 0; i < count; i++) {
         g_ot.tcp_eps[i].ep = create_endpoint("tcp", 0, 0,

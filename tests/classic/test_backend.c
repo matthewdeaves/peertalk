@@ -246,6 +246,9 @@ static void t_many_closes(void)
     CHECK(g_conn == 2, "two connections, neither closed");
     accept_one(OTHER_IP);
     CHECK(g_conn == 3, "and a third caller is still accepted");
+#ifndef PT_PLATFORM_OT
+    CHECK(fake_tcp_aborts() > 0, "one close is cut short for its stream");
+#endif
 }
 
 /* A backlog larger than the receive buffer is read over several polls
@@ -357,7 +360,108 @@ static void t_dial_takes_listener(void)
         if (PT_GetPeer(ctx, i) != g_peer) p = PT_GetPeer(ctx, i);
     }
     CHECK(p && PT_Connect(ctx, p) == PT_OK, "the dial starts");
-    CHECK(fake_dialed(OTHER_IP) >= 0, "on a stream");
+    i = fake_dialed(OTHER_IP);
+    CHECK(i >= 0, "on a stream");
+    CHECK(fake_listening() == 0, "the listener's");
+    fake_dial_result(i, 0);
+    poll_n(3);
+    CHECK(fake_listening() == 1, "and there is a listener again");
+}
+
+/* One listener, from PT_StartDiscovery on, whatever else happens. */
+static void t_one_listener(void)
+{
+    setup();
+    poll_n(2);
+    CHECK(fake_listening() == 0, "none before discovery starts");
+    PT_StartDiscovery(ctx);
+    CHECK(fake_listening() == 1, "one before the first poll");
+    accept_one(PEER_IP);
+    CHECK(fake_listening() == 1, "one after a call");
+    PT_StopDiscovery(ctx);
+    PT_StartDiscovery(ctx);
+    poll_n(2);
+    CHECK(fake_listening() == 1, "one after a restart");
+    disc_pkt(OTHER_IP);
+    poll_n(2);
+    PT_Connect(ctx, PT_GetPeer(ctx, 1));
+    CHECK(fake_dialed(OTHER_IP) >= 0 && fake_listening() == 1,
+          "a dial with streams to spare leaves it");
+}
+
+/* The only stream is in use: there is nothing to dial with. */
+static void t_no_stream_to_dial(void)
+{
+    fake_fail_create = FIRST_POOL_CREATE + 1;
+    start();
+    accept_one(PEER_IP);
+    disc_pkt(OTHER_IP);
+    poll_n(2);
+    CHECK(PT_Connect(ctx, PT_GetPeer(ctx, 1)) == PT_ERR_NO_ROOM,
+          "PT_Connect says there is no room");
+    CHECK(g_disc == 0, "and the link in use is kept");
+}
+
+/* A send that completes with an error ends the link, and only that link. */
+static void t_send_fails(void)
+{
+    static unsigned char got[4096];
+    int c, frames, round;
+    fake_fail_create = FIRST_POOL_CREATE + 2;       /* the streams come round */
+    start();
+    for (round = 0; round < 2; round++) {
+        c = accept_one(PEER_IP);
+        g_disc = 0;
+        fake_fail_send(c);
+        PT_Send(ctx, g_peer, MSG_R, "x", 1);
+        poll_n(3);
+        CHECK(g_disc == 1 && g_reason == PT_DISCONNECT_ERROR,
+              "a failed send drops the link");
+    }
+    c = accept_one(PEER_IP);
+    g_disc = 0;
+    PT_Send(ctx, g_peer, MSG_R, "y", 1);
+    poll_n(5);
+    CHECK(g_disc == 0 && wire_payload(c, got, &frames) == 1,
+          "the next link stays up");
+    fake_set_window(c, 0);
+    PT_Send(ctx, g_peer, MSG_R, "z", 1);
+    PT_Disconnect(ctx, g_peer);
+    fake_fail_send(c);
+    fake_set_window(c, -1);
+    poll_n(3);
+    CHECK(fake_aborted(c), "and one failing during a close resets it");
+}
+
+/* A stream used again remembers nothing of the link before. */
+static void t_streams_start_clean(void)
+{
+    int c, round;
+    fake_fail_create = FIRST_POOL_CREATE + 2;
+    start();
+    for (round = 0; round < 4; round++) {
+        c = accept_one(PEER_IP);
+        g_disc = 0;
+        poll_n(3);
+        CHECK(g_conn == round + 1 && g_disc == 0, "a clean link");
+        PT_Disconnect(ctx, g_peer);
+        poll_n(3);
+        CHECK(!fake_aborted(c), "the close waits for the peer");
+        fake_close(c, 1);
+        poll_n(3);
+    }
+}
+
+static void t_udp_payload(void)
+{
+    unsigned char last[1500];
+    size_t n;
+    start();
+    accept_one(PEER_IP);
+    CHECK(PT_Send(ctx, g_peer, MSG_F, "fast!", 5) == PT_OK, "sent");
+    n = fake_udp_last(last, sizeof(last));
+    CHECK(n >= 5 && memcmp(last + n - 5, "fast!", 5) == 0,
+          "the datagram carries it");
 }
 #endif
 
@@ -686,6 +790,11 @@ static void t_send_then_disconnect(void)
     c = accept_one(PEER_IP);
     PT_Send(ctx, g_peer, MSG_R, "bye", 3);
     PT_Disconnect(ctx, g_peer);
+#ifndef PT_PLATFORM_OT
+    fake_advance();     /* PT_Disconnect started it: no poll is needed */
+    n = fake_sent(c, w, sizeof(w));
+    CHECK(n >= 4 && w[n - 2] == 255, "the goodbye is already on its way");
+#endif
     poll_n(3);
     n = fake_sent(c, w, sizeof(w));
     CHECK(wire_payload(c, got, &frames) == 3 && n >= 4 && w[n - 2] == 255,
@@ -918,6 +1027,15 @@ static void t_held_dial_incoming(void)
     PT_Shutdown(ctx);
 }
 
+static void t_held_dial_cancelled(void)
+{
+    int c = held_dial();
+    PT_Disconnect(ctx, g_peer);
+    poll_n(3);
+    CHECK(!fake_aborted(c), "the old close goes on");
+    CHECK(fake_dialed(PEER_IP) < 0, "and nothing is dialled");
+}
+
 static void t_held_dial_no_drain(void)
 {
     held_dial();
@@ -1089,6 +1207,8 @@ static void t_remote_close(void)
 
 /* PT_Shutdown with sends still in flight releases everything. */
 /* Between two polls the other end says goodbye, closes and calls again. */
+static int g_no_close;
+
 static void gone_and_back(int we_dialled, unsigned long ip)
 {
     static const unsigned char bye[4] = {0, 0, 255, 0};
@@ -1108,7 +1228,7 @@ static void gone_and_back(int we_dialled, unsigned long ip)
     }
     CHECK(g_conn == 1 && g_disc == 0, "connected");
     fake_feed(c, bye, sizeof(bye));
-    fake_close(c, 1);
+    if (!g_no_close) fake_close(c, 1);
     again = fake_incoming(ip);
     poll_n(3);
     CHECK(g_disc == 1 && g_reason == PT_QUIT, "they quit");
@@ -1121,6 +1241,12 @@ static void t_gone_and_back_they_dialled(void) { gone_and_back(0, PEER_IP); }
 /* OTHER_IP is above ours, PEER_IP below: whose dial wins differs. */
 static void t_gone_and_back_we_dialled(void) { gone_and_back(1, OTHER_IP); }
 static void t_gone_and_back_low(void) { gone_and_back(1, PEER_IP); }
+/* The goodbye is in, the close behind it not yet. */
+static void t_gone_and_back_no_fin(void)
+{
+    g_no_close = 1;
+    gone_and_back(0, PEER_IP);
+}
 
 static void t_shutdown(void)
 {
@@ -1145,6 +1271,19 @@ static void t_shutdown(void)
 }
 
 /* PT_Init failing at any point leaves nothing behind. */
+static void fails_with(int init, int alloc, int no_sys_heap)
+{
+    PT_Context *c = NULL;
+    fake_fail_init = init;
+    fake_fail_alloc = alloc;
+    fake_no_sys_heap = no_sys_heap;
+    if (PT_Init(&c, "me") == PT_OK) PT_Shutdown(c);
+    else if (init) init = 0;
+    CHECK(!init, "PT_Init fails");
+    CHECK(fake_open_handles() == 0 && fake_allocated == 0, "nothing left");
+    fake_fail_init = fake_fail_alloc = fake_no_sys_heap = 0;
+}
+
 static void t_failed_init(void)
 {
     int kind, n, failed = 0, leaks = 0;
@@ -1161,6 +1300,11 @@ static void t_failed_init(void)
         }
     }
     printf("  %d of 34 attempts failed\n", failed);
+    fails_with(1, 0, 0);        /* no driver, or no Open Transport */
+    fails_with(2, 0, 0);        /* no address */
+#ifndef PT_PLATFORM_OT
+    for (n = 1; n <= 16; n++) fails_with(0, n, 1);
+#endif
     CHECK(failed >= 6, "the failures were reported");
     CHECK(leaks == 0, "no stream or memory left behind");
     start();
@@ -1180,6 +1324,12 @@ static void t_memory(void)
     }
     accepted = g_conn;
     CHECK(accepted == 7, "seven peers");
+#ifndef PT_PLATFORM_OT
+    accepted = fake_tcp_aborts();
+    accept_one(PEER_IP + 30UL);
+    CHECK(fake_tcp_aborts() > accepted, "one too many is reset");
+    CHECK(fake_listening() == 1, "and its stream listens again");
+#endif
 }
 
 static void on_conn_send(PT_Peer *p, void *u)
@@ -1278,7 +1428,9 @@ static void t_close_unread_data(void)
     start();
     c = accept_one(PEER_IP);
     PT_Disconnect(ctx, g_peer);
-    fake_feed(c, one, frame(one, MSG_R, "late", 4));
+    for (before = 0; before < 40; before++) {     /* 320 bytes */
+        fake_feed(c, one, frame(one, MSG_R, "late", 4));
+    }
     fake_close(c, 1);
     before = fake_tcp_aborts();
     poll_n(5);
@@ -1554,6 +1706,14 @@ static void t_udp_release(void)
     PT_Shutdown(ctx);
     CHECK(fake_udp_misuse == 0, "no write pending at UDPRelease");
     CHECK(fake_sys_allocated == 0 && fake_open_handles() == 0, "all released");
+}
+
+static void t_udp_restart(void)
+{
+    start();
+    PT_StopDiscovery(ctx);
+    PT_StartDiscovery(ctx);
+    CHECK(fake_udp_releases() == 2, "both sockets are reopened at once");
 }
 
 #define PT_DISC_PORT 7353
@@ -1900,6 +2060,7 @@ static const Test tests[] = {
     {"cancel_redial", t_cancel_redial},
     {"held_dial_incoming", t_held_dial_incoming},
     {"held_dial_no_drain", t_held_dial_no_drain},
+    {"held_dial_cancelled", t_held_dial_cancelled},
     {"held_dial_fails", t_held_dial_fails},
 #ifdef PT_PLATFORM_OT
     {"udp_error", t_udp_error},
@@ -1932,6 +2093,7 @@ static const Test tests[] = {
     {"gone_and_back_they_dialled", t_gone_and_back_they_dialled},
     {"gone_and_back_we_dialled", t_gone_and_back_we_dialled},
     {"gone_and_back_low", t_gone_and_back_low},
+    {"gone_and_back_no_fin", t_gone_and_back_no_fin},
     {"failed_init", t_failed_init},
     {"memory", t_memory},
     {"send_on_accept", t_send_on_accept},
@@ -1971,6 +2133,12 @@ static const Test tests[] = {
     {"peer_closed_first", t_peer_closed_first},
     {"udp_never_blocks", t_udp_never_blocks},
     {"udp_release", t_udp_release},
+    {"udp_restart", t_udp_restart},
+    {"udp_payload", t_udp_payload},
+    {"one_listener", t_one_listener},
+    {"no_stream_to_dial", t_no_stream_to_dial},
+    {"send_fails", t_send_fails},
+    {"streams_start_clean", t_streams_start_clean},
     {"udp_quit_stalled", t_udp_quit_stalled},
     {"udp_restart_stalled", t_udp_restart_stalled},
     {"recreate_fails", t_recreate_fails},
@@ -1993,6 +2161,7 @@ int main(int argc, char **argv)
         if (strcmp(argv[1], tests[i].name) == 0) {
             printf("[%s]\n", tests[i].name);
             tests[i].fn();
+            CHECK(fake_bad_request == 0, "every request well formed");
             return g_fail ? 1 : 0;
         }
     }
