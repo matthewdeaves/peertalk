@@ -75,6 +75,9 @@ the API and the wire format is that of 1.14, but a few results differ:
 - A fast message over 1400 bytes is refused with `PT_ERR_NO_ROOM` (was
   `PT_ERR_SEND_FAILED`), by `PT_Broadcast` even with nobody connected.
 - No peer is reported and no connection taken before `PT_StartDiscovery`.
+- After `PT_Disconnect` or `PT_DisconnectAll`, auto-mesh on neither machine
+  dials the other until its app calls `PT_Connect` or
+  `PT_EnableAutoMesh(ctx, 1)` (was redialled within about 2 s).
 - A dial made by `PT_EnableAutoMesh` that fails at once now reaches
   `PT_OnError`. Auto-mesh's failures reach it at most once a minute for each
   peer, as does "no room for another peer".
@@ -84,7 +87,7 @@ the API and the wire format is that of 1.14, but a few results differ:
   dial (was `PT_PEER_DISCONNECTED`).
 - A failed `PT_Init` sets the context pointer to `NULL`.
 - New: `PT_SetAppID`. A program that does not call it behaves as before.
-- A message over 4096 bytes from the other end is refused and the link
-  dropped, and `PT_OnMessage` ignores types 254 and 255.
+- A message over 4096 bytes from the other end is refused: the link is
+  dropped, or for one that arrives in chunks only the message is. And `PT_OnMessage` ignores types 254 and 255.
 
 Coming from 1.13 or older, read the 1.14.0 release notes too.

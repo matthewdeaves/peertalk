@@ -18,6 +18,8 @@ in the tree:
 - `pt_posix.c` — `MSG_NOSIGNAL` (Linux-only) falls back to `0` and each
   TCP socket gets `SO_NOSIGPIPE` instead (Darwin/BSD). No global SIGPIPE
   handler; the SDK never touches process-wide signal state.
+- `pt_posix.c` — `mach_absolute_time()` for the clock, since
+  `clock_gettime()` is not there before 10.12.
 - `tests/test_fast.c` — `clock_gettime(CLOCK_MONOTONIC)` didn't reach
   macOS until 10.12, so the OS X path uses `gettimeofday()`.
 

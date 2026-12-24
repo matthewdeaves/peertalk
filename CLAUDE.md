@@ -26,7 +26,7 @@ These 11 principles govern ALL implementation decisions. Full text: `.specify/me
 ## Project Structure
 
 ```
-include/peertalk.h          # Single public header (C89, 31 functions)
+include/peertalk.h          # Single public header (C89)
 src/core/                   # Platform-independent core
 src/platform/posix/         # BSD sockets + select()
 src/platform/mactcp/        # MacTCP async parameter blocks (68k)
@@ -40,46 +40,12 @@ specs/001-peertalk-sdk/     # Spec, plan, tasks, contracts, research
 
 clog dependency: fetched from GitHub, or built from a local checkout with `-DCLOG_DIR=$CLOG_DIR` (no pre-built library needed).
 
-```bash
-# POSIX (build/)
-mkdir -p build && cd build && cmake .. -DCLOG_DIR=$CLOG_DIR && make
-
-# 68k MacTCP (build-68k/) — for Mac SE
-mkdir -p build-68k && cd build-68k && \
-cmake .. -DCMAKE_TOOLCHAIN_FILE=$RETRO68_TOOLCHAIN/m68k-apple-macos/cmake/retro68.toolchain.cmake \
-  -DPT_PLATFORM=MACTCP -DCLOG_DIR=$CLOG_DIR && make
-
-# PPC Open Transport (build-ppc-ot/) — for Performa 6400
-mkdir -p build-ppc-ot && cd build-ppc-ot && \
-cmake .. -DCMAKE_TOOLCHAIN_FILE=$RETRO68_TOOLCHAIN/powerpc-apple-macos/cmake/retroppc.toolchain.cmake \
-  -DPT_PLATFORM=OT -DCLOG_DIR=$CLOG_DIR && make
-
-# 68k Open Transport (build-68k-ot/) — for Performa 630
-mkdir -p build-68k-ot && cd build-68k-ot && \
-cmake .. -DCMAKE_TOOLCHAIN_FILE=$RETRO68_TOOLCHAIN/m68k-apple-macos/cmake/retro68.toolchain.cmake \
-  -DPT_PLATFORM=OT -DCLOG_DIR=$CLOG_DIR && make
-
-# PPC MacTCP (build-ppc-mactcp/) — for Performa 6200
-mkdir -p build-ppc-mactcp && cd build-ppc-mactcp && \
-cmake .. -DCMAKE_TOOLCHAIN_FILE=$RETRO68_TOOLCHAIN/powerpc-apple-macos/cmake/retroppc.toolchain.cmake \
-  -DPT_PLATFORM=MACTCP -DCLOG_DIR=$CLOG_DIR && make
-
-# Carbon (build-carbon/) — carbonised OT backend, RetroConsole GUI app.
-# Runtime target is Classic Mac OS 8.6-9 (has OT + CarbonLib), NOT OS X:
-# Open Transport is absent from every OS X version (CarbonLib is present but
-# there's no OT CFM lib), so a Carbon-OT app dies with cfragNoLibraryErr on
-# OS X — verified on 10.3.9 and 10.5. On OS X PPC use the native fat POSIX
-# build below (BSD sockets). CI builds this target; it has not been run.
-mkdir -p build-carbon && cd build-carbon && \
-cmake .. -DCMAKE_TOOLCHAIN_FILE=$RETRO68_TOOLCHAIN/powerpc-apple-macos/cmake/retrocarbon.toolchain.cmake \
-  -DPT_PLATFORM=OT -DCLOG_DIR=$CLOG_DIR && make
-
-# Fat Mac OS X (PPC + Intel, 10.4-10.7) -- NOT CMake. Reuses pt_posix.c on
-# a vintage Intel Lion host (Xcode 3.2.6 / 10.4u SDK). Driven over ssh:
-#   rsync repo + clog to the host, then:
-CLOG_DIR=~/clog tools/build-macosx-fat.sh   # run on the OS X build host
-# See tools/build-macosx-fat.md for the full workflow + known warnings.
-```
+The commands for POSIX and every classic target are in [docs/building.md](docs/building.md), and only there.
+The names used for the classic build folders: `build-68k` (Mac SE), `build-ppc-ot` (Performa 6400),
+`build-68k-ot` (Performa 630), `build-ppc-mactcp` (Performa 6200) and `build-carbon`. The fat Mac OS X build is
+`tools/build-macosx-fat.sh`, run on a vintage Intel Lion host: see `tools/build-macosx-fat.md`.
+Open Transport is absent from every Mac OS X version, so the Carbon build is for Classic Mac OS 8.6-9 only.
+What has run where is in [docs/testing.md](docs/testing.md).
 
 ## Architecture Notes
 

@@ -60,6 +60,18 @@ another wire version is ignored, and the log says so, at most once a minute:
 Ignoring <address>: its wire version is 1, ours is 2; build every peer with the same PeerTalk release
 ```
 
+## Program identities
+
+A program that calls `PT_SetAppID` sees only programs with the same identity.
+One that does not call it, or was built with PeerTalk 1.14.1 or older, sees
+only others with none. So two machines with the right network, ports and
+versions still never meet if their identities differ. The log says so, once
+for each machine:
+
+```
+Ignoring <address>: it runs another program (its identity is "chess1", ours is ""; see PT_SetAppID)
+```
+
 ## Connections that drop
 
 Call `PT_Poll` on every pass of the main loop. A peer that hears nothing for

@@ -5,7 +5,7 @@
 - CMake, make and a C compiler. That is all for Mac OS X and Linux.
 - For classic Mac, [Retro68](https://github.com/autc04/Retro68) set up with
   **Apple's Universal Interfaces**. The free "multiversal" headers it can be
-  built with have no `MacTCP.h` or `OpenTransport.h`. `docker/Dockerfile` gives
+  built with have no `MacTCP.h` or `OpenTransport.h`. [`docker/Dockerfile`](https://github.com/matthewdeaves/peertalk/blob/main/docker/Dockerfile) gives
   you an image that has them. `$RETRO68_TOOLCHAIN` below is Retro68's
   `toolchain` folder; in that image it is `/Retro68-build/toolchain`.
 - [clog](https://github.com/matthewdeaves/clog) is fetched automatically, or
@@ -58,7 +58,7 @@ cmake --build build-68k
 The POSIX backend also builds as a single universal Mach-O that runs on any
 Mac OS X 10.4–10.7 machine, PowerPC or Intel. It needs a vintage build host
 (Intel Lion with Xcode 3.2.6 / the 10.4u SDK), not CMake — see
-[tools/build-macosx-fat.md](../tools/build-macosx-fat.md). CI cannot build it:
+[tools/build-macosx-fat.md](https://github.com/matthewdeaves/peertalk/blob/main/tools/build-macosx-fat.md). CI cannot build it:
 there is no hosted machine with that compiler.
 
 ```bash

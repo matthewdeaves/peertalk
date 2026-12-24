@@ -28,7 +28,7 @@ graph TB
     Dev["App Developer"]
 
     subgraph SDK ["PeerTalk SDK"]
-        API["<b>peertalk.h</b><br/>31 functions<br/><i>C89</i>"]
+        API["<b>peertalk.h</b><br/><i>C89</i>"]
         Core["<b>Core Layer</b><br/>Discovery, messaging, memory, debug<br/><i>C89</i>"]
         POSIX["<b>POSIX Backend</b><br/>BSD sockets + select()<br/><i>C89</i>"]
         MacTCP["<b>MacTCP Backend</b><br/>Async PBs + ASR flags<br/><i>C89</i>"]
@@ -382,7 +382,7 @@ Every PeerTalk program uses the same ports, so without this two different games 
 - **Why the empty string first.** Releases up to 1.14.1 read a name of no bytes and drop the packet without a word. So they never list, dial or warn about a program with an identity. Appending the identity after the name would have been ignored by them, and they would have joined it.
 - **No new wire version.** Programs with no identity send and read exactly what they did, so they still meet older releases.
 - **Another identity** (or none, to a program that has one) is treated as that address having left, and the address is remembered (16 of them) so that a connection from it is refused.
-- **Nothing on TCP.** Saying the identity on the connection would mean holding every link back until it had spoken, on all four backends, to cover only a program that started within the last 2 s and is dialled by one with stale news of its address. That case is described in the header.
+- **Nothing on TCP.** Saying the identity on the connection would mean holding every link back until it had spoken, on all three backends, to cover only a program that started within the last 2 s and is dialled by one with stale news of its address. That case is described in the header.
 - **A string, set by its own call**, rather than a new argument to `PT_Init`: existing programs compile as they are. A version, if wanted, is part of the string.
 
 ## Trust boundary and sender identity
