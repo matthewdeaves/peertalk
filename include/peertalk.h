@@ -251,6 +251,16 @@ int       PT_ShouldInitiate(const PT_Context *ctx, const PT_Peer *peer);
    as said at PT_Disconnect; enable=1 ends that for every peer. */
 void      PT_EnableAutoMesh(PT_Context *ctx, int enable);
 
+/* Auto-mesh for one peer, for an app that links only some of them (its
+   neighbours, or the server). While want is not 0 the peer is dialled, and
+   dialled again after a drop, as auto-mesh does, whether auto-mesh is on or
+   not: each machine of a pair should want the other, or the dial comes
+   after 10 s when only the higher address does. 0 stops that and leaves a
+   link standing; PT_Disconnect ends it, and holds until the app wants or
+   connects the peer again. A peer lost and found again is not wanted: ask
+   again from PT_OnPeerDiscovered. */
+void      PT_WantPeer(PT_Context *ctx, PT_Peer *peer, int want);
+
 /* ------------------------------------------------------------------ */
 /* Messaging                                                           */
 /* ------------------------------------------------------------------ */

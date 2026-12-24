@@ -2314,6 +2314,53 @@ static void t_stranger_refused(void)
     CHECK(g_conn == 8 && PT_GetPeerCount(ctx) == 8, "eight, and no record");
 }
 
+/* A dozen seconds with both machines still announcing. */
+static void hear_two_for_12_s(void)
+{
+    int i;
+    for (i = 0; i < 12; i++) {
+        fake_ticks += 60UL;
+        disc_pkt(PEER_IP);
+        disc_pkt(OTHER_IP);
+        poll_n(1);
+    }
+}
+
+/* PT_WantPeer meshes the one chosen and leaves the other alone. */
+static void t_want_peer(void)
+{
+    PT_Peer *p;
+    start();
+    hear_two_for_12_s();
+    CHECK(fake_dialed(PEER_IP) < 0 && fake_dialed(OTHER_IP) < 0,
+          "nobody is dialled unasked");
+    p = peer_at(PEER_IP);
+    PT_WantPeer(ctx, p, 1);
+    hear_two_for_12_s();
+    CHECK(fake_dialed(PEER_IP) >= 0 && fake_dialed(OTHER_IP) < 0,
+          "the wanted one is, the other not");
+    PT_WantPeer(ctx, NULL, 1);
+    PT_WantPeer(NULL, p, 1);
+    PT_WantPeer(ctx, p, 0);
+    CHECK(!((const PT_Peer_Internal *)p)->wanted, "and unasked again");
+}
+
+/* A wanted peer the app disconnected is left until it is wanted again. */
+static void t_want_held(void)
+{
+    PT_Peer *p;
+    start();
+    accept_one(PEER_IP);
+    p = g_peer;
+    PT_WantPeer(ctx, p, 1);
+    PT_Disconnect(ctx, p);
+    hear_two_for_12_s();
+    CHECK(fake_dialed(PEER_IP) < 0, "a disconnect holds");
+    PT_WantPeer(ctx, p, 1);
+    hear_two_for_12_s();
+    CHECK(fake_dialed(PEER_IP) >= 0, "until it is wanted again");
+}
+
 static void t_short_pool(void)
 {
     fake_fail_create = FIRST_POOL_CREATE + 2;
@@ -3052,6 +3099,8 @@ static const Test tests[] = {
     {"no_streams", t_no_streams},
     {"short_pool", t_short_pool},
     {"known_peers", t_known_peers},
+    {"want_peer", t_want_peer},
+    {"want_held", t_want_held},
     {"mesh_full", t_mesh_full},
     {"stranger_refused", t_stranger_refused},
     {"udp_backlog", t_udp_backlog},

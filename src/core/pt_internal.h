@@ -249,6 +249,7 @@ typedef struct PT_Peer_Internal {
     int           linked;      /* has been connected at least once */
     int           auto_dial;   /* the dial is auto-mesh's, not the app's */
     int           held;        /* an app disconnected: auto-mesh leaves it */
+    int           wanted;      /* PT_WantPeer: meshed with auto-mesh off */
     int           dial_why;    /* PT_WHY_* of the last dial */
     unsigned long dial_warned; /* last report of a failed auto dial */
 

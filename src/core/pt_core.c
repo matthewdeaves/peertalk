@@ -226,6 +226,7 @@ PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx)
             ctx->peers[i].linked = 0;
             ctx->peers[i].auto_dial = 0;
             ctx->peers[i].held = 0;
+            ctx->peers[i].wanted = 0;
             ctx->peers[i].dial_why = PT_WHY_UNKNOWN;
             ctx->peers[i].dial_warned = 0;
             ctx->peers[i].in_use = 1;
@@ -1014,13 +1015,14 @@ void pt_mesh_dial_sweep(PT_Context_Internal *ctx)
 {
     int i;
 
-    if (!ctx->auto_mesh) return;
     if (!pt_interval_due(&ctx->mesh_dial_timer, ctx->current_time,
                          PT_MESH_RETRY_INTERVAL)) return;
 
     for (i = 0; i < ctx->max_peers; i++) {
         PT_Peer_Internal *p = &ctx->peers[i];
-        if (!p->in_use || p->held) continue;
+        if (!p->in_use || p->held || !(ctx->auto_mesh || p->wanted)) {
+            continue;
+        }
         /* Only idle, dialable peers.  connect_start == 0 means no dial is
            in flight for this peer. */
         if (p->connect_start != 0 || (p->state != PT_PEER_DISCOVERED &&
@@ -1329,6 +1331,19 @@ void PT_EnableAutoMesh(PT_Context *pub_ctx, int enable)
     /* Dial ASAP on the next poll rather than after a full retry interval. */
     ctx->mesh_dial_timer = 0;   /* mull-ignore: cxx_assign_const, as above */
     CLOG_INFO("Auto-mesh %s", enable ? "enabled" : "disabled");
+}
+
+void PT_WantPeer(PT_Context *pub_ctx, PT_Peer *pub_peer, int want)
+{
+    PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
+    PT_Peer_Internal *peer = (PT_Peer_Internal *)pub_peer;
+
+    if (!ctx || !peer || !peer->in_use) return;
+    peer->wanted = want != 0;
+    if (peer->wanted) {
+        peer->held = 0;
+        ctx->mesh_dial_timer = 0;   /* dial on the next poll */
+    }
 }
 
 int PT_GetPeerRank(const PT_Context *pub_ctx, const PT_Peer *pub_peer)
