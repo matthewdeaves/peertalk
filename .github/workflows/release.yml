@@ -5,7 +5,7 @@ on:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
@@ -29,8 +29,8 @@ jobs:
           cp include/peertalk.h pkg/include/
           cp build/libpeertalk.a pkg/lib/
           cp build/_deps/clog-build/libclog.a pkg/lib/
-          cp -r README.md LICENSE docs ARCHITECTURE.md pkg/
-          tar czf libpeertalk-posix-linux-x86_64.tar.gz -C pkg include lib README.md LICENSE docs ARCHITECTURE.md
+          cp -r README.md LICENSE docs examples ARCHITECTURE.md pkg/
+          tar czf libpeertalk-posix-linux-x86_64.tar.gz -C pkg include lib README.md LICENSE docs examples ARCHITECTURE.md
 
       - name: Package SDK source
         run: |
@@ -41,6 +41,7 @@ jobs:
             CMakeLists.txt \
             README.md \
             docs/ \
+            examples/ \
             ARCHITECTURE.md \
             LICENSE
 

@@ -10,7 +10,7 @@ jobs:
   build-posix:
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -33,12 +33,12 @@ jobs:
         run: CLOG_DIR="$PWD/build/_deps/clog-src" tests/classic/run.sh
 
   static-analysis:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
       - name: Install cppcheck
-        run: sudo apt-get update && sudo apt-get install -y cppcheck
+        run: sudo apt-get update && sudo apt-get install -y cppcheck=2.13.0-2ubuntu3
 
       - name: Run cppcheck
         run: |
@@ -56,9 +56,10 @@ jobs:
           /tmp/health/bin/pip install lizard==1.24.3
           /tmp/health/bin/python tools/code_health.py
 
-  # Cross-compilation using Retro68 container (includes MPW Interfaces)
+  # Cross-compilation using Retro68 container (has Apple's Universal Interfaces).
+  # Fat Mac OS X has no job: it needs a vintage Mac (tools/build-macosx-fat.md).
   build-68k-mactcp:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     container:
       image: ghcr.io/matthewdeaves/retro68@sha256:cb5e53206f742cc49f4c7e6d5e12ef31928c309321479e7b6c5e5e0524e6ad3b
     steps:
@@ -72,7 +73,7 @@ jobs:
           cmake --build build-68k
 
   build-ppc-mactcp:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     container:
       image: ghcr.io/matthewdeaves/retro68@sha256:cb5e53206f742cc49f4c7e6d5e12ef31928c309321479e7b6c5e5e0524e6ad3b
     steps:
@@ -86,7 +87,7 @@ jobs:
           cmake --build build-ppc
 
   build-ppc-ot:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     container:
       image: ghcr.io/matthewdeaves/retro68@sha256:cb5e53206f742cc49f4c7e6d5e12ef31928c309321479e7b6c5e5e0524e6ad3b
     steps:
@@ -98,3 +99,32 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE=/Retro68-build/toolchain/powerpc-apple-macos/cmake/retroppc.toolchain.cmake \
             -DPT_PLATFORM=OT -DPEERTALK_BUILD_TESTS=OFF
           cmake --build build-ppc-ot
+
+  # These two also build the test apps.
+  build-68k-ot:
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/matthewdeaves/retro68@sha256:cb5e53206f742cc49f4c7e6d5e12ef31928c309321479e7b6c5e5e0524e6ad3b
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Build for 68k (Open Transport)
+        run: |
+          cmake -B build-68k-ot \
+            -DCMAKE_TOOLCHAIN_FILE=/Retro68-build/toolchain/m68k-apple-macos/cmake/retro68.toolchain.cmake \
+            -DPT_PLATFORM=OT
+          cmake --build build-68k-ot
+
+  build-carbon:
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/matthewdeaves/retro68@sha256:cb5e53206f742cc49f4c7e6d5e12ef31928c309321479e7b6c5e5e0524e6ad3b
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Build for Carbon (Open Transport)
+        run: |
+          cmake -B build-carbon \
+            -DCMAKE_TOOLCHAIN_FILE=/Retro68-build/toolchain/powerpc-apple-macos/cmake/retrocarbon.toolchain.cmake \
+            -DPT_PLATFORM=OT
+          cmake --build build-carbon
