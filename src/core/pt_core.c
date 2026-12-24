@@ -533,22 +533,27 @@ static void pt_apply_platform_event(PT_Context_Internal *ctx,
 /* Public API: Lifecycle                                               */
 /* ------------------------------------------------------------------ */
 
+/* Copy name, or the default for "", into dst (PT_NAME_MAX + 1 bytes).
+   0 if it is too long, which leaves dst alone. */
+static int copy_name(char *dst, const char *name)
+{
+    if (strlen(name) > PT_NAME_MAX) {
+        CLOG_ERR("Name too long (%d bytes at most): %.40s", PT_NAME_MAX, name);
+        return 0;
+    }
+    strcpy(dst, name[0] != '\0' ? name : PT_DEFAULT_NAME);
+    return 1;
+}
+
 PT_Status PT_Init(PT_Context **out_ctx, const char *name)
 {
     PT_Context_Internal *ctx;
-    size_t namelen;
+    char checked[PT_NAME_MAX + 1];
     PT_Status status;
 
     if (!out_ctx) return PT_ERR_INVALID_ARG;
     *out_ctx = NULL;
-    if (!name) return PT_ERR_INVALID_ARG;
-
-    namelen = strlen(name);
-    if (namelen > PT_NAME_MAX) return PT_ERR_INVALID_ARG;
-    if (namelen == 0) {
-        name = PT_DEFAULT_NAME;
-        namelen = strlen(name);
-    }
+    if (!name || !copy_name(checked, name)) return PT_ERR_INVALID_ARG;
 
     pt_platform_prepare();
 
@@ -558,7 +563,7 @@ PT_Status PT_Init(PT_Context **out_ctx, const char *name)
         return PT_ERR_INIT;
     }
 
-    memcpy(ctx->name, name, namelen + 1);
+    strcpy(ctx->name, checked);
     pt_discovery_build_packet(ctx);
 
     /* Default all message types to PT_RELIABLE */
@@ -1257,15 +1262,9 @@ PT_PeerState PT_GetPeerState(const PT_Peer *pub_peer)
 PT_Status PT_SetName(PT_Context *pub_ctx, const char *name)
 {
     PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
-    size_t namelen;
-    if (!ctx || !name) return PT_ERR_INVALID_ARG;
-    namelen = strlen(name);
-    if (namelen > PT_NAME_MAX) return PT_ERR_INVALID_ARG;
-    if (namelen == 0) {
-        name = PT_DEFAULT_NAME;
-        namelen = strlen(name);
+    if (!ctx || !name || !copy_name(ctx->name, name)) {
+        return PT_ERR_INVALID_ARG;
     }
-    memcpy(ctx->name, name, namelen + 1);
     pt_discovery_build_packet(ctx);
 
     /* Rebuild debug prefix if debug broadcast is active */

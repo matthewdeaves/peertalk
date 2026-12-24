@@ -152,7 +152,12 @@ void      PT_Shutdown(PT_Context *ctx);
    PT_OK means the ports are open and announcing has begun. It does not mean
    the network is up: an announcement that cannot be sent is logged (at most
    once a minute) and the next one goes out as usual, so peers appear when
-   the network does. */
+   the network does.
+
+   PT_ERR_INIT means a port could not be opened (the log says which),
+   usually because another program has it. Announcing has begun all the
+   same: tell the user, then call this again to try the port once more, or
+   PT_Shutdown to give up. */
 PT_Status PT_StartDiscovery(PT_Context *ctx);
 void      PT_StopDiscovery(PT_Context *ctx);
 

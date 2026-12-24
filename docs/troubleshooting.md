@@ -45,7 +45,9 @@ Cannot open TCP port 7354: Address already in use (is another PeerTalk program r
 ```
 
 Only one program on a machine can use PeerTalk at a time, so look for a copy
-still running.
+still running. If it is `PT_StartDiscovery` that fails, call it again once the
+port is free, or call `PT_Shutdown`: left alone, the program goes on announcing
+itself.
 
 `PT_OK` from `PT_StartDiscovery` does not mean the network is there. While an
 announcement cannot be sent the log says `Could not announce`, at most once a

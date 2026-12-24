@@ -137,6 +137,9 @@ int main(int argc, char **argv)
     PT_OnError(ctx, on_error, NULL);
 
     if (PT_StartDiscovery(ctx) != PT_OK) {
+        /* A port is taken; the log says which. Announcing has begun, so
+           either shut down, as here, or call it again later. */
+        fprintf(stderr, "Cannot listen. Is another PeerTalk program running?\n");
         PT_Shutdown(ctx);
         clog_shutdown();
         return 1;
