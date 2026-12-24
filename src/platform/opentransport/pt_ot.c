@@ -477,7 +477,8 @@ static EndpointRef create_endpoint(const char *name, InetPort port,
 
     ep = OTOpenEndpoint(config, 0, NULL, &err);
     if (err != kOTNoError || ep == kOTInvalidEndpointRef) {
-        CLOG_ERR("Failed to open %s: %d", name, (int)err);
+        CLOG_ERR("Failed to open %s, port %u: %d", name, (unsigned)port,
+                 (int)err);
         return kOTInvalidEndpointRef;
     }
 

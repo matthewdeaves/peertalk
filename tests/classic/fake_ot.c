@@ -102,7 +102,8 @@ EndpointRef OTOpenEndpoint(OTConfigurationRef cfg, UInt32 flags, void *info,
 {
     int i;
     (void)flags; (void)info;
-    if (fake_fail_create && !--fake_fail_create) {
+    if ((cfg == &s_cfg_udp && fake_fail_udp && !--fake_fail_udp) ||
+        (fake_fail_create && !--fake_fail_create)) {
         *err = -1;
         return kOTInvalidEndpointRef;
     }

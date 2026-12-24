@@ -240,7 +240,11 @@ static StreamPtr create_tcp_stream(short driverRef, Ptr buffer,
     pb.csParam.create.userDataPtr = userData;
 
     err = PBControlSync((ParmBlkPtr)&pb);
-    if (err != noErr) return 0;
+    if (err != noErr) {
+        CLOG_WARN("TCPCreate failed, port %u, error %d",
+                  (unsigned)PT_TCP_PORT, (int)err);
+        return 0;
+    }
 
     return pb.tcpStream;
 }
@@ -261,7 +265,11 @@ static StreamPtr create_udp_stream(short driverRef, Ptr buffer,
     pb.csParam.create.localPort = localPort;
 
     err = PBControlSync((ParmBlkPtr)&pb);
-    if (err != noErr) return 0;
+    if (err != noErr) {
+        CLOG_WARN("UDPCreate failed, port %u, error %d",
+                  (unsigned)localPort, (int)err);
+        return 0;
+    }
 
     return pb.udpStream;
 }
@@ -449,7 +457,6 @@ static void udp_step(UDPStreamSlot *us)
                                    us->buffer_len, us->port);
     if (!us->stream) {
         us->retry_at = TickCount() + RETRY_TICKS;
-        CLOG_WARN("UDPCreate failed, port %u", us->port);
         return;
     }
     us->restart = 0;

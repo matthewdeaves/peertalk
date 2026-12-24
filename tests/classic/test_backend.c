@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "clog.h"
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -1274,6 +1275,51 @@ static void t_no_streams(void)
     CHECK(fake_allocated == 0 && fake_open_handles() == 0, "nothing left over");
 }
 
+static char g_log[4096];
+
+static void keep_line(const char *msg, int len, void *u)
+{
+    size_t have = strlen(g_log);
+    (void)u;
+    if (have + (size_t)len + 2 < sizeof(g_log)) {
+        sprintf(g_log + have, "%.*s\n", len, msg);
+    }
+}
+
+/* PT_Init with one create failing: 1 if a line of the log has both words. */
+static int init_logs(int *which, int n, const char *port, const char *also)
+{
+    PT_Context *c = NULL;
+    char *line;
+    int found = 0;
+
+    g_log[0] = '\0';
+    *which = n;
+    if (PT_Init(&c, "me") == PT_OK) PT_Shutdown(c);
+    *which = 0;
+    for (line = strtok(g_log, "\n"); line; line = strtok(NULL, "\n")) {
+        if (strstr(line, port) && strstr(line, also)) found = 1;
+    }
+    return found;
+}
+
+/* A stream that will not open names its port and the system's error. */
+static void t_init_says_why(void)
+{
+#ifdef PT_PLATFORM_OT
+    const char *tcp = "tcp", *code = ": -";
+#else
+    const char *tcp = "port 7354", *code = "error -1";
+#endif
+    clog_set_file("/dev/null");
+    clog_init("test", CLOG_LVL_DBG);
+    clog_set_network_sink(keep_line, NULL);
+    CHECK(init_logs(&fake_fail_udp, 1, "port 7353", code), "discovery UDP");
+    CHECK(init_logs(&fake_fail_udp, 2, "port 7355", code), "message UDP");
+    CHECK(init_logs(&fake_fail_create, 1, tcp, code), "TCP");
+    clog_shutdown();
+}
+
 static void t_short_pool(void)
 {
     fake_fail_create = FIRST_POOL_CREATE + 2;
@@ -1693,6 +1739,7 @@ int main(int argc, char **argv)
         {"disconnect_on_accept", t_disconnect_on_accept},
         {"no_streams", t_no_streams},
         {"short_pool", t_short_pool},
+        {"init_says_why", t_init_says_why},
         {"callbacks", t_callbacks},
 #ifdef PT_PLATFORM_OT
         {"one_accept_of_two_fails", t_one_accept_of_two_fails},
