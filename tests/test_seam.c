@@ -4133,6 +4133,12 @@ static void test_app_id_logged(void)
              0x0A000100UL + (unsigned long)(i % (2 * PT_OTHER_APPS)));
     }
     CHECK(g_app_lines <= PT_OTHER_APPS, "more than are remembered: no flood");
+    g_app_lines = 0;
+    g_ctx->app_warned = 0;
+    g_ctx->shared_machine = 1;
+    hear("g2", PT_DISCOVERY_FLAG_ANNOUNCE, 0x0A000007UL);
+    g_ctx->shared_machine = 0;
+    CHECK(g_app_lines == 0, "a machine shared by programs: not said");
     clog_set_network_sink(NULL, NULL);
     clog_set_level(CLOG_LVL_WARN);
     g_ctx->discovery_listening = 0;

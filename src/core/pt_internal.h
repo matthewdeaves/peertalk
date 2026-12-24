@@ -296,6 +296,11 @@ typedef struct PT_Context_Internal {
        127/8. */
     int           loopback_peers;
 
+    /* Set by a program that runs a context for each of several programs on
+       one machine (peertalk-hub): each hears the others' machines, and that
+       is not worth a line. */
+    int           shared_machine;
+
     /* Platform abstraction */
     PT_PlatformOps *platform_ops;
 

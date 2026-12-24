@@ -241,6 +241,7 @@ static void log_other_app(PT_Context_Internal *ctx, const char *app,
 {
     char addr[16];
 
+    if (ctx->shared_machine) return;
     if (ctx->other_app[ctx->other_next] != 0 &&
         /* how often a line is logged, nothing else */
         !pt_warn_due(ctx, &ctx->app_warned)) return;   /* mull-ignore: cxx_replace_scalar_call */

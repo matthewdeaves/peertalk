@@ -746,37 +746,40 @@ static void drain_datagrams(PT_Context_Internal *ctx, int fd,
     }
 }
 
+/* Give an accepted connection to the context that has its caller, or close
+   it: ctx is NULL if none has.  Apart from accept, so that a program with
+   several contexts and one listening socket (peertalk-hub) shares it. */
+static void adopt_inbound(PT_Context_Internal *ctx, int newfd, in_addr_t ip)
+{
+    PT_PlatformPeer ppeer;
+    int opt = 1;
+
+    if (!fd_fits_select(newfd)) return;     /* it closed it */
+    make_nonblocking(newfd);
+    set_nosigpipe(newfd);
+    setsockopt(newfd, IPPROTO_TCP, TCP_NODELAY, &opt, sizeof(opt));
+
+    memset(&ppeer, 0, sizeof(ppeer));
+    ppeer.tcp_fd = newfd;
+    if (ctx) pt_handle_incoming_connection(ctx, ip, &ppeer);
+
+    /* A caller no peer took is hung up on, or its fd would leak. */
+    if (!ctx || !fd_held_by_peer(ctx, newfd)) close(newfd);
+}
+
 /* One inbound TCP connection. */
 static void accept_inbound(PT_Context_Internal *ctx)
 {
     struct sockaddr_in from;
     socklen_t fromlen = sizeof(from);
     int newfd;
-    int opt = 1;
 
     if (!g_posix.listening || g_posix.tcp_listen_fd < 0 ||
         !FD_ISSET(g_posix.tcp_listen_fd, &g_posix.ev_readfds)) return;
 
     newfd = accept(g_posix.tcp_listen_fd,
                    (struct sockaddr *)&from, &fromlen);
-    if (newfd >= 0 && !fd_fits_select(newfd)) newfd = -1;
-    if (newfd >= 0) {
-        PT_PlatformPeer ppeer;
-
-        make_nonblocking(newfd);
-        set_nosigpipe(newfd);
-        setsockopt(newfd, IPPROTO_TCP, TCP_NODELAY, &opt, sizeof(opt));
-
-        memset(&ppeer, 0, sizeof(ppeer));
-        ppeer.tcp_fd = newfd;
-
-        pt_handle_incoming_connection(ctx, from.sin_addr.s_addr, &ppeer);
-
-        /* A caller no peer took is hung up on, or its fd would leak. */
-        if (!fd_held_by_peer(ctx, newfd)) {
-            close(newfd);
-        }
-    }
+    if (newfd >= 0) adopt_inbound(ctx, newfd, from.sin_addr.s_addr);
 }
 
 /* Build fd sets, run one non-blocking select(), and handle everything
