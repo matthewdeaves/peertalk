@@ -28,6 +28,7 @@
 #include <Menus.h>
 #include <TextEdit.h>
 #include <Dialogs.h>
+#include <OSUtils.h> /* GetDateTime */
 #include <Memory.h>
 #include <Events.h>
 #include <Timer.h>
@@ -109,6 +110,26 @@ static __attribute__((unused)) void test_log_sink(const char *msg, int len,
     PT_DebugSend((PT_Context *)ctx, msg, (size_t)len);
 }
 
+/* Before every line, to sort the machines' logs into one: minute and second
+   of the hour by this machine's clock (set it), then its address. */
+static char g_test_stamp[32];
+static PT_Context *g_test_stamp_ctx = NULL;
+
+/* Both clocks count whole hours from their epochs, so % 3600 agrees. */
+static void test_stamp(void)
+{
+    unsigned long now;
+
+    if (!g_test_stamp_ctx) return;
+#ifdef PT_PLATFORM_POSIX
+    now = (unsigned long)time(NULL);
+#else
+    GetDateTime(&now);
+#endif
+    sprintf(g_test_stamp, "%02lu:%02lu %-15.15s ", now / 60 % 60, now % 60,
+            PT_LocalAddress(g_test_stamp_ctx));
+}
+
 /* Enable the UDP debug-broadcast log sink.  Call once, right after
    PT_Init, so that every later log line also goes to the host on port
    7356.  Harmless if nobody is listening. */
@@ -116,6 +137,9 @@ static __attribute__((unused)) void test_remote_log_enable(PT_Context *ctx)
 {
     PT_StartDebugBroadcast(ctx, 0);
     clog_set_network_sink(test_log_sink, ctx);
+    g_test_stamp_ctx = ctx;
+    test_stamp();
+    clog_set_stamp(g_test_stamp);
 }
 
 /* ------------------------------------------------------------------ */
@@ -202,6 +226,7 @@ static void test_shutdown_logging(void)
 {
     /* Called right after PT_Shutdown, which frees the context the sink
        sends through. */
+    g_test_stamp_ctx = NULL;
     clog_set_network_sink(NULL, NULL);
 #if !defined(PT_PLATFORM_POSIX)
     /* Pause while window is still visible so user can read results.
@@ -241,6 +266,7 @@ static const char *test_parse_name(int argc, char **argv)
 
 static void test_sleep_ms(int ms)
 {
+    test_stamp();
 #ifdef PT_PLATFORM_POSIX
     usleep((unsigned)(ms * 1000));
 #else
