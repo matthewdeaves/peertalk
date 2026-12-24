@@ -38,7 +38,7 @@ void   fake_fail_write(void);                /* MacTCP: the next UDPWrite */
 void   fake_lose_fin(int c);                 /* MacTCP: TCPClose unanswered */
 int    fake_sends_pending(int c);            /* MacTCP: TCPSends under way */
 size_t fake_send_len(int c);                 /* ... bytes in the oldest */
-int    fake_udp_writes(int broadcast);       /* MacTCP: completed UDPWrites */
+int    fake_udp_writes(int broadcast);       /* UDP writes done (OT: broadcasts) */
 int    fake_closed_orderly(int c);           /* TCPClose / orderly release */
 int    fake_aborted(int c);                  /* aborted while connected */
 void   fake_no_orderly_release(void);        /* OT only */
@@ -55,6 +55,7 @@ int    fake_open_handles(void); /* streams or endpoints not yet released */
 extern int fake_bad_request;
 
 extern unsigned long fake_local_ip; /* OT interface address, 0 = none yet */
+extern unsigned long fake_other_ip; /* a second OT interface, 0 = none */
 
 void   fake_udp(int port, const void *data, size_t len, unsigned long ip);
 int    fake_udp_pending(int port);

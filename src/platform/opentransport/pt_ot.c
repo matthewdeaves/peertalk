@@ -668,6 +668,27 @@ static PT_Status send_datagram(EndpointRef ep, InetHost host,
     return (res == kOTNoError) ? PT_OK : PT_ERR_SEND_FAILED;
 }
 
+/* TCP/IP may have had no address at init, or have been given a new one.
+   The default interface's is the one the peers see; every interface's is
+   one of ours. */
+static void ot_refresh_address(PT_Context_Internal *ctx)
+{
+    InetInterfaceInfo info;
+    long i;
+
+    ctx->local_ip = 0;
+    if (OTInetGetInterfaceInfo(&info, kDefaultInetInterface) == kOTNoError) {
+        ctx->local_ip = (unsigned long)info.fAddress;
+    }
+    ctx->own_count = 0;
+    for (i = 0; i < PT_MAX_IFACES; i++) {
+        if (OTInetGetInterfaceInfo(&info, i) != kOTNoError) break;
+        ctx->own_ip[i] = (unsigned long)info.fAddress;
+        ctx->own_mask[i] = (unsigned long)info.fNetmask;
+        ctx->own_count++;
+    }
+}
+
 static PT_Status ot_udp_broadcast(PT_Context_Internal *ctx,
                                   unsigned short port,
                                   const void *data, size_t len)
@@ -677,11 +698,9 @@ static PT_Status ot_udp_broadcast(PT_Context_Internal *ctx,
     us = (port == PT_DISCOVERY_PORT) ?   /* mull-ignore: cxx_eq_to_ne, either socket reaches the port */
          &g_ot.discovery_udp : &g_ot.message_udp;
 
-    /* TCP/IP may have had no address at init, or have been given a new one */
     if (port == PT_DISCOVERY_PORT) {
-        InetInterfaceInfo info;
-        ctx->local_ip = OTInetGetInterfaceInfo(&info, kDefaultInetInterface)
-                        == kOTNoError ? (unsigned long)info.fAddress : 0;
+        ot_refresh_address(ctx);
+        if (ctx->local_ip == 0) return PT_ERR_SEND_FAILED;
     }
 
     return send_datagram(us->ep, 0xFFFFFFFF, port, data, len);

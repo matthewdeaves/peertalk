@@ -53,8 +53,33 @@ static int pt_is_own_ip(const PT_Context_Internal *ctx, unsigned long ip)
     return 0;
 }
 
+/* The broadcast address of one of our subnets?  A /31 and a /32 have none. */
+static int pt_is_subnet_broadcast(const PT_Context_Internal *ctx,
+                                  unsigned long ip)
+{
+    int i;
+    for (i = 0; i < ctx->own_count; i++) {
+        unsigned long host = ~ctx->own_mask[i] & 0xFFFFFFFFUL;
+
+        if (pt_ip_number(host) > 1 && ip == (ctx->own_ip[i] | host)) return 1;
+    }
+    return 0;
+}
+
+int pt_ip_may_be_peer(const PT_Context_Internal *ctx, unsigned long ip)
+{
+    /* first byte: 0 is no address, 127 loopback, from 224 multicast and
+       255.255.255.255 */
+    unsigned char first = *(const unsigned char *)&ip;
+
+    if (first == 127 && !ctx->loopback_peers) return 0;
+    return first != 0 && first < 224 && !pt_is_own_ip(ctx, ip) &&
+           !pt_is_subnet_broadcast(ctx, ip);
+}
+
 /* The backend refreshes this host's addresses as it broadcasts (the network
-   may have come up, or changed, since PT_Init). */
+   may have come up, or changed, since PT_Init), and sends nothing while it
+   has none: that would come back from 0.0.0.0, not known as ours. */
 void pt_discovery_broadcast(PT_Context_Internal *ctx)
 {
     int i;
@@ -279,8 +304,8 @@ void pt_discovery_receive(PT_Context_Internal *ctx,
     parsed = parse_discovery(pkt, len, &app, &name);
     if (!parsed) return;
 
-    /* Filter own IP */
-    if (pt_is_own_ip(ctx, source_ip)) return;
+    /* ourselves, or nobody's address */
+    if (!pt_ip_may_be_peer(ctx, source_ip)) return;
 
     if (parsed != 1) {
         warn_wire_version(ctx, pkt[4], source_ip);

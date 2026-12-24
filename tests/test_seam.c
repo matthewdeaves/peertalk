@@ -760,7 +760,7 @@ static void test_incoming_adoption(void)
         g_ctx->peers[i].in_use = 1;
         g_ctx->peers[i].ip_addr = 0;
     }
-    r = incoming_from(0x0A0000FEUL, &incoming);
+    r = incoming_from(0x0A000063UL, &incoming);
     CHECK(adopter_of_fd(42) == NULL, "no room: not adopted");
     CHECK(r == NULL, "no room: returns NULL");
     for (i = 0; i < g_ctx->max_peers; i++) {
@@ -908,8 +908,8 @@ static void test_no_room_leaves_fd_to_platform(void)
     saved = install_mock_ops();
     memset(&incoming, 0, sizeof(incoming));
     incoming.tcp_fd = realfd;
-    /* 0x0A0000FE matches no slot (all ip_addr == 0) -> unknown peer path. */
-    incoming_from(0x0A0000FEUL, &incoming);
+    /* 0x0A000063 matches no slot (all ip_addr == 0) -> unknown peer path. */
+    incoming_from(0x0A000063UL, &incoming);
     g_ctx->platform_ops = saved;
 
     CHECK(g_errors == 1, "PT_ERR_NO_ROOM error fired");
@@ -2133,6 +2133,78 @@ static void test_discovery_version_warning(void)
 
 /* A LEAVE packet (v2 flag 0x01) removes a known peer immediately and
    fires on_peer_lost -- the v1.11.0 fast-quit path. */
+static void hear_from(const char *ip)
+{
+    unsigned char pkt[64];
+    size_t len = build_discovery(pkt, PT_WIRE_VERSION,
+                                 PT_DISCOVERY_FLAG_ANNOUNCE, "Bob");
+    heard(pkt, len, inet_addr(ip));
+}
+
+/* No peer at no address, at loopback, at a
+   broadcast address or at any of our own, also once the address changes. */
+static void test_discovery_own_address(void)
+{
+    PT_PlatformOps *saved;
+    unsigned long local = g_ctx->local_ip;
+    PT_PlatformPeer ppeer;
+
+    printf("[discovery_own_address]\n");
+    reset_all_peers();
+    reset_recorders();
+    g_ctx->discovery_listening = 1;
+    g_ctx->loopback_peers = 0;    /* as in any program */
+    saved = install_mock_ops();
+
+    g_ctx->local_ip = 0;
+    g_ctx->own_count = 0;
+    hear_from("0.0.0.0");
+    hear_from("127.0.0.1");
+    hear_from("224.0.0.1");
+    hear_from("255.255.255.255");
+    CHECK(g_ctx->peer_count == 0, "no peer from an address nobody has");
+    memset(&ppeer, 0, sizeof(ppeer));
+    CHECK(pt_handle_incoming_connection(g_ctx, 0, &ppeer) == NULL &&
+          pt_handle_incoming_connection(g_ctx, inet_addr("127.0.0.1"),
+                                        &ppeer) == NULL &&
+          g_ctx->peer_count == 0, "nor a caller");
+
+    g_ctx->local_ip = inet_addr("10.0.0.2");
+    hear_from("10.0.0.2");
+    hear_from("0.0.0.0");
+    hear_from("127.0.0.1");
+    CHECK(g_ctx->peer_count == 0, "which is not a peer");
+
+    /* a second interface with a /24, a third with a /31 */
+    g_ctx->own_ip[0] = inet_addr("10.1.0.2");
+    g_ctx->own_mask[0] = inet_addr("255.255.255.0");
+    g_ctx->own_ip[1] = inet_addr("10.2.0.2");
+    g_ctx->own_mask[1] = inet_addr("255.255.255.254");
+    g_ctx->own_count = 2;
+    hear_from("10.1.0.2");
+    hear_from("10.2.0.2");
+    hear_from("10.1.0.255");
+    CHECK(g_ctx->peer_count == 0, "nor any other of ours, or a broadcast");
+    hear_from("10.2.0.3");
+    CHECK(g_ctx->peer_count == 1, "the other end of a /31 is a peer");
+    reset_all_peers();
+
+    hear_from("10.0.0.7");
+    CHECK(g_ctx->peer_count == 1, "another machine");
+    g_ctx->local_ip = inet_addr("10.0.0.7");   /* the address is now ours */
+    pt_discovery_broadcast(g_ctx);
+    CHECK(g_ctx->peer_count == 0, "a peer at our new address was ourselves");
+    hear_from("10.0.0.2");
+    CHECK(g_ctx->peer_count == 1, "and the old one may be another's");
+
+    g_ctx->platform_ops = saved;
+    g_ctx->local_ip = local;
+    g_ctx->own_count = 0;
+    g_ctx->loopback_peers = 1;
+    g_ctx->discovery_listening = 0;
+    reset_all_peers();
+}
+
 static void test_discovery_leave(void)
 {
     unsigned char pkt[PT_DISCOVERY_MAX];
@@ -3540,6 +3612,7 @@ static void test_local_address(void)
     broadcast_on(only_vpn, 1, "100.64.0.9");
     CHECK(PT_LocalIP(pub, NULL) == 0x64400009UL, "a VPN alone will do");
     broadcast_on(two, 0, NULL);
+    CHECK(g_sent_to_count == 0, "nothing is announced without an address");
     CHECK(PT_LocalIP(pub, NULL) == 0 && PT_LocalIP(NULL, NULL) == 0 &&
           PT_LocalAddress(pub)[0] == '\0', "0 and \"\" with no network");
 
@@ -4408,6 +4481,7 @@ static void leave_then_end(int reset)
     unsigned long deadline;
     size_t len;
 
+    g_ctx->local_ip = htonl(0x7F000009UL);
     reset_all_peers();
     reset_recorders();
     memset(&from, 0, sizeof(from));
@@ -4456,6 +4530,7 @@ static void on_disc_restart(PT_Peer *peer, PT_DisconnectReason reason,
     g_disconnected++;
     PT_StopDiscovery((PT_Context *)g_ctx);
     PT_StartDiscovery((PT_Context *)g_ctx);
+    g_ctx->local_ip = htonl(0x7F000009UL);
 }
 
 static int call_from(unsigned long ip)
@@ -4529,11 +4604,13 @@ static void test_posix_replaced_link(void)
 
     printf("[posix_replaced_link]\n");
     reset_all_peers();
+    g_ctx->local_ip = htonl(0x7F000009UL);
     reset_recorders();
     if (PT_StartDiscovery((PT_Context *)g_ctx) != PT_OK) {
         CHECK(0, "discovery");
         return;
     }
+    g_ctx->local_ip = htonl(0x7F000009UL);
     PT_OnDisconnected((PT_Context *)g_ctx, on_disc_restart, NULL);
     replaced_link_then_second_peer();
     PT_OnDisconnected((PT_Context *)g_ctx, on_disc, NULL);
@@ -6583,6 +6660,7 @@ static void (*const g_tests[])(void) = {
     test_discovery_announce,
     test_discovery_rejects,
     test_discovery_version_warning,
+    test_discovery_own_address,
     test_discovery_leave,
     test_discovery_leave_connected,
     test_discovery_timeout_dialing,
@@ -6701,6 +6779,7 @@ int main(void)
         return 1;
     }
     g_ctx = (PT_Context_Internal *)pub;
+    g_ctx->loopback_peers = 1;    /* both ends are this machine */
 
     PT_OnConnected(pub, on_conn, NULL);
     PT_OnDisconnected(pub, on_disc, NULL);

@@ -270,11 +270,15 @@ typedef struct PT_Context_Internal {
     int           other_next;       /* the slot to overwrite next */
     unsigned long local_ip;         /* network byte order */
 
-    /* Every address of this host and its netmask (POSIX fills these;
-       empty on Classic, where local_ip is the only one). */
+    /* Every address of this host and its netmask (POSIX and OT fill these;
+       empty on MacTCP, where local_ip is the only one). */
     unsigned long own_ip[PT_MAX_IFACES];
     unsigned long own_mask[PT_MAX_IFACES];
     int           own_count;
+
+    /* Set only by tests that run both ends on one machine: take peers on
+       127/8. */
+    int           loopback_peers;
 
     /* Platform abstraction */
     PT_PlatformOps *platform_ops;
@@ -455,6 +459,12 @@ const char *pt_who(const PT_Peer_Internal *peer);
 void      pt_fire_error(PT_Context_Internal *ctx,
                         PT_Peer_Internal *peer,
                         PT_Status err, const char *desc);
+/* May a peer be at this address?  Not at none, loopback, multicast or a broadcast address, nor at one of our own. */
+int pt_ip_may_be_peer(const PT_Context_Internal *ctx, unsigned long ip);
+
+/* An address as a number that sorts and masks the same on every machine. */
+unsigned long pt_ip_number(unsigned long ip);
+
 PT_Peer_Internal *pt_find_peer_by_ip(PT_Context_Internal *ctx,
                                      unsigned long ip);
 PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx);

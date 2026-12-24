@@ -414,6 +414,8 @@ Non-goals, on purpose: authentication, encryption and anti-spoofing. UDP attribu
 
 If an application needs to reject a peer that claims another peer's identity, that check lives in the application's message handlers, using the `peer` argument it is already given. FuseBots does this in its rules: a machine may speak only for the slots it owns, and senders are matched by peer address. A change here is justified only if at least two of the reference apps need the same generic help, and then it should stay generic (for example, a way to get a peer from a message), never an application concept.
 
+**Never oneself.** No peer is made at an address that is no machine's (0.0.0.0, 127/8, multicast, a broadcast address) or one of this host's own, from any interface, whether from an announcement or a call (`pt_ip_may_be_peer`). Nothing is announced while the host has no address: Open Transport can be up before TCP/IP has one, and an announcement sent then comes back from 0.0.0.0.
+
 ## Known issues
 
 - **Shutdown ordering.** `PT_Shutdown` broadcasts a UDP leave and closes TCP abruptly. A partner normally reports the leave as `PT_QUIT`, whether its link then ends by reset, abort or close: every backend reads UDP before the connections, and MacTCP and Open Transport act only on an end seen before that read. The leave is one datagram; if it is lost the end is reported as `PT_DISCONNECT_ERROR`. It releases the connection on hearing the leave, so TCP data it has not yet read is lost. An app whose last messages must arrive calls `PT_DisconnectAll` and keeps polling before `PT_Shutdown`.

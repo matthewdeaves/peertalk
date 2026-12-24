@@ -333,12 +333,15 @@ static int pt_dial_gives_way(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
     return 1;
 }
 
-/* A slot for a caller never heard of; NULL if every one is taken. */
+/* A slot for a caller never heard of; NULL if every one is taken, or no
+   peer can be at its address. */
 static PT_Peer_Internal *pt_new_caller(PT_Context_Internal *ctx,
                                        unsigned long peer_ip)
 {
-    PT_Peer_Internal *peer = pt_alloc_peer(ctx);
+    PT_Peer_Internal *peer;
 
+    if (!pt_ip_may_be_peer(ctx, peer_ip)) return NULL;
+    peer = pt_alloc_peer(ctx);
     if (!peer) {
         /* No room. The transport was never adopted by a peer slot, so the
            platform layer that accepted it owns the teardown -- POSIX's
@@ -1197,7 +1200,7 @@ const char *PT_PeerName(const PT_Peer *pub_peer)
 }
 
 /* ip holds the four parts in the order they are written. */
-static unsigned long pt_ip_number(unsigned long ip)
+unsigned long pt_ip_number(unsigned long ip)
 {
     const unsigned char *b = (const unsigned char *)&ip;
 

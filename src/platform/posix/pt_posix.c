@@ -511,7 +511,10 @@ static PT_Status posix_udp_broadcast(PT_Context_Internal *ctx,
     int sent;
     int first;
 
-    if (port == PT_DISCOVERY_PORT) scan_interfaces(ctx);
+    if (port == PT_DISCOVERY_PORT) {
+        scan_interfaces(ctx);
+        if (ctx->local_ip == 0) return PT_ERR_SEND_FAILED;
+    }
 
     fd = (port == PT_DISCOVERY_PORT) ? g_posix.discovery_fd
                                      : g_posix.udp_msg_fd;

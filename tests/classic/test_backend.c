@@ -245,7 +245,7 @@ static void t_many_closes(void)
     fake_fail_create = FIRST_POOL_CREATE + 2;       /* two in the pool */
     start();
     for (i = 0; i < 2; i++) {
-        c = accept_one(PEER_IP + (unsigned long)i);
+        c = accept_one(PEER_IP + 2 * (unsigned long)i);  /* not ours */
         fake_set_window(c, 0);
         PT_Send(ctx, g_peer, MSG_R, "x", 1);
         PT_Disconnect(ctx, g_peer);
@@ -848,10 +848,18 @@ static void t_listen_across_restart(void)
 /* OT came up before TCP/IP had an address. */
 static void t_late_address(void)
 {
+    int sent = fake_udp_writes(1);
+
     fake_local_ip = 0;
     start();
     CHECK(PT_LocalIP(ctx, NULL) == 0 && PT_LocalAddress(ctx)[0] == '\0',
           "no address yet");
+#ifdef PT_PLATFORM_OT
+    fake_ticks += 180;
+    poll_n(2);
+    CHECK(fake_udp_writes(1) == sent, "nothing is announced without one");
+#endif
+    (void)sent;
     fake_local_ip = 0x0A000002UL;
     fake_ticks += 180; /* past the next discovery broadcast */
     poll_n(2);
@@ -864,8 +872,20 @@ static void t_late_address(void)
     fake_ticks += 180;
     poll_n(2);
     disc_pkt(0x0A000002UL);
+    disc_pkt(0);                /* as sent before TCP/IP had an address */
     poll_n(3);
     CHECK(PT_GetPeerCount(ctx) == 0, "our own broadcast is not a peer");
+#ifdef PT_PLATFORM_OT
+    CHECK(fake_udp_writes(1) > sent, "announced once there is one");
+    fake_other_ip = 0x0A010002UL;               /* a second interface */
+    fake_ticks += 180;
+    poll_n(2);
+    disc_pkt(0x0A010002UL);
+    disc_pkt(0x0A0100FFUL);                     /* and its broadcast */
+    poll_n(3);
+    CHECK(PT_GetPeerCount(ctx) == 0, "every interface's address is ours");
+    fake_other_ip = 0;
+#endif
 }
 
 /* Item 1 (OT, suspected): T_GODATA before the failed OTSnd returns. */

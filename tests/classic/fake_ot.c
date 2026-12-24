@@ -200,9 +200,9 @@ void OTInitInetAddress(InetAddress *addr, InetPort port, InetHost host)
 
 OSStatus OTInetGetInterfaceInfo(InetInterfaceInfo *info, long index)
 {
-    (void)index;
     if (fake_fail_init == 2) return -1;
-    info->fAddress = fake_local_ip;
+    if (index > 0 && fake_other_ip == 0) return -1;
+    info->fAddress = index > 0 ? fake_other_ip : fake_local_ip;
     info->fNetmask = 0xFFFFFF00UL;
     info->fBroadcastAddr = 0x0A0000FFUL;
     return kOTNoError;
@@ -414,11 +414,13 @@ OSStatus OTRcvOrderlyDisconnect(EndpointRef ep)
     return kOTNoError;
 }
 
+static int s_broadcasts;
 OSStatus OTSndUData(EndpointRef ep, TUnitData *u)
 {
     IN_POLL_MODE(ep);
     if (ep->uderr) return kOTLookErr;
     require_address(&u->addr);
+    if (((InetAddress *)u->addr.buf)->fHost == 0xFFFFFFFFUL) s_broadcasts++;
     REQUIRE(!u->opt.len && u->udata.buf && u->udata.len > 0 &&
             u->udata.len <= sizeof(s_last_udp));
     if (u->udata.buf && u->udata.len <= sizeof(s_last_udp)) {
@@ -644,7 +646,7 @@ int fake_unbound(void)
 }
 void fake_udp_stall(int on) { (void)on; }
 void fake_udp_stall_for(unsigned long ticks) { (void)ticks; }
-int fake_udp_writes(int broadcast) { (void)broadcast; return 0; }
+int fake_udp_writes(int broadcast) { return broadcast ? s_broadcasts : 0; }
 int fake_closed_orderly(int c) { return conn_any(c)->orderly; }
 int fake_aborted(int c) { return conn_any(c)->aborts; }
 void fake_no_orderly_release(void) { s_no_orderly = 1; }

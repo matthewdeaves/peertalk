@@ -938,6 +938,7 @@ static void test_accept(void)
     start();
     posix_tcp_listen(g_ctx);
     g_ctx->discovery_listening = 1;
+    g_ctx->loopback_peers = 1;
     a = call_in();
     accept_inbound(g_ctx);
     p = &g_ctx->peers[0];
