@@ -86,5 +86,10 @@ int    fake_listener_pending(void);
 int    fake_listener_queued(void);           /* calls not yet taken */
 int    fake_refusals(void);                  /* callers turned away */
 void   fake_godata_during_flow_err(int c);   /* T_GODATA before OTSnd returns */
+void   fake_set_chunk(int c, size_t most);   /* one OTSnd takes no more */
+int    fake_bind_tries(void);                /* OTBind calls, failed or not */
+int    fake_rebinds(void);                   /* pool endpoints bound again */
+void   fake_bad_confirm(int c);              /* T_CONNECT with none to take */
+int    fake_udp_error_pending(int port);
 
 #endif

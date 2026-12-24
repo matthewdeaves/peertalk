@@ -35,7 +35,8 @@ struct FakeEP {
     InetHost      listen_ip[24];
     int           nlisten;
     int           uderr, unbound;
-    int           bound, blocking, fail_send;
+    int           bound, blocking, fail_send, binds;
+    size_t        chunk;
 };
 
 /* off: how much of it earlier reads have taken */
@@ -59,6 +60,7 @@ static EndpointRef   s_hung_ep, s_last_ep;  /* named by a late failure */
 static long          s_stuck;   /* sequence of a call neither taken nor refused */
 static int           s_cfg_tcp, s_cfg_udp, s_cfg_listen;
 static int           s_fail_connect;
+static int           s_bind_tries, s_rebinds;
 static unsigned char s_last_udp[4096];
 static size_t        s_last_udp_len;
 int fake_upps;
@@ -151,6 +153,7 @@ OSStatus OTBind(EndpointRef ep, TBind *req, TBind *ret)
     const InetAddress *a = (const InetAddress *)(const void *)req->addr.buf;
     (void)ret;
     if (ep->aborting) return kOTOutStateErr;
+    s_bind_tries++;
     REQUIRE(ep->sync);              /* nothing here awaits a late bind */
     REQUIRE(!ep->bound);
     require_address(&req->addr);
@@ -162,6 +165,7 @@ OSStatus OTBind(EndpointRef ep, TBind *req, TBind *ret)
     }
     ep->unbound = 0;
     ep->bound = 1;
+    s_rebinds += !ep->udp && !req->qlen && ep->binds++ > 0;
     ep->port = a->fPort;
     ep->listener_qlen = (int)req->qlen;
     arrive_at_bind(ep);
@@ -317,7 +321,9 @@ OTResult OTSnd(EndpointRef ep, void *buf, OTByteCount n, OTFlags flags)
     }
     if (ep->pend & (T_DISCONNECT | T_ORDREL)) return kOTLookErr;
     if (!ep->connected || ep->orderly) return kOTOutStateErr;
+    REQUIRE(n > 0);
     if (ep->window >= 0 && (long)take > ep->window) take = (size_t)ep->window;
+    if (ep->chunk && take > ep->chunk) take = ep->chunk;
     if (ep->dead) take = 0;
     if (take == 0) {
         ep->flow_blocked = 1;
@@ -749,3 +755,9 @@ void fake_udp_error(int port)
     ep->uderr = 1;
     notify(ep, T_UDERR);
 }
+
+void fake_set_chunk(int c, size_t most) { conn(c)->chunk = most; }
+int fake_bind_tries(void) { return s_bind_tries; }
+int fake_rebinds(void) { return s_rebinds; }
+void fake_bad_confirm(int c) { notify(conn(c), T_CONNECT); }
+int fake_udp_error_pending(int port) { return udp_on(port)->uderr; }

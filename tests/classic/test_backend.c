@@ -171,6 +171,7 @@ static void t_send_buffer(void)
                p->reassembly_buf == p->tcp_recv_buf + p->tcp_recv_size;
 #endif
     CHECK(with_buf, "a send buffer only where one is used");
+    CHECK(in->local_ip == fake_local_ip, "our address is known from the start");
 }
 
 /* Items 1 and 9: the transport takes only part of a message. */
@@ -320,6 +321,190 @@ static void t_oversize_datagram(void)
     CHECK(PT_GetPeerCount(ctx) == 1, "the next one is read");
 }
 
+/* One byte too long for the buffer is too long: the datagram is dropped, not
+   taken for a shorter one. */
+static void t_one_byte_too_long(void)
+{
+    static unsigned char big[1501];
+    start();
+    accept_one(PEER_IP);
+    big[0] = (unsigned char)((sizeof(big) - 3) >> 8);
+    big[1] = (unsigned char)(sizeof(big) - 3);
+    big[2] = MSG_F;
+    fake_udp(7355, big, sizeof(big), PEER_IP);
+    poll_n(2);
+    CHECK(g_msgs == 0, "nothing delivered");
+}
+
+/* An endpoint whose close is answered is free at that poll, not when the
+   close times out. */
+static void t_freed_at_once(void)
+{
+    int c;
+    fake_fail_create = FIRST_POOL_CREATE + 1;
+    start();
+    c = accept_one(PEER_IP);
+    PT_Disconnect(ctx, g_peer);
+    fake_close(c, 1);
+    poll_n(1);
+    CHECK(fake_rebinds() == 1, "our close first");
+    c = accept_one(PEER_IP);
+    fake_close(c, 1);
+    poll_n(2);
+    CHECK(fake_rebinds() == 2 && !fake_aborted(c), "theirs first");
+}
+
+/* A closing endpoint throws away a bounded amount at each poll. */
+static void t_closing_drains_bounded(void)
+{
+    static unsigned char junk[3000];
+    int c;
+    start();
+    c = accept_one(PEER_IP);
+    fake_set_window(c, 0);
+    PT_Send(ctx, g_peer, MSG_R, "x", 1);
+    PT_Disconnect(ctx, g_peer);
+    fake_feed(c, junk, sizeof(junk));
+    poll_n(1);
+    CHECK(fake_unread(c) == sizeof(junk) - 8 * 256, "eight reads of 256");
+}
+
+/* The only endpoint is closing, with data and a release not yet looked at,
+   and a dial needs it. */
+static void t_taken_with_events(void)
+{
+    static const unsigned char junk[600];
+    PT_Peer *other;
+    int c;
+    fake_fail_create = FIRST_POOL_CREATE + 1;
+    start();
+    c = accept_one(PEER_IP);
+    disc_pkt(OTHER_IP);
+    poll_n(2);
+    other = PT_GetPeer(ctx, 1);
+    fake_set_window(c, 0);
+    PT_Send(ctx, g_peer, MSG_R, "x", 1);
+    PT_Disconnect(ctx, g_peer);
+    fake_feed(c, junk, sizeof(junk));
+    fake_close(c, 1);
+    CHECK(PT_Connect(ctx, other) == PT_OK && fake_dialed(OTHER_IP) >= 0,
+          "reset and dialling");
+}
+
+/* The caller gives up before the accept is done: the endpoint is had back at
+   once. */
+static void t_caller_gave_up(void)
+{
+    int c;
+    fake_fail_create = FIRST_POOL_CREATE + 1;
+    start();
+    fake_hang_accept();
+    c = accept_one(PEER_IP);
+    fake_close(c, 0);
+    poll_n(1);
+    CHECK(fake_refusals() == 1, "turned down");
+    accept_one(OTHER_IP);
+    CHECK(g_conn == 1, "and the next gets in");
+}
+
+/* A failure that names its endpoint is acted on though another accept is
+   still under way. */
+static void t_named_failure_beside_hung(void)
+{
+    start();
+    fake_hang_accept();
+    fake_fail_accept();
+    fake_incoming(PEER_IP);
+    fake_incoming(OTHER_IP);
+    poll_n(3);
+    CHECK(fake_refusals() == 1, "the failed one is turned down");
+}
+
+/* A failure that named no endpoint is settled by the accept that times out,
+   and not held against the one still waiting. */
+static void t_timeout_takes_the_blame(void)
+{
+    fake_accept_cookie_opaque();
+    start();
+    fake_hang_accept();
+    accept_one(PEER_IP);
+    fake_ticks += 5 * 60;
+    poll_n(1);
+    fake_fail_accept();
+    accept_one(OTHER_IP);
+    CHECK(fake_refusals() == 0, "either may have failed");
+    fake_ticks += 4 * 60;
+    poll_n(2);
+    CHECK(fake_refusals() == 1, "only the older one is given up");
+}
+
+/* A caller that gives up while we turn another away. */
+static void t_refusal_meets_abort(void)
+{
+    start();
+    fake_fail_accept();
+    fake_incoming(PEER_IP);
+    poll_n(1);
+    fake_advance();                 /* the failure is reported */
+    fake_listener_abort(0);
+    PT_Poll(ctx);
+    CHECK(fake_refusals() == 1 && !fake_listener_pending(),
+          "both are dealt with");
+}
+
+/* A rediscovery takes a given-up call off the listener. */
+static void t_restart_clears_listener(void)
+{
+    start();
+    fake_listener_abort(0);
+    PT_StopDiscovery(ctx);
+    PT_StartDiscovery(ctx);
+    CHECK(!fake_listener_pending(), "taken");
+}
+
+/* An error on a datagram socket is taken at the next poll, and does not
+   cost the next send. */
+static void t_udp_error_consumed(void)
+{
+    start();
+    accept_one(PEER_IP);
+    fake_udp_error(7353);
+    poll_n(1);
+    CHECK(!fake_udp_error_pending(7353), "taken by the poll");
+    fake_udp_error(7355);
+    CHECK(PT_Send(ctx, g_peer, MSG_F, "hi", 2) == PT_OK, "sent all the same");
+}
+
+/* A confirmation that cannot be taken is a failed dial. */
+static void t_bad_confirm(void)
+{
+    int c;
+    start();
+    disc_pkt(OTHER_IP);
+    poll_n(2);
+    PT_Connect(ctx, PT_GetPeer(ctx, 0));
+    c = fake_dialed(OTHER_IP);
+    fake_bad_confirm(c);
+    poll_n(2);
+    CHECK(g_conn == 0 && g_errs > 0, "reported as failed");
+    CHECK(PT_Connect(ctx, PT_GetPeer(ctx, 0)) == PT_OK, "and may be tried again");
+}
+
+/* OTSnd takes a piece at a time. */
+static void t_send_in_pieces(void)
+{
+    static unsigned char msg[600], got[4096];
+    int c, frames;
+    start();
+    c = accept_one(PEER_IP);
+    fake_set_chunk(c, 100);
+    fill(msg, sizeof(msg), 3);
+    PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg));
+    poll_n(3);
+    CHECK(wire_payload(c, got, &frames) == 600 && !memcmp(got, msg, 600),
+          "once and whole");
+}
+
 /* A caller that gave up does not hold back the next one. */
 static void t_listen_abort(void)
 {
@@ -436,6 +621,37 @@ static void t_read_all(void)
     poll_n(12);
     CHECK(g_msgs == 6, "all six segments delivered");
     CHECK(fake_unread(c) == 0, "nothing left in the transport");
+    CHECK(g_disc == 0, "and the link stays");
+}
+
+/* More waits than the receive buffer holds: it is read a buffer at a time,
+   nothing is written past the buffer, and a close behind it all loses none
+   of it. */
+static void t_read_bounded(void)
+{
+    static unsigned char one[600], body[500];
+    const PT_Peer_Internal *p;
+    unsigned char canary[64];
+    size_t fed = 0, len;
+    int c, sent = 0;
+
+    start();
+    c = accept_one(PEER_IP);
+    p = (const PT_Peer_Internal *)g_peer;
+    memset(canary, 0x5A, sizeof(canary));
+    memcpy(p->reassembly_buf, canary, sizeof(canary));
+    len = frame(one, MSG_R, body, sizeof(body));
+    for (; fed < p->tcp_recv_size + 4096; fed += len, sent++)
+        fake_feed(c, one, len);
+    poll_n(20);
+    CHECK(g_msgs == sent, "all delivered");
+    CHECK(memcmp(p->reassembly_buf, canary, sizeof(canary)) == 0,
+          "nothing written past the receive buffer");
+    for (fed = 0; fed < p->tcp_recv_size + 4096; fed += len, sent++)
+        fake_feed(c, one, len);
+    fake_close(c, 1);
+    poll_n(20);
+    CHECK(g_msgs == sent && g_disc == 1, "all of it, then the close");
 }
 
 /* Item 2: data that arrives while the dial is still completing. */
@@ -457,6 +673,7 @@ static void t_data_with_connect(void)
     poll_n(5);
     CHECK(g_conn == 1, "connected");
     CHECK(g_msgs == 1, "the early message is delivered");
+    CHECK(g_disc == 0, "and the link stays");
 }
 
 /* More datagrams than one poll takes: the rest come at the next, though the
@@ -1731,9 +1948,18 @@ static void t_rebind_fails(void)
         poll_n(1);
     }
     CHECK(log_lines_with("; will retry") == 1, "and said once a minute");
-    fake_ticks += 2 * 60;
+    i = fake_bind_tries();
+    fake_fail_bind();
+    poll_n(5);
+    CHECK(fake_bind_tries() == i, "tried once a second, not every poll");
+    fake_fail_bind();
+    fake_ticks += 90 * 60;
+    poll_n(1);
+    keep_log();
+    fake_ticks += 90 * 60;
     poll_n(2);
     CHECK(fake_unbound() == 0 && fake_opens() == opens, "bound again later");
+    CHECK(log_lines_with("; will retry") == 0, "and no warning for that");
     accept_one(OTHER_IP);
     CHECK(g_conn == 2, "and connections go on");
 }
@@ -1782,8 +2008,14 @@ static void late_failure(int arrives)
 
 static void t_accept_fails_late(void)
 {
+    int refused;
+
     late_failure(1);
     CHECK(g_conn == 1, "the next caller is not refused for it");
+    refused = fake_refusals();
+    fake_fail_accept();
+    accept_one(PEER_IP + 9);
+    CHECK(fake_refusals() == refused + 1, "a later failure is acted on");
     PT_Shutdown(ctx);
 }
 
@@ -1896,13 +2128,18 @@ static void t_init_says_why(void)
     CHECK(init_logs(&fake_fail_udp, 1, "port 7353", code), "discovery UDP");
     CHECK(init_logs(&fake_fail_udp, 2, "port 7355", code), "message UDP");
     CHECK(init_logs(&fake_fail_create, 1, tcp, code), "TCP");
+    keep_log();
+    setup();
+    CHECK(log_lines_with("Only ") == 0, "a whole pool is not remarked on");
     clog_shutdown();
 }
 
 static void t_short_pool(void)
 {
     fake_fail_create = FIRST_POOL_CREATE + 2;
+    keep_log();
     start();
+    CHECK(log_lines_with("Only 2 of 8") == 1, "a short pool is said");
     accept_one(PEER_IP);
     accept_one(PEER_IP + 10UL);
     accept_one(PEER_IP + 11UL);
@@ -2292,6 +2529,18 @@ static const Test tests[] = {
     {"backlog_then_close", t_backlog_then_close},
 #ifdef PT_PLATFORM_OT
     {"oversize_datagram", t_oversize_datagram},
+    {"one_byte_too_long", t_one_byte_too_long},
+    {"freed_at_once", t_freed_at_once},
+    {"closing_drains_bounded", t_closing_drains_bounded},
+    {"taken_with_events", t_taken_with_events},
+    {"caller_gave_up", t_caller_gave_up},
+    {"named_failure_beside_hung", t_named_failure_beside_hung},
+    {"timeout_takes_the_blame", t_timeout_takes_the_blame},
+    {"refusal_meets_abort", t_refusal_meets_abort},
+    {"restart_clears_listener", t_restart_clears_listener},
+    {"udp_error_consumed", t_udp_error_consumed},
+    {"bad_confirm", t_bad_confirm},
+    {"send_in_pieces", t_send_in_pieces},
     {"listen_abort", t_listen_abort},
     {"listen_abort_alone", t_listen_abort_alone},
     {"no_endpoint", t_no_endpoint},
@@ -2301,6 +2550,7 @@ static const Test tests[] = {
     {"partial_send", t_partial_send},
     {"overflow", t_overflow},
     {"read_all", t_read_all},
+    {"read_bounded", t_read_bounded},
     {"data_with_connect", t_data_with_connect},
     {"udp_burst", t_udp_burst},
 #ifndef PT_PLATFORM_OT
