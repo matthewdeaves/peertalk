@@ -141,7 +141,9 @@ int main(int argc, char **argv)
     while (!quit_wanted && step(ctx, 1))
         ;
 
-    /* Give the last lines and the goodbye half a second to leave. */
+    /* Give the last lines and the goodbye half a second to leave, and dial
+       nobody while doing it. */
+    PT_EnableAutoMesh(ctx, 0);
     PT_DisconnectAll(ctx);
     for (i = 0; i < 25; i++)
         step(ctx, 0);

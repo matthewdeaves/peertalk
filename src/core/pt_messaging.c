@@ -415,6 +415,7 @@ static int process_frame(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
     if (msg_type == PT_MSG_TYPE_KEEPALIVE) return PT_FRAME_CONSUME;
 
     if (msg_type == PT_MSG_TYPE_GOODBYE) {
+        peer->held = 1;     /* they asked: do not dial straight back */
         consume_frame(peer, *frame_size);
         pt_handle_peer_disconnect(ctx, peer, PT_QUIT);
         return PT_FRAME_STOP;

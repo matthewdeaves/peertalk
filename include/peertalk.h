@@ -177,7 +177,17 @@ PT_Status PT_SetAppID(PT_Context *ctx, const char *app_id);
    goodbye, is sent in the background by later PT_Poll calls, for up to 8 s.
    PT_Shutdown is abortive, so after a disconnect keep calling PT_Poll for a
    moment (half a second on a healthy LAN) before shutting down.
-   PT_OnDisconnected fires with PT_QUIT before PT_Disconnect returns.
+   PT_OnDisconnected fires with PT_QUIT before PT_Disconnect returns. On a
+   peer that is not connected PT_Disconnect does nothing.
+
+   A disconnect holds under auto-mesh. Neither machine's auto-mesh dials
+   the other again until its own app calls PT_Connect for that peer or
+   PT_EnableAutoMesh(ctx, 1), or the peer is lost and found again. (The
+   machine with the higher address then dials after 10 s if the other has
+   not.) It is not a block: a link the other machine makes is still
+   accepted, and a peer found later is dialled as usual. So when leaving,
+   call PT_EnableAutoMesh(ctx, 0) before PT_DisconnectAll. A peer running
+   PeerTalk 1.14.1 or older dials straight back.
 
    PT_Connect only starts the dial: PT_OnConnected reports success,
    PT_OnError failure. A dial is given up after 15 s; one asked for while
@@ -215,7 +225,8 @@ int       PT_ShouldInitiate(const PT_Context *ctx, const PT_Peer *peer);
    become known. enable=0 turns it off (existing connections are left intact;
    use PT_Disconnect/PT_DisconnectAll to tear them down). A dial that fails
    is tried again; its failures are reported to PT_OnError at most once a
-   minute for each peer. */
+   minute for each peer. A peer that either app disconnected is left alone,
+   as said at PT_Disconnect; enable=1 ends that for every peer. */
 void      PT_EnableAutoMesh(PT_Context *ctx, int enable);
 
 /* ------------------------------------------------------------------ */

@@ -186,6 +186,7 @@ PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx)
             ctx->peers[i].inbound = 0;
             ctx->peers[i].linked = 0;
             ctx->peers[i].auto_dial = 0;
+            ctx->peers[i].held = 0;
             ctx->peers[i].dial_why = PT_WHY_UNKNOWN;
             ctx->peers[i].dial_warned = 0;
             ctx->peers[i].in_use = 1;
@@ -352,6 +353,7 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
     peer->mesh_wait = 0;
     pt_peer_reset_rx(peer);
     peer->connect_start = 0;
+    peer->held = 0;
 
     CLOG_INFO("Incoming TCP connection accepted");
     if (ctx->callbacks.on_connected) {
@@ -756,6 +758,7 @@ PT_Status PT_Connect(PT_Context *pub_ctx, PT_Peer *pub_peer)
     if (!ctx || !peer || !peer->in_use) return PT_ERR_INVALID_ARG;
 
     peer->auto_dial = 0;
+    peer->held = 0;
     status = pt_connect(ctx, peer);
     if (status != PT_OK) {
         CLOG_WARN("Cannot dial %s: %s", peer->addr_str,
@@ -774,6 +777,7 @@ void PT_Disconnect(PT_Context *pub_ctx, PT_Peer *pub_peer)
 
     pt_api_enter(ctx);
     pt_messaging_send_goodbye(ctx, peer);
+    peer->held = 1;     /* before the callback, which may call PT_Connect */
     pt_handle_peer_disconnect(ctx, peer, PT_QUIT);
     pt_api_leave(ctx);
 }
@@ -791,6 +795,7 @@ void PT_DisconnectAll(PT_Context *pub_ctx)
         if (ctx->peers[i].in_use &&
             ctx->peers[i].state == PT_PEER_CONNECTED) {
             pt_messaging_send_goodbye(ctx, &ctx->peers[i]);
+            ctx->peers[i].held = 1;
             pt_handle_peer_disconnect(ctx, &ctx->peers[i], PT_QUIT);
             count++;
         }
@@ -948,7 +953,7 @@ void pt_mesh_dial_sweep(PT_Context_Internal *ctx)
 
     for (i = 0; i < ctx->max_peers; i++) {
         PT_Peer_Internal *p = &ctx->peers[i];
-        if (!p->in_use) continue;
+        if (!p->in_use || p->held) continue;
         /* Only idle, dialable peers.  connect_start == 0 means no dial is
            in flight for this peer. */
         if (p->connect_start != 0 || (p->state != PT_PEER_DISCOVERED &&
@@ -1216,6 +1221,10 @@ void PT_EnableAutoMesh(PT_Context *pub_ctx, int enable)
     PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
     if (!ctx) return;
     ctx->auto_mesh = enable ? 1 : 0;
+    if (enable) {
+        int i;
+        for (i = 0; i < ctx->max_peers; i++) ctx->peers[i].held = 0;
+    }
     /* Dial ASAP on the next poll rather than after a full retry interval. */
     ctx->mesh_dial_timer = 0;
     CLOG_INFO("Auto-mesh %s", enable ? "enabled" : "disabled");

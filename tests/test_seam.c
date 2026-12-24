@@ -972,6 +972,86 @@ static void test_auto_mesh_sweep(void)
 
 /* The higher IP accepts but cannot be dialled (its firewall): after a
    grace period it dials, and the lower takes that over its stuck dial. */
+/* A sweep a while later: how many peers auto-mesh dials. */
+static int mesh_dials(void)
+{
+    g_connect_calls = 0;
+    g_ctx->current_time += PT_MESH_FALLBACK + PT_MESH_RETRY_INTERVAL;
+    pt_mesh_dial_sweep(g_ctx);
+    g_ctx->current_time += PT_MESH_FALLBACK + PT_MESH_RETRY_INTERVAL;
+    pt_mesh_dial_sweep(g_ctx);
+    return g_connect_calls;
+}
+
+/* A connected peer we are the one to dial. */
+static PT_Peer_Internal *meshed_peer(void)
+{
+    PT_Peer_Internal *p;
+
+    reset_all_peers();
+    reset_recorders();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    p->held = 0;
+    p->ip_addr = 0x0A000003UL;
+    g_ctx->local_ip = 0x0A000002UL;
+    return p;
+}
+
+static void test_disconnect_holds_mesh(void)
+{
+    static const unsigned char BYE[4] = {0, 0, PT_MSG_TYPE_GOODBYE, 0};
+    PT_Context *pub = (PT_Context *)g_ctx;
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_PlatformPeer incoming;
+    PT_Peer_Internal *p;
+    unsigned long now = g_ctx->current_time;
+    unsigned long local = g_ctx->local_ip;
+    int listening = g_ctx->discovery_listening;
+
+    printf("[disconnect_holds_mesh]\n");
+    PT_EnableAutoMesh(pub, 1);
+
+    p = meshed_peer();
+    PT_Disconnect(pub, (PT_Peer *)p);
+    CHECK(mesh_dials() == 0, "after PT_Disconnect auto-mesh leaves it alone");
+    PT_EnableAutoMesh(pub, 1);
+    CHECK(mesh_dials() == 1, "until auto-mesh is turned on again");
+
+    p = meshed_peer();
+    PT_DisconnectAll(pub);
+    CHECK(mesh_dials() == 0, "after PT_DisconnectAll too");
+    PT_Connect(pub, (PT_Peer *)p);
+    p->connect_start = 0;
+    CHECK(mesh_dials() == 1, "until the app calls PT_Connect");
+
+    p = meshed_peer();
+    stage_bytes(p, BYE, sizeof(BYE));
+    pt_messaging_process_tcp_data(g_ctx, p);
+    CHECK(p->state == PT_PEER_DISCONNECTED, "their goodbye ends the link");
+    CHECK(mesh_dials() == 0, "and we do not dial straight back");
+    memset(&incoming, 0, sizeof(incoming));
+    g_ctx->discovery_listening = 1;
+    CHECK(pt_handle_incoming_connection(g_ctx, p->ip_addr, &incoming) == p,
+          "but take their call");
+    g_ctx->discovery_listening = listening;
+    pt_handle_peer_disconnect(g_ctx, p, PT_DISCONNECT_ERROR);
+    CHECK(mesh_dials() == 1, "and after it, mesh them as before");
+
+    p = meshed_peer();
+    PT_Disconnect(pub, (PT_Peer *)p);
+    pt_remove_peer(g_ctx, p);
+    p = pt_alloc_peer(g_ctx);
+    p->ip_addr = 0x0A000003UL;
+    p->state = PT_PEER_DISCOVERED;
+    CHECK(mesh_dials() == 1, "a peer lost and found again is meshed");
+
+    PT_EnableAutoMesh(pub, 0);
+    g_ctx->current_time = now;
+    g_ctx->local_ip = local;
+    reset_all_peers();
+    g_ctx->platform_ops = saved;
+}
+
 static void test_auto_mesh_fallback(void)
 {
     PT_PlatformOps *saved;
@@ -4538,6 +4618,7 @@ static void (*const g_tests[])(void) = {
     /* Auto-mesh topology maintenance */
     test_auto_mesh_sweep,
     test_auto_mesh_fallback,
+    test_disconnect_holds_mesh,
 
     /* Wire protocol: TCP framing / reassembly */
     test_frame_single,
