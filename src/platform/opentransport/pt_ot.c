@@ -933,6 +933,19 @@ static size_t ot_recv_into_peer(OTEndpointSlot *slot, PT_Peer_Internal *peer,
     return got;
 }
 
+static long ot_tcp_read(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
+{
+    OTEndpointSlot *slot = (OTEndpointSlot *)peer->platform_peer.endpoint;
+    size_t got;
+    int left;
+
+    (void)ctx;
+    if (!slot) return 0;
+    got = ot_recv_into_peer(slot, peer, &left);
+    if (got > 0) return (long)got;
+    return (slot->flags & END_BITS) ? -1 : 0;
+}
+
 static void service_closing(const PT_Context_Internal *ctx)
 {
     int i;
@@ -1373,6 +1386,7 @@ static PT_PlatformOps ot_ops = {
     ot_tcp_connect,
     ot_tcp_send,
     ot_tcp_disconnect,
+    ot_tcp_read,
     ot_cleanup_streams,
     ot_next_event
 };

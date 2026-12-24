@@ -198,6 +198,25 @@ PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx)
     return NULL;
 }
 
+/* A new call from a peer we are connected to.  What it sent on the old link
+   first, a goodbye above all, may still be unread: between two polls it can
+   have left and called again. */
+static void pt_read_old_link(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
+{
+    int guard = 0;
+
+    while (peer->state == PT_PEER_CONNECTED &&
+           guard++ < PT_MAX_EVENTS_PER_POLL) {
+        long n = ctx->platform_ops->tcp_read(ctx, peer);
+        if (n == 0) break;
+        if (n < 0) {
+            pt_drain_disconnect(ctx, peer);
+            break;
+        }
+        pt_messaging_process_tcp_data(ctx, peer);
+    }
+}
+
 /* T020: peer already connected.  Two cases replace the link, and both
    report it: whatever was queued on the old one is lost. Returns 0 if the
    old link stays. */
@@ -233,6 +252,24 @@ static int pt_drop_for_incoming(PT_Context_Internal *ctx,
     return 1;
 }
 
+/* 1 once the connected peer's slot is free for the link in hand. */
+static int pt_clear_for_incoming(PT_Context_Internal *ctx,
+                                 PT_Peer_Internal *peer,
+                                 unsigned long peer_ip)
+{
+    int clear = 1;
+
+    /* callbacks run in here while the new link belongs to no peer yet:
+       nothing they call may free that link */
+    ctx->adopting = 1;
+    pt_read_old_link(ctx, peer);
+    if (peer->state == PT_PEER_CONNECTED) {
+        clear = pt_drop_for_incoming(ctx, peer, peer_ip);
+    }
+    ctx->adopting = 0;
+    return clear;
+}
+
 PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
                                                 unsigned long peer_ip,
                                                 const PT_PlatformPeer *ppeer)
@@ -249,15 +286,8 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
 
     peer = pt_find_peer_by_ip(ctx, peer_ip);
 
-    if (peer && peer->state == PT_PEER_CONNECTED) {
-        int replaced;
-        /* on_disconnected runs while the new link belongs to no peer yet:
-           nothing it calls may free that link */
-        ctx->adopting = 1;
-        replaced = pt_drop_for_incoming(ctx, peer, peer_ip);
-        ctx->adopting = 0;
-        if (!replaced) return NULL;
-    }
+    if (peer && peer->state == PT_PEER_CONNECTED &&
+        !pt_clear_for_incoming(ctx, peer, peer_ip)) return NULL;
 
     /* T021/T022: IP tiebreaker -- our outbound still in progress */
     if (peer && peer->connect_start > 0) {

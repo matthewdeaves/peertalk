@@ -1124,6 +1124,20 @@ static size_t mactcp_recv_into_peer(const TCPStreamSlot *ts,
     return got;
 }
 
+static long mactcp_tcp_read(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
+{
+    TCPStreamSlot *ts = (TCPStreamSlot *)peer->platform_peer.tcp_stream;
+    size_t got;
+    int left;
+
+    (void)ctx;
+    if (!ts) return 0;
+    got = mactcp_recv_into_peer(ts, peer, &left);
+    if (got > 0) return (long)got;
+    if (ts->ev_closing) ts->peer_closed = 1;    /* as stream_event */
+    return ts->ev_closing || ts->ev_terminated ? -1 : 0;
+}
+
 /* Once-per-round work that is not a per-peer lifecycle transition:
    drain the two UDP sockets, handing datagrams straight to core. */
 static void mactcp_drain_udp(PT_Context_Internal *ctx, UDPStreamSlot *us,
@@ -1411,6 +1425,7 @@ static PT_PlatformOps mactcp_ops = {
     mactcp_tcp_connect,
     mactcp_tcp_send,
     mactcp_tcp_disconnect,
+    mactcp_tcp_read,
     mactcp_cleanup_streams,
     mactcp_next_event
 };

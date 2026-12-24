@@ -151,6 +151,11 @@ typedef struct PT_PlatformOps {
                           const void *data, size_t len);
     void      (*tcp_disconnect)(struct PT_Context_Internal *ctx,
                                 struct PT_Peer_Internal *peer);
+    /* Append what has already arrived to the peer's receive buffer, as far
+       as it fits.  Never blocks.  Returns the bytes taken, or -1 once there
+       are none and the link has ended. */
+    long      (*tcp_read)(struct PT_Context_Internal *ctx,
+                          struct PT_Peer_Internal *peer);
     void      (*cleanup_streams)(struct PT_Context_Internal *ctx);
     /* Event-driven seam: return 1 and fill *out with the next event, or
        0 when this poll round is drained.  Every backend implements this;

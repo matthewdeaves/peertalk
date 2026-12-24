@@ -821,6 +821,26 @@ static void posix_select_round(PT_Context_Internal *ctx)
     drain_messages(ctx);
 }
 
+static long posix_tcp_read(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
+{
+    int fd = peer->platform_peer.tcp_fd;
+    size_t space = peer->tcp_recv_size - peer->tcp_recv_len;
+    ssize_t n;
+
+    (void)ctx;
+    if (fd < 0 || space == 0) return 0;
+    n = recv(fd, (char *)peer->tcp_recv_buf + peer->tcp_recv_len, space, 0);
+    if (n > 0) {
+        peer->tcp_recv_len += (size_t)n;
+        return (long)n;
+    }
+    /* nothing yet, a spurious readiness or a signal: try again later */
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+        return 0;
+    }
+    return -1;
+}
+
 /* Event iterator: on the first call of a round, run the select() and
    handle non-lifecycle I/O; then return one per-peer lifecycle event
    per call (CONNECTED / DATA / CLOSED).  The recv() that fills the
@@ -855,35 +875,15 @@ static int posix_next_event(PT_Context_Internal *ctx, PT_Event *out)
             return 1;
         }
 
-        /* Readable data on a connected peer? */
+        /* Readable data, or the end of the link, on a connected peer? */
         if (ctx->peers[i].state == PT_PEER_CONNECTED &&
             FD_ISSET(fd, &g_posix.ev_readfds)) {
-            size_t space = ctx->peers[i].tcp_recv_size -
-                           ctx->peers[i].tcp_recv_len;
-            if (space > 0) {
-                ssize_t n = recv(fd,
-                         (char *)ctx->peers[i].tcp_recv_buf +
-                             ctx->peers[i].tcp_recv_len,
-                         space, 0);
-                if (n > 0) {
-                    ctx->peers[i].tcp_recv_len += (size_t)n;
-                    g_posix.ev_cursor = i + 1;
-                    out->type = PT_EVT_DATA;
-                    out->peer = &ctx->peers[i];
-                    return 1;
-                } else if (n == 0) {
-                    g_posix.ev_cursor = i + 1;
-                    out->type = PT_EVT_CLOSED;
-                    out->peer = &ctx->peers[i];
-                    return 1;
-                } else if (errno != EAGAIN && errno != EWOULDBLOCK &&
-                           errno != EINTR) {
-                    g_posix.ev_cursor = i + 1;
-                    out->type = PT_EVT_CLOSED;
-                    out->peer = &ctx->peers[i];
-                    return 1;
-                }
-                /* spurious readiness or a signal: try next round */
+            long n = posix_tcp_read(ctx, &ctx->peers[i]);
+            if (n != 0) {
+                g_posix.ev_cursor = i + 1;
+                out->type = n > 0 ? PT_EVT_DATA : PT_EVT_CLOSED;
+                out->peer = &ctx->peers[i];
+                return 1;
             }
         }
     }
@@ -909,6 +909,7 @@ static PT_PlatformOps posix_ops = {
     posix_tcp_connect,
     posix_tcp_send,
     posix_tcp_disconnect,
+    posix_tcp_read,
     NULL,   /* cleanup_streams: POSIX sockets don't need explicit cleanup */
     posix_next_event
 };

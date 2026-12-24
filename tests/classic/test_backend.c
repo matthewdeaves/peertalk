@@ -1038,6 +1038,40 @@ static void t_remote_close(void)
 }
 
 /* PT_Shutdown with sends still in flight releases everything. */
+/* Between two polls the other end says goodbye, closes and calls again. */
+static void gone_and_back(int we_dialled, unsigned long ip)
+{
+    static const unsigned char bye[4] = {0, 0, 255, 0};
+    int c, again;
+    PT_Peer *p;
+    start();
+    if (we_dialled) {
+        disc_pkt(ip);
+        poll_n(2);
+        p = PT_GetPeer(ctx, 0);
+        CHECK(p && PT_Connect(ctx, p) == PT_OK, "dialling");
+        c = fake_dialed(ip);
+        fake_dial_result(c, 1);
+        poll_n(3);
+    } else {
+        c = accept_one(ip);
+    }
+    CHECK(g_conn == 1 && g_disc == 0, "connected");
+    fake_feed(c, bye, sizeof(bye));
+    fake_close(c, 1);
+    again = fake_incoming(ip);
+    poll_n(3);
+    CHECK(g_disc == 1 && g_reason == PT_QUIT, "they quit");
+    CHECK(g_conn == 2 && PT_GetPeerState(g_peer) == PT_PEER_CONNECTED,
+          "and are back");
+    CHECK(!fake_aborted(again), "on the new link");
+}
+
+static void t_gone_and_back_they_dialled(void) { gone_and_back(0, PEER_IP); }
+/* OTHER_IP is above ours, PEER_IP below: whose dial wins differs. */
+static void t_gone_and_back_we_dialled(void) { gone_and_back(1, OTHER_IP); }
+static void t_gone_and_back_low(void) { gone_and_back(1, PEER_IP); }
+
 static void t_shutdown(void)
 {
     static unsigned char msg[600];
@@ -1832,6 +1866,9 @@ int main(int argc, char **argv)
         {"oversize", t_oversize},
         {"remote_close", t_remote_close},
         {"shutdown", t_shutdown},
+        {"gone_and_back_they_dialled", t_gone_and_back_they_dialled},
+        {"gone_and_back_we_dialled", t_gone_and_back_we_dialled},
+        {"gone_and_back_low", t_gone_and_back_low},
         {"failed_init", t_failed_init},
         {"memory", t_memory},
         {"send_on_accept", t_send_on_accept},

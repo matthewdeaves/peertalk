@@ -437,6 +437,12 @@ static PT_Status mock_tcp_connect_fails(PT_Context_Internal *c,
 
 /* Install a fully-wired mock backend (all no-ops) and return the ops that
    were in place, so the caller can restore them. */
+static long mock_tcp_read(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
+{
+    (void)ctx; (void)peer;
+    return 0;   /* nothing waiting */
+}
+
 static PT_PlatformOps g_mock_ops;
 static PT_PlatformOps *install_mock_ops(void)
 {
@@ -447,6 +453,7 @@ static PT_PlatformOps *install_mock_ops(void)
     g_mock_ops.tcp_send       = mock_tcp_send;
     g_mock_ops.tcp_connect    = mock_tcp_connect;
     g_mock_ops.tcp_disconnect = mock_tcp_disconnect;
+    g_mock_ops.tcp_read       = mock_tcp_read;
     g_mock_ops.next_event     = mock_next_event;
     g_ctx->platform_ops = &g_mock_ops;
     return saved;
@@ -467,6 +474,7 @@ static void test_poll_drain_order(void)
     mock.udp_send       = mock_udp_send;
     mock.tcp_send       = mock_tcp_send;
     mock.tcp_disconnect = mock_tcp_disconnect;
+    mock.tcp_read       = mock_tcp_read;
     mock.next_event     = mock_next_event;
 
     p = fresh_peer(PT_PEER_DISCONNECTED);
@@ -3746,6 +3754,65 @@ static void test_posix_leave_then_end(void)
     g_ctx->own_count = own;
 }
 
+/* Between two of our polls the other end says goodbye, closes and calls
+   again.  The goodbye is read before the new call is judged, whether we
+   would have refused it (they had dialled) or swapped to it (we had, and
+   our address is the higher one). */
+static void gone_and_back(int we_dialled)
+{
+    PT_Peer_Internal *p;
+    int first, again;
+    FarEnd f;
+
+    reset_all_peers();
+    reset_recorders();
+    g_ctx->own_count = 0;
+    g_ctx->local_ip = htonl(0x7F000009UL);
+    first = call_from(0x7F000002UL);
+    if (first < 0) {
+        printf("  skip: no 127.0.0.2 on this host\n");
+        return;
+    }
+    poll_for_peers(1, 0);
+    p = &g_ctx->peers[0];
+    if (we_dialled) p->inbound = 0;
+    CHECK(write(first, GOODBYE, sizeof(GOODBYE)) == (ssize_t)sizeof(GOODBYE),
+          "goodbye");
+    close(first);
+    again = call_from(0x7F000002UL);
+    wait_fd(again, POLLOUT, WAIT_MS);
+    PT_Poll((PT_Context *)g_ctx);
+    CHECK(g_disconnected == 1 && g_last_reason == PT_QUIT, "they quit");
+    CHECK(g_connected == 2 && p->state == PT_PEER_CONNECTED, "and are back");
+    CHECK(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, "hi", 2) ==
+          PT_OK, "the new link carries");
+    PT_Poll((PT_Context *)g_ctx);
+    memset(&f, 0, sizeof(f));
+    wait_fd(again, POLLIN, WAIT_MS);
+    pump(again, &f);
+    CHECK(f.total >= 2 && !f.end, "to them");
+    close(again);
+}
+
+static void test_posix_gone_and_back(void)
+{
+    unsigned long local_ip = g_ctx->local_ip;
+    int own = g_ctx->own_count;
+
+    printf("[posix_gone_and_back]\n");
+    if (PT_StartDiscovery((PT_Context *)g_ctx) != PT_OK) {
+        CHECK(0, "discovery");
+        return;
+    }
+    gone_and_back(0);
+    gone_and_back(1);
+    PT_StopDiscovery((PT_Context *)g_ctx);
+    reset_all_peers();
+    g_ctx->discovery_listening = 0;
+    g_ctx->local_ip = local_ip;
+    g_ctx->own_count = own;
+}
+
 /* A non-blocking socket call is not supposed to be interrupted, so the
    signal is faked: this recv() takes precedence over the library's. */
 static int g_eintr;
@@ -3887,6 +3954,7 @@ static void test_shutdown_log_sink(PT_Context *pub)
     ops.udp_broadcast = count_broadcast;
     ops.shutdown = logging_shutdown;
     ops.tcp_disconnect = mock_tcp_disconnect;
+    ops.tcp_read       = mock_tcp_read;
     g_ctx->platform_ops = &ops;
     PT_EnableDebugBroadcast(pub, 0);
     g_sink_ctx = pub;
@@ -3972,6 +4040,7 @@ static void test_shutdown_inside_callback(int from_poll)
     ops = *g_ctx->platform_ops;
     ops.shutdown = counting_shutdown;
     ops.tcp_disconnect = mock_tcp_disconnect;
+    ops.tcp_read       = mock_tcp_read;
     ops.tcp_send = mock_tcp_send;
     ops.next_event = mock_next_event;
     g_ctx->platform_ops = &ops;
@@ -4303,6 +4372,7 @@ int main(void)
     test_posix_accept_fd_reuse();
     test_posix_leave_on_accept();
     test_posix_leave_then_end();
+    test_posix_gone_and_back();
     test_posix_replaced_link();
 
     /* Auto-mesh topology maintenance */
