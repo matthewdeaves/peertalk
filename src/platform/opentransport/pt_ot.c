@@ -14,7 +14,7 @@
 #include <ConditionalMacros.h>   /* TARGET_API_MAC_CARBON */
 
 /*
- * Carbon (CarbonLib on Mac OS 8.1 to 9, not Mac OS X) OT: with
+ * Carbon (CarbonLib on Mac OS 8.6 to 9, not Mac OS X) OT: with
  * OTCARBONAPPLICATION the header keeps
  * the *InContext macros but supplies the client context for us, so the
  * call sites below stay identical to the classic ones and we do NOT undo

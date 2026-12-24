@@ -29,7 +29,7 @@ cmake -B build-68k-ot -DPT_PLATFORM=OT \
 # PPC, MacTCP or Open Transport (-DPT_PLATFORM=MACTCP or OT)
 cmake -B build-ppc -DPT_PLATFORM=OT \
   -DCMAKE_TOOLCHAIN_FILE=$T/powerpc-apple-macos/cmake/retroppc.toolchain.cmake
-# Carbon: Mac OS 8.1 to 9 with CarbonLib, Open Transport. Not Mac OS X,
+# Carbon: Mac OS 8.6 to 9 with CarbonLib, Open Transport. Not Mac OS X,
 # which has no Open Transport: build natively there.
 cmake -B build-carbon -DPT_PLATFORM=OT \
   -DCMAKE_TOOLCHAIN_FILE=$T/powerpc-apple-macos/cmake/retrocarbon.toolchain.cmake
