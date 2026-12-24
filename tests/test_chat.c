@@ -236,8 +236,8 @@ int main(int argc, char **argv)
     TEST_LOG("Sent: %d, Received: %d", g_msgs_sent, g_msgs_received);
     TEST_LOG("Integrity: %s", g_integrity_ok ? "ok" : "CORRUPT");
 
-    passed = g_test_failures == 0 && g_integrity_ok && (g_msgs_sent > 0) &&
-             (g_msgs_received >= 1);
+    passed = test_verdict(g_integrity_ok && (g_msgs_sent > 0) &&
+                          (g_msgs_received >= 1));
 
     if (passed) {
         TEST_LOG("*** PASS ***");

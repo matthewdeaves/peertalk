@@ -304,8 +304,8 @@ int main(int argc, char **argv)
     }
 
     /* T121: bidirectional — both sides must send AND receive */
-    passed = g_test_failures == 0 && g_oversize_rejected && g_payload_valid &&
-             (g_sent > 0) && (g_received >= 10);
+    passed = test_verdict(g_oversize_rejected && g_payload_valid &&
+                          (g_sent > 0) && (g_received >= 10));
 
     if (passed) {
         TEST_LOG("*** PASS ***");

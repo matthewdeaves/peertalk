@@ -287,10 +287,9 @@ int main(int argc, char **argv)
     {
         int broadcast_ok = g_initiated ? g_broadcast_sent
                                        : g_broadcast_received;
-        passed = (g_moves_sent == TOTAL_TURNS &&
-                  g_moves_received == TOTAL_TURNS &&
-                  g_order_valid && g_payload_valid && broadcast_ok &&
-                  g_test_failures == 0);
+        passed = test_verdict(g_moves_sent == TOTAL_TURNS &&
+                              g_moves_received == TOTAL_TURNS &&
+                              g_order_valid && g_payload_valid && broadcast_ok);
     }
 
     if (passed) {

@@ -104,6 +104,11 @@ static int g_test_failures = 0;
     do { g_test_failures++; \
          TEST_WARN("*** FAIL: " fmt " ***", ##__VA_ARGS__); } while (0)
 
+static __attribute__((unused)) int test_verdict(int passed)
+{
+    return passed && g_test_failures == 0;
+}
+
 /* Enable the UDP debug-broadcast log sink.  Call once, right after
    PT_Init, so subsequent TEST_LOG/TEST_WARN lines also stream to the
    host on port 7356.  Harmless if nobody is listening. */

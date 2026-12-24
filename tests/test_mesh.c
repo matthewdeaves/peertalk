@@ -138,6 +138,12 @@ static void on_error(PT_Peer *p, PT_Status e, const char *desc, void *d)
               p ? PT_PeerAddress(p) : "(none)", (int)e, desc ? desc : "");
 }
 
+/* A run with no connection at all proved nothing. */
+static int mesh_failed(int dead)
+{
+    return dead > 0 || g_connects == 0;
+}
+
 int main(int argc, char **argv)
 {
     unsigned long start, last_hb, last_status, secs;
@@ -269,5 +275,5 @@ int main(int argc, char **argv)
 
     PT_Shutdown(g_ctx);
     test_shutdown_logging();
-    return (dead > 0 || g_connects == 0) ? 1 : 0;
+    return mesh_failed(dead) ? 1 : 0;
 }

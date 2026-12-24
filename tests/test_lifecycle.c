@@ -107,6 +107,11 @@ static void on_error(PT_Peer *peer, PT_Status error, const char *desc,
     TEST_WARN("[ERROR] %d: %s", (int)error, desc ? desc : "");
 }
 
+static int lifecycle_done(void)
+{
+    return g_connect_count >= 2 && g_disconnect_count >= 2 && g_peers_lost > 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *name = test_parse_name(argc, argv);
@@ -205,8 +210,7 @@ int main(int argc, char **argv)
     TEST_LOG("Connects: %d, Disconnects: %d",
              g_connect_count, g_disconnect_count);
 
-    passed = (g_connect_count >= 2) && (g_disconnect_count >= 2) &&
-             g_peers_lost > 0 && g_test_failures == 0;
+    passed = test_verdict(lifecycle_done());
 
     if (passed) {
         TEST_LOG("*** PASS ***");
@@ -214,8 +218,7 @@ int main(int argc, char **argv)
         TEST_LOG("*** FAIL: no peer connected ***");
     } else {
         TEST_LOG("*** FAIL: conn=%d disc=%d lost=%d failed=%d ***",
-                 g_connect_count, g_disconnect_count, g_peers_lost,
-                 g_test_failures);
+                 g_connect_count, g_disconnect_count, g_peers_lost, g_test_failures);
     }
 
     PT_Shutdown(g_ctx);
