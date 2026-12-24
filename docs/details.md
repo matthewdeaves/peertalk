@@ -76,9 +76,10 @@ static void on_message(PT_Peer *peer, unsigned char type, const void *data,
 PT_OnMessage(ctx, MSG_MOVE, on_message, NULL);
 ```
 
-Change every message callback. A C compiler only warns about one left in the
-old form ("incompatible pointer type"; an error from GCC 14), and the program
-it builds reads the wrong arguments.
+Change every message callback. One left in the old form no longer compiles:
+`PT_OnMessage` reports "called object is not a function" (clang: "called object
+type 'void *' is not a function"), after a warning about the pointer types. A
+cast to `PT_MessageCallback` hides the fault, so do not add one.
 
 What you keep about each machine can hang on its peer, with `PT_SetPeerData`
 and `PT_PeerData`, in place of a table of your own searched by pointer.

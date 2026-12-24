@@ -325,11 +325,17 @@ void PT_OnDisconnected(PT_Context *ctx, PT_DisconnectCallback cb,
 /* From a connected peer only: after PT_OnConnected, never after
    PT_OnDisconnected. Reliable messages arrive in the order sent. Types 254
    and 255 are PeerTalk's own: nothing is registered for them. One function
-   may be registered for many types: it is told which. A function of the
-   wrong form (1.x had no type) only draws a warning from a C compiler and
-   then reads its arguments wrongly, so do not ignore that warning. */
+   may be registered for many types: it is told which. cb may be NULL. */
 void PT_OnMessage(PT_Context *ctx, unsigned char type,
                   PT_MessageCallback cb, void *user_data);
+/* An error here, "... is not a function", means that cb has the wrong form:
+   1.x callbacks lack `type` (docs/details.md, "Moving from 1.x"). A C compiler
+   would only warn and the program would read the wrong arguments. The call
+   inside sizeof is checked and never made. */
+#define PT_OnMessage(ctx, type, cb, user_data) \
+    ((void)sizeof((0 ? (cb) : (PT_MessageCallback)0)( \
+         (PT_Peer *)0, 0, (const void *)0, 0, (void *)0), 0), \
+     (PT_OnMessage)((ctx), (type), (cb), (user_data)))
 
 /* error and description say which:
      PT_ERR_SEND_FAILED  a dial failed (peer set): "Connection refused",

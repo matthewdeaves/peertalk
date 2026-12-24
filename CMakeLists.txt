@@ -228,6 +228,15 @@ if(PT_PLATFORM STREQUAL "POSIX")
     if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
         enable_testing()
         add_test(NAME test_seam COMMAND test_seam)
+        # A 1.x callback must not compile: passes only on that error.
+        add_library(old_callback OBJECT EXCLUDE_FROM_ALL
+                    tests/must_not_compile/old_callback.c)
+        target_include_directories(old_callback PRIVATE include)
+        add_test(NAME old_callback_must_not_compile
+                 COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
+                         --target old_callback)
+        set_tests_properties(old_callback_must_not_compile PROPERTIES
+            PASS_REGULAR_EXPRESSION "is not a function")
         add_test(NAME soak COMMAND test_soak 5)
         if(NOT PT_FUZZ)
             file(GLOB FUZZ_CASES ${CMAKE_CURRENT_SOURCE_DIR}/tests/sim/corpus/*)

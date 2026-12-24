@@ -1117,7 +1117,7 @@ void PT_OnDisconnected(PT_Context *pub_ctx, PT_DisconnectCallback cb,
     ctx->callbacks.on_disconnected_data = user_data;
 }
 
-void PT_OnMessage(PT_Context *pub_ctx, unsigned char type,
+void (PT_OnMessage)(PT_Context *pub_ctx, unsigned char type,
                     PT_MessageCallback cb, void *user_data)
 {
     PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
