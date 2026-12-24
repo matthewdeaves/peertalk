@@ -1591,6 +1591,24 @@ static void t_send_fails(void)
     CHECK(fake_aborted(c), "and one failing during a close resets it");
 }
 
+/* The send call returned; the failure only shows afterwards. */
+static void t_send_fails_later(void)
+{
+    start();
+    {
+        int c = accept_one(PEER_IP);
+        g_disc = 0;
+        fake_set_window(c, 0);
+        PT_Send(ctx, g_peer, MSG_R, "x", 1);
+        fake_fail_send(c);
+        fake_set_window(c, -1);
+        fake_advance();
+        poll_n(3);
+        CHECK(g_disc == 1 && g_reason == PT_DISCONNECT_ERROR,
+              "a send that fails later drops the link");
+    }
+}
+
 static void t_udp_payload(void)
 {
     unsigned char last[1500];
@@ -2261,6 +2279,7 @@ static const Test tests[] = {
     {"gone_and_back_no_fin", t_gone_and_back_no_fin},
     {"no_stream_to_dial", t_no_stream_to_dial},
     {"send_fails", t_send_fails},
+    {"send_fails_later", t_send_fails_later},
     {"udp_payload", t_udp_payload},
     {"send_after_their_close", t_send_after_their_close},
 #ifdef PT_PLATFORM_OT
