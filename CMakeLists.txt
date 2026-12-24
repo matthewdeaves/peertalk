@@ -207,10 +207,32 @@ if(PT_PLATFORM STREQUAL "POSIX")
         -include ${CMAKE_CURRENT_SOURCE_DIR}/tests/seam_ports.h)
     target_link_libraries(test_seam PRIVATE clog ${CMAKE_DL_LIBS})
 
+    # The core on a pretend network (tests/sim): hours of eight machines in
+    # simulated time (soak), and whatever a stranger can send (fuzz).
+    option(PT_FUZZ "Let libFuzzer drive test_fuzz (clang)" OFF)
+    foreach(SIM soak fuzz)
+        add_executable(test_${SIM} tests/sim/${SIM}.c tests/sim/sim.c ${CORE_SOURCES})
+        target_include_directories(test_${SIM} PRIVATE include src/core)
+        target_compile_definitions(test_${SIM} PRIVATE ${PLATFORM_DEFINE})
+        set_target_properties(test_${SIM} PROPERTIES C_STANDARD 11)
+        target_compile_options(test_${SIM} PRIVATE -Wall -Wextra)
+        target_link_libraries(test_${SIM} PRIVATE clog)
+    endforeach()
+    if(PT_FUZZ)
+        target_compile_definitions(test_fuzz PRIVATE PT_LIBFUZZER)
+        target_compile_options(test_fuzz PRIVATE -fsanitize=fuzzer,address,undefined)
+        target_link_options(test_fuzz PRIVATE -fsanitize=fuzzer,address,undefined)
+    endif()
+
     # ctest: only when PeerTalk is the project.
     if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
         enable_testing()
         add_test(NAME test_seam COMMAND test_seam)
+        add_test(NAME soak COMMAND test_soak 5)
+        if(NOT PT_FUZZ)
+            file(GLOB FUZZ_CASES ${CMAKE_CURRENT_SOURCE_DIR}/tests/sim/corpus/*)
+            add_test(NAME fuzz COMMAND test_fuzz -n 1000 ${FUZZ_CASES})
+        endif()
         add_test(NAME layers
                  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-layers.sh)
         # The classic backends against fake transports (Linux only).
