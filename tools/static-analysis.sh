@@ -2,8 +2,9 @@
 #
 # Static-analysis gate for the PeerTalk SDK (POSIX build of core + backend).
 # Extends tools/cppcheck.sh with clang-tidy, scan-build, an ASan/UBSan run
-# of tests/test_seam.c and tools/code_health.py (needs lizard 1.24.3).  Standard tools only (Constitution XI); every stage
-# exits non-zero on a finding so it can gate a release.
+# of tests/test_seam.c, the classic-backend tests and the health target of
+# CMakeLists.txt (lizard 1.24.3, cppcheck, jscpd 5.4.4).  Standard tools only
+# (Constitution XI); every stage exits non-zero on a finding so it can gate a release.
 #
 # Usage:  CLOG_DIR=~/clog tools/static-analysis.sh [stage...]
 #         stages: layers c89 health cppcheck tidy scan sanitize classic (default: all)
@@ -31,7 +32,7 @@ fail() { echo "FAIL: $1" >&2; rc=1; }
 SDK=(src/core/pt_core.c src/core/pt_memory.c src/core/pt_discovery.c
      src/core/pt_messaging.c src/platform/posix/pt_posix.c)
 INC=(-DPT_PLATFORM_POSIX -I include -I src/core -I "$clog/include")
-cd "$repo"
+cd "$repo" || exit 1
 
 for stage in "${stages[@]}"; do
 case "$stage" in
@@ -48,13 +49,18 @@ c89)
 
 health)
     echo "== complexity, length, duplication and dead code =="
-    python3 "$repo/tools/code_health.py" || fail health ;;
+    cmake -S "$repo" -B "$out/health" -DCLOG_DIR="$clog" > "$out/health.txt" 2>&1 \
+        && cmake --build "$out/health" --target health >> "$out/health.txt" 2>&1 \
+        && echo "ok" || { tail -40 "$out/health.txt"; fail health; } ;;
 
 classic)
     echo "== MacTCP and OT backends against fake transports, ASan+UBSan =="
-    CLOG_DIR="$clog" "$repo/tests/classic/run.sh" -fsanitize=address,undefined \
-        -fno-sanitize-recover=undefined > "$out/classic.txt" 2>&1 \
-        && echo "ok" || { grep -E 'FAIL|error|runtime' "$out/classic.txt" | head -30; fail classic; } ;;
+    san='-fsanitize=address,undefined -fno-sanitize-recover=undefined'
+    cmake -S "$repo" -B "$out/classic" -DCLOG_DIR="$clog" -DCMAKE_C_FLAGS="$san" \
+        > "$out/classic.txt" 2>&1 \
+        && cmake --build "$out/classic" --target test_mactcp test_ot >> "$out/classic.txt" 2>&1 \
+        && ctest --test-dir "$out/classic" -R '^classic_' --output-on-failure >> "$out/classic.txt" 2>&1 \
+        && echo "ok" || { grep -E 'Failed|error|runtime' "$out/classic.txt" | head -30; fail classic; } ;;
 
 cppcheck)
     echo "== cppcheck (existing project script) =="
@@ -82,7 +88,7 @@ scan)
     cat > "$out/sb_inner.sh" <<INNER
 #!/usr/bin/env bash
 set -e
-cd "$repo"
+cd "$repo" || exit 1
 for f in ${SDK[*]}; do \$CC -std=c89 ${INC[*]} -c \$f -o "$out/sb_\$(basename \$f).o"; done
 INNER
     rm -rf "$out/scan-build"

@@ -26,7 +26,7 @@ cd build && make test_seam && ./test_seam
 ```
 
 The MacTCP and Open Transport backends run on the build host too, against
-fake transports (`CLOG_DIR=... tests/classic/run.sh`). The stand-in headers in
+fake transports (on Linux, part of `ctest`: `ctest --test-dir build -R classic_`). The stand-in headers in
 `tests/classic/stubs/` are not Apple's, so a real cross build is still needed.
 
 Check a new test by breaking the code it covers and seeing it fail.

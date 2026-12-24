@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<!-- Dead code: PT_* is the public API, used by programs and not here; the five
+     SLM names are what the 68k Open Transport libraries link against. -->
+<suppressions>
+  <suppress><id>unusedFunction</id><symbolName>PT_*</symbolName></suppress>
+  <suppress><id>unusedFunction</id><symbolName>__SLM11ConstructorDispatch</symbolName></suppress>
+  <suppress><id>unusedFunction</id><symbolName>__SLM11DestructorDispatch</symbolName></suppress>
+  <suppress><id>unusedFunction</id><symbolName>__SLM11ExtblDispatch</symbolName></suppress>
+  <suppress><id>unusedFunction</id><symbolName>__SLM11VTableDispatch</symbolName></suppress>
+  <suppress><id>unusedFunction</id><symbolName>__dl__FPv</symbolName></suppress>
+</suppressions>

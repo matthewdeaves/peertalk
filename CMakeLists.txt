@@ -142,6 +142,28 @@ if(NOT PT_PLATFORM STREQUAL "POSIX" AND PEERTALK_BUILD_TESTS
     target_link_libraries(peertalk_classic PRIVATE peertalk clog)
 endif()
 
+# cmake --build <dir> --target health: function sizes (lizard), dead code
+# (cppcheck) and clones of 10 lines or more (jscpd). Only when PeerTalk is the
+# project, and it has its tests.
+if(PT_PLATFORM STREQUAL "POSIX" AND CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR
+   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    # complexity 15, 80 lines of code, 7 parameters; the exceptions are in the
+    # whitelist. jscpd takes a share of all lines, renamed copies included: the
+    # two thresholds sit just above what is shared today (3.16% and 2.84%), so
+    # that another clone of 10 lines fails. Lower them when that share drops.
+    set(jscpd jscpd --min-lines 10 --ignore-identifiers --reporters console)
+    add_custom_target(health
+        COMMAND lizard -C 15 -a 7 -T nloc=80 -W tools/lizard-whitelist.txt
+                --warnings_only src include tests
+        COMMAND cppcheck --quiet --error-exitcode=1 --enable=unusedFunction
+                --check-level=exhaustive --suppress=staticFunction
+                --suppress-xml=tools/cppcheck-unused.xml -Iinclude -Isrc/core src
+        COMMAND ${jscpd} --threshold 3.2 src include
+        COMMAND ${jscpd} --threshold 2.9 tests
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+        VERBATIM)
+endif()
+
 # Test and demo applications (skip when used as a subdirectory)
 # The release source package has no tests/ directory.
 if(NOT PEERTALK_BUILD_TESTS OR NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests")
@@ -174,6 +196,19 @@ if(PT_PLATFORM STREQUAL "POSIX")
     target_compile_definitions(test_clog_minimal PRIVATE ${PLATFORM_DEFINE})
     set_target_properties(test_clog_minimal PROPERTIES C_STANDARD 11)
     target_link_libraries(test_clog_minimal PRIVATE clog)
+
+    # ctest: only when PeerTalk is the project.
+    if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+        enable_testing()
+        add_test(NAME test_clog_minimal COMMAND test_clog_minimal)
+        add_test(NAME test_seam COMMAND test_seam)
+        add_test(NAME layers
+                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-layers.sh)
+        # The classic backends against fake transports (Linux only).
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            add_subdirectory(tests/classic)
+        endif()
+    endif()
 
 endif()
 

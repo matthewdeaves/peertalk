@@ -1,0 +1,57 @@
+# The MacTCP and Open Transport backends, built for the host against fake
+# transports. The stand-in headers in stubs/ are not Apple's, so a real cross
+# build is still needed.
+get_target_property(clog_dir clog SOURCE_DIR)
+set(src ${PROJECT_SOURCE_DIR}/src)
+
+foreach(backend mactcp ot)
+    if(backend STREQUAL "mactcp")
+        set(define PT_PLATFORM_MACTCP)
+        set(source mactcp/pt_mactcp.c)
+    else()
+        set(define PT_PLATFORM_OT)
+        set(source opentransport/pt_ot.c)
+    endif()
+
+    # The backend itself, warnings as errors
+    add_library(classic_${backend} OBJECT
+        ${src}/platform/${source} ${src}/platform/mac/pt_mac_system.c)
+    target_compile_options(classic_${backend} PRIVATE -Werror
+        -Wdeclaration-after-statement)
+
+    add_executable(test_${backend}
+        $<TARGET_OBJECTS:classic_${backend}>
+        ${src}/core/pt_core.c ${src}/core/pt_memory.c
+        ${src}/core/pt_discovery.c ${src}/core/pt_messaging.c
+        fake_${backend}.c fake_common.c test_backend.c
+        ${clog_dir}/src/clog_posix.c)
+    target_compile_definitions(test_${backend} PRIVATE CLOG_STRIP)
+    target_compile_options(test_${backend} PRIVATE -Wno-overlength-strings)
+
+    foreach(target classic_${backend} test_${backend})
+        set_target_properties(${target} PROPERTIES C_STANDARD 90)
+        target_compile_definitions(${target} PRIVATE ${define})
+        target_include_directories(${target} PRIVATE
+            stubs . ${PROJECT_SOURCE_DIR}/include ${src}/core
+            ${clog_dir}/include)
+        target_compile_options(${target} PRIVATE -g -Wall -Wextra
+            -Wno-unused-parameter)
+    endforeach()
+
+    # One ctest test for each name the program lists, so it is asked when
+    # ctest runs. No list (not built, or broken) is a failing test.
+    file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${backend}-tests.cmake
+         CONTENT "execute_process(COMMAND \"$<TARGET_FILE:test_${backend}>\"
+                OUTPUT_VARIABLE names RESULT_VARIABLE result TIMEOUT 20)
+string(REGEX MATCHALL \"[^\\n]+\" names \"\${names}\")
+if(NOT result EQUAL 0 OR NOT names)
+    add_test(classic_${backend} false)
+endif()
+foreach(name IN LISTS names)
+    add_test(classic_${backend}.\${name} \"$<TARGET_FILE:test_${backend}>\" \${name})
+    set_tests_properties(classic_${backend}.\${name} PROPERTIES TIMEOUT 20)
+endforeach()
+")
+    set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
+                 ${CMAKE_CURRENT_BINARY_DIR}/${backend}-tests.cmake)
+endforeach()

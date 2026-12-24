@@ -22,15 +22,10 @@ jobs:
       - name: Build
         run: cmake -B build && cmake --build build
 
+      # test_clog_minimal, test_seam, the include layering and, on Linux, the
+      # classic backends against fake transports
       - name: Test
-        run: |
-          ./build/test_clog_minimal
-          ./build/test_seam
-          sh tools/check-layers.sh
-
-      - name: Test classic backends against fakes (Linux)
-        if: runner.os == 'Linux'
-        run: CLOG_DIR="$PWD/build/_deps/clog-src" tests/classic/run.sh
+        run: ctest --test-dir build --output-on-failure
 
   static-analysis:
     runs-on: ubuntu-24.04
@@ -50,11 +45,16 @@ jobs:
             -I src/core \
             src/
 
-      - name: Check complexity, duplication and dead code
+      - name: Install the size and clone checkers
         run: |
-          python3 -m venv /tmp/health
-          /tmp/health/bin/pip install lizard==1.24.3
-          /tmp/health/bin/python tools/code_health.py
+          python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q lizard==1.24.3
+          echo /tmp/venv/bin >> "$GITHUB_PATH"
+          curl -sSfLo /tmp/jscpd.tgz https://registry.npmjs.org/jscpd-linux-x64-musl/-/jscpd-linux-x64-musl-5.4.4.tgz
+          echo "ef07b354791ca5c47ec466c46a30d83a8ae0e78ea39d53e4db561bc1c987b07a  /tmp/jscpd.tgz" | sha256sum -c
+          tar xzf /tmp/jscpd.tgz -C /tmp && echo /tmp/package/bin >> "$GITHUB_PATH"
+
+      - name: Check complexity, duplication and dead code
+        run: cmake -B build && cmake --build build --target health
 
   # Cross-compilation using Retro68 container (has Apple's Universal Interfaces).
   # Fat Mac OS X has no job: it needs a vintage Mac (tools/build-macosx-fat.md).

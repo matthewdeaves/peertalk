@@ -71,10 +71,18 @@ regressions rather than merely exercising code. Wire new tests into `main()`.
 core + backend. It runs `tools/cppcheck.sh`, clang-tidy (bugprone/cert/
 clang-analyzer/..., minus the known-noise checks listed in the script),
 scan-build, `test_seam` under ASan+UBSan, the classic-backend tests and the
-layering check; any finding fails it. Pass stage names (`layers cppcheck tidy
-scan sanitize classic`) to run a subset. Needs LLVM's
+layering check and the `health` target; any finding fails it. Pass stage names
+(`layers health cppcheck tidy scan sanitize classic`) to run a subset. Needs LLVM's
 clang-tidy/scan-build (`brew install llvm`; found at
 `/opt/homebrew/opt/llvm/bin` automatically).
+
+`cmake --build build --target health` (needs lizard 1.24.3, cppcheck and jscpd
+5.4.4) holds functions to 80 lines of code and complexity 15, with no dead code
+and no new clone of 10 lines. Sizes are lizard and not clang-tidy, which has no
+cyclomatic limit (its cognitive one fails other functions than this one did).
+Include layering stays `tools/check-layers.sh`: the rules cover system headers,
+`#if` branches and call names, which include folders per CMake target cannot
+refuse.
 
 ### TCP Keepalive
 

@@ -17,11 +17,7 @@ jobs:
         run: cmake -B build && cmake --build build
 
       - name: Test
-        run: |
-          ./build/test_clog_minimal
-          ./build/test_seam
-          sh tools/check-layers.sh
-          CLOG_DIR="$PWD/build/_deps/clog-src" tests/classic/run.sh
+        run: ctest --test-dir build --output-on-failure
 
       - name: Package POSIX binary
         run: |
