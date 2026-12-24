@@ -12,6 +12,9 @@
 | test_mesh | Mesh stability | Lower address connects; heartbeats flag a link that carries nothing; reconnects after a drop |
 | test_init_only | Init/shutdown | Memory allocation, error path validation |
 | test_seam | Core logic (white-box) | Event-seam transitions, framing/reassembly, discovery v2 parse, ranking, timeout sweeps, send-error paths, POSIX close and accept over loopback |
+| test_posix | POSIX backend (white-box) | One system call at a time: failures, full buffers, signals, interface lists |
+| test_soak | Simulated time | Eight peers for hours on a pretend network: loss, delay, doubled and late datagrams, leavers, silent peers, the clock wrapping |
+| test_fuzz | Bytes from outside | Announcements, datagrams and TCP frames, damaged and cut anywhere |
 | net_node | LAN mesh | One node of `tools/mesh-test.sh`: ordered delivery, kill/restart, silent peer |
 
 ### Core-logic unit tests (no hardware)
@@ -29,6 +32,22 @@ fake transports (on Linux, part of `ctest`: `ctest --test-dir build -R classic_`
 `tests/classic/stubs/` are not Apple's, so a real cross build is still needed.
 
 Check a new test by breaking the code it covers and seeing it fail.
+
+### Soak and fuzz
+
+`tests/sim` runs the core over a network made of memory, in simulated time, so
+hours take seconds. `ctest` runs both briefly; CI also runs them with the
+address and undefined-behaviour sanitizers. For longer runs:
+
+```bash
+./build/test_soak 240 7             # simulated minutes, seed
+./build/test_fuzz -n 100000         # made-up cases
+CC=clang cmake -S . -B fuzz -DPT_FUZZ=ON && cmake --build fuzz --target test_fuzz
+./fuzz/test_fuzz tests/sim/corpus   # libFuzzer; make the directory first
+```
+
+A case that breaks something goes into `tests/sim/corpus/`; `ctest` then runs
+it every time.
 
 ## Several peers on one Linux host
 

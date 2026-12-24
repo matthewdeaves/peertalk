@@ -207,6 +207,15 @@ if(PT_PLATFORM STREQUAL "POSIX")
         -include ${CMAKE_CURRENT_SOURCE_DIR}/tests/seam_ports.h)
     target_link_libraries(test_seam PRIVATE clog ${CMAKE_DL_LIBS})
 
+    # The POSIX backend, a system call at a time: it includes pt_posix.c.
+    add_executable(test_posix tests/test_posix.c ${CORE_SOURCES})
+    target_include_directories(test_posix PRIVATE include src/core)
+    target_compile_definitions(test_posix PRIVATE ${PLATFORM_DEFINE})
+    set_target_properties(test_posix PROPERTIES C_STANDARD 11)
+    target_compile_options(test_posix PRIVATE -Wall -Wextra
+        -include ${CMAKE_CURRENT_SOURCE_DIR}/tests/seam_ports.h)
+    target_link_libraries(test_posix PRIVATE clog)
+
     # The core on a pretend network (tests/sim): hours of eight machines in
     # simulated time (soak), and whatever a stranger can send (fuzz).
     option(PT_FUZZ "Let libFuzzer drive test_fuzz (clang)" OFF)
@@ -228,6 +237,7 @@ if(PT_PLATFORM STREQUAL "POSIX")
     if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
         enable_testing()
         add_test(NAME test_seam COMMAND test_seam)
+        add_test(NAME test_posix COMMAND test_posix)
         # A 1.x callback must not compile: passes only on that error.
         add_library(old_callback OBJECT EXCLUDE_FROM_ALL
                     tests/must_not_compile/old_callback.c)

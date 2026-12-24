@@ -36,6 +36,9 @@ jobs:
         run: |
           cmake -B build -DPT_SANITIZE=ON && cmake --build build -j
           ctest --test-dir build --output-on-failure
+          # longer than ctest's: four simulated hours, 40000 made-up cases
+          ./build/test_soak 240
+          ./build/test_fuzz -n 40000
 
   static-analysis:
     runs-on: ubuntu-24.04

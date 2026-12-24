@@ -1,10 +1,15 @@
 # What `cmake --build b --target mutants` changes: see tools/mutants.cmake.
-# The core, run by test_seam and by each classic backend's test_backend; the
-# pass mark is for it. For the backends, give src/platform/ here (and expect
-# less: a socket or a Toolbox call is only partly reached through a stand-in).
+# The core (run by test_seam and each backend's tests) and the three backends:
+# POSIX against real sockets and stand-in system calls (test_seam,
+# test_posix), MacTCP and Open Transport against fake transports
+# (tests/classic). The pass mark is for all of it.
 mutators: [cxx_all, cxx_logical]
-includePaths: [src/core/]
-excludePaths: [tests/]
+includePaths: [src/core/, src/platform/]
+# Left out, because a stand-in can only say back what the code says:
+# pt_mac_system.c is Toolbox calls (heap, tick count, Gestalt), with no input
+# from the network and no say in a link's life; ot_slm_stubs.c is empty
+# functions that satisfy the linker.
+excludePaths: [tests/, src/platform/mac/, ot_slm_stubs\.c]
 # The classic backends' run takes a few seconds unoptimised; Mull's own
 # limit is shorter than that. A mutant that loops is cut off here.
 timeout: 20000
