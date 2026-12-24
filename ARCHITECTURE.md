@@ -59,6 +59,7 @@ graph LR
         disc["<b>pt_discovery.c</b><br/><i>UDP broadcast discovery</i>"]
         msg["<b>pt_messaging.c</b><br/><i>Framing, chunking, routing</i>"]
         mem["<b>pt_memory.c</b><br/><i>Single-block allocator</i>"]
+        link["<b>pt_link.c</b><br/><i>Life of a stream or endpoint (Mac backends)</i>"]
         internal["<b>pt_internal.h</b><br/><i>Types, constants, vtable</i>"]
     end
 
@@ -67,11 +68,13 @@ graph LR
     ptcore --> mem
     disc --> internal
     msg --> internal
+    link --> internal
 
     style ptcore fill:#438dd5,stroke:#2e6295,color:#fff
     style disc fill:#438dd5,stroke:#2e6295,color:#fff
     style msg fill:#438dd5,stroke:#2e6295,color:#fff
     style mem fill:#438dd5,stroke:#2e6295,color:#fff
+    style link fill:#438dd5,stroke:#2e6295,color:#fff
     style internal fill:#438dd5,stroke:#2e6295,color:#fff
 ```
 
@@ -80,6 +83,12 @@ graph LR
 Besides moving bytes, each platform supplies the heap, buffer sizing and
 clock: `pt_posix.c`, and `mac/pt_mac_system.c` shared by MacTCP and Open
 Transport. The core has no platform branches (`tools/check-layers.sh`).
+
+A TCP stream or endpoint has one life on both Mac transports, and `pt_link.c`
+owns it: free, listening, dialing, accepting, open, parting (closing with no
+owner) and broken. Only `pt_link_to` changes the state, from one table of
+allowed moves, and each classic test fails on any other. POSIX keeps no pool:
+a live link is the peer's socket, a parting one its place in `closing[]`.
 
 ```mermaid
 graph TB
