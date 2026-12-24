@@ -5,6 +5,9 @@
  */
 #include "pt_internal.h"
 #include "fake.h"
+#ifndef PT_PLATFORM_OT
+#include <MacTCP.h>
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,8 +43,13 @@ static void on_msg(PT_Peer *p, const void *d, size_t n, void *u)
         g_rxlen += n;
     }
 }
+static char g_err_text[64];
 static void on_err(PT_Peer *p, PT_Status e, const char *d, void *u)
-{ (void)p; (void)e; (void)d; (void)u; g_errs++; }
+{
+    (void)p; (void)e; (void)u;
+    g_errs++;
+    strncpy(g_err_text, d, sizeof(g_err_text) - 1);
+}
 
 /* The create that makes the pool's first one (OT opens its listener
    before it). */
@@ -430,6 +438,64 @@ static void close_with_confirm(int orderly)
 
 static void t_close_with_confirm(void) { close_with_confirm(1); }
 static void t_abort_with_confirm(void) { close_with_confirm(0); }
+
+/* A peer whose link ended is disconnected, whichever side had dialled. */
+static void t_state_after_link(void)
+{
+    int c;
+    PT_Peer *p;
+    start();
+    c = accept_one(PEER_IP);
+    fake_close(c, 1);
+    poll_n(5);
+    p = PT_GetPeer(ctx, 0);
+    CHECK(p && PT_GetPeerState(p) == PT_PEER_DISCONNECTED, "they dialled");
+    PT_Shutdown(ctx);
+    start();
+    disc_pkt(OTHER_IP);
+    poll_n(2);
+    p = PT_GetPeer(ctx, 0);
+    PT_Connect(ctx, p);
+    c = fake_dialed(OTHER_IP);
+    fake_dial_result(c, 1);
+    poll_n(3);
+    fake_close(c, 1);
+    poll_n(5);
+    CHECK(PT_GetPeerState(p) == PT_PEER_DISCONNECTED, "we dialled");
+}
+
+/* The system's reason for a failed dial reaches PT_OnError. */
+static void dial_says(int error, const char *want)
+{
+    PT_Peer *p;
+    start();
+    g_errs = 0;
+    disc_pkt(OTHER_IP);
+    poll_n(2);
+    p = PT_GetPeer(ctx, 0);
+    CHECK(p && PT_Connect(ctx, p) == PT_OK, "dialling");
+    fake_dial_error = error;
+    fake_dial_result(fake_dialed(OTHER_IP), 0);
+    poll_n(3);
+    fake_dial_error = 0;
+    CHECK(g_errs == 1 && !strcmp(g_err_text, want), want);
+    CHECK(PT_GetPeerState(p) == PT_PEER_DISCOVERED, "never connected");
+    PT_Shutdown(ctx);
+}
+
+static void t_dial_reason(void)
+{
+#ifdef PT_PLATFORM_OT
+    dial_says(61, "Connection refused");
+    dial_says(-3260, "Connection refused");     /* kECONNREFUSEDErr */
+    dial_says(60, "Connection timed out");
+    dial_says(65, "Peer unreachable");
+#else
+    dial_says(openFailed, "Connection refused");
+    dial_says(commandTimeout, "Connection timed out");
+#endif
+    dial_says(-1, "Connection failed");
+}
 
 #ifdef PT_PLATFORM_OT
 /* Item 3 (OT): an ICMP error must not stop the UDP port. */
@@ -1778,6 +1844,8 @@ int main(int argc, char **argv)
         {"close_with_confirm", t_close_with_confirm},
         {"abort_with_confirm", t_abort_with_confirm},
         {"init_says_why", t_init_says_why},
+        {"dial_reason", t_dial_reason},
+        {"state_after_link", t_state_after_link},
         {"callbacks", t_callbacks},
 #ifdef PT_PLATFORM_OT
         {"one_accept_of_two_fails", t_one_accept_of_two_fails},

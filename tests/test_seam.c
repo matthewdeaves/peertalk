@@ -69,6 +69,7 @@ static int                 g_messages;
 static int                 g_disconnect_calls;   /* backend tcp_disconnect */
 static int                 g_connect_calls;       /* backend tcp_connect */
 static int                 g_errors;              /* on_error fired count */
+static char                g_last_desc[64];
 static int                 g_tcp_sends;           /* mock tcp_send call count */
 static int                 g_tcp_send_fail;       /* mock link is broken */
 static long                g_tcp_window = -1;     /* bytes it still takes */
@@ -121,9 +122,10 @@ static void on_msg(PT_Peer *peer, const void *data, size_t len, void *ud)
 
 static void on_err(PT_Peer *peer, PT_Status error, const char *desc, void *ud)
 {
-    (void)peer; (void)desc; (void)ud;
+    (void)peer; (void)ud;
     g_errors++;
     g_last_error = error;
+    strncpy(g_last_desc, desc ? desc : "", sizeof(g_last_desc) - 1);
 }
 
 static void on_disc_found(PT_Peer *peer, void *ud)
@@ -212,6 +214,10 @@ static void reset_all_peers(void)
         p->connect_start = 0;
         p->txq_holder = NULL;
         p->dial_held = 0;
+        p->linked = 0;
+        p->auto_dial = 0;
+        p->dial_why = PT_WHY_UNKNOWN;
+        p->dial_warned = 0;
         p->tcp_recv_len = 0;
         p->reassembly_total = 0;
         p->reassembly_received = 0;
@@ -3992,7 +3998,6 @@ static void test_failed_dials_reported(void)
     g_ctx->current_time = 100;
     g_ctx->auto_mesh = 1;
     g_ctx->mesh_dial_timer = 0;
-    g_ctx->mesh_warned = 0;
     pt_mesh_dial_sweep(g_ctx);
     CHECK(g_errors == 1 && g_last_error == PT_ERR_SEND_FAILED,
           "auto-mesh: the failure reaches PT_OnError");
@@ -4011,8 +4016,88 @@ static void test_failed_dials_reported(void)
     CHECK(PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p) == PT_OK &&
           p->connect_start == 0, "PT_Connect on a connected peer: PT_OK");
 
-    g_ctx->mesh_warned = 0;
+    reset_recorders();
+    CHECK(PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p) == PT_OK, "connected");
+    p->state = PT_PEER_DISCOVERED;
     g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+/* Each dial the app makes is reported, each peer of auto-mesh's gets its own
+   turn, and one that never connected is not called disconnected. */
+static void test_each_dial_reported(void)
+{
+    PT_PlatformOps *saved;
+    PT_Peer_Internal *p, *q;
+    int i;
+
+    printf("[each_dial_reported]\n");
+    saved = install_mock_ops();
+    reset_all_peers();
+    reset_recorders();
+    p = fresh_peer(PT_PEER_DISCOVERED);
+    p->connect_start = 0;
+    p->ip_addr = 0x0A000003UL;
+    g_ctx->peer_count = 1;
+    g_ctx->current_time = 100;
+    for (i = 0; i < 2; i++) {
+        PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p);
+        pt_complete_connect(g_ctx, p, 0);
+    }
+    CHECK(g_errors == 2, "both of the app's dials are reported");
+    CHECK(PT_GetPeerState((PT_Peer *)p) == PT_PEER_DISCOVERED,
+          "never connected: still discovered");
+
+    g_mock_ops.tcp_connect = mock_tcp_connect_fails;
+    q = pt_alloc_peer(g_ctx);
+    q->ip_addr = 0x0A000004UL;
+    g_ctx->peer_count = 2;
+    g_ctx->local_ip = 0x0A000002UL;
+    g_ctx->auto_mesh = 1;
+    g_ctx->mesh_dial_timer = 0;
+    reset_recorders();
+    pt_mesh_dial_sweep(g_ctx);
+    CHECK(g_errors == 2, "auto-mesh: one report for each peer");
+    g_ctx->current_time += 60;
+    reset_recorders();
+    pt_mesh_dial_sweep(g_ctx);
+    CHECK(g_errors == 2, "and again a minute later");
+    g_ctx->auto_mesh = 0;
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+/* The reason the system gives reaches PT_OnError. */
+static void test_posix_dial_says_refused(void)
+{
+    PT_Peer_Internal *p;
+    unsigned short saved = seam_port[1];
+    struct sockaddr_in addr;
+    socklen_t len = sizeof(addr);
+    int fd, i;
+
+    printf("[posix_dial_says_refused]\n");
+    fd = socket(AF_INET, SOCK_STREAM, 0);      /* a port nothing listens on */
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    bind(fd, (struct sockaddr *)&addr, sizeof(addr));
+    getsockname(fd, (struct sockaddr *)&addr, &len);
+    seam_port[1] = ntohs(addr.sin_port);
+    reset_all_peers();
+    reset_recorders();
+    p = fresh_peer(PT_PEER_DISCOVERED);
+    p->connect_start = 0;
+    p->ip_addr = htonl(INADDR_LOOPBACK);
+    g_ctx->peer_count = 1;
+    CHECK(PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p) == PT_OK, "dialling");
+    for (i = 0; i < 100 && !g_errors; i++) {
+        PT_Poll((PT_Context *)g_ctx);
+        usleep(1000);
+    }
+    CHECK(g_errors == 1 && !strcmp(g_last_desc, "Connection refused"),
+          "refused, and it says so");
+    close(fd);
+    seam_port[1] = saved;
     reset_all_peers();
 }
 
@@ -4164,6 +4249,8 @@ int main(void)
     test_fast_oversize_incoming();
     test_repeated_faults();
     test_failed_dials_reported();
+    test_each_dial_reported();
+    test_posix_dial_says_refused();
     test_posix_dial_refused_at_once();
 
     test_shutdown_log_sink(pub);

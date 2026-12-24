@@ -580,6 +580,19 @@ static PT_Status posix_tcp_listen(PT_Context_Internal *ctx)
     return PT_OK;
 }
 
+static int dial_why(int err)
+{
+    switch (err) {
+    case ECONNREFUSED: return PT_WHY_REFUSED;
+    case ETIMEDOUT:    return PT_WHY_TIMEOUT;
+    case EHOSTUNREACH:
+    case EHOSTDOWN:
+    case ENETUNREACH:
+    case ENETDOWN:     return PT_WHY_UNREACHABLE;
+    default:           return PT_WHY_UNKNOWN;
+    }
+}
+
 static PT_Status posix_tcp_connect(PT_Context_Internal *ctx,
                                    PT_Peer_Internal *peer)
 {
@@ -605,6 +618,7 @@ static PT_Status posix_tcp_connect(PT_Context_Internal *ctx,
     if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
         /* interrupted, a non-blocking connect carries on by itself */
         if (errno != EINPROGRESS && errno != EINTR) {
+            peer->dial_why = dial_why(errno);
             close(fd);
             return PT_ERR_SEND_FAILED;
         }
@@ -847,6 +861,7 @@ static int posix_next_event(PT_Context_Internal *ctx, PT_Event *out)
             int err = 0;
             socklen_t errlen = sizeof(err);
             getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &errlen);
+            ctx->peers[i].dial_why = dial_why(err);
 
             g_posix.ev_cursor = i + 1;
             out->type = PT_EVT_CONNECTED;

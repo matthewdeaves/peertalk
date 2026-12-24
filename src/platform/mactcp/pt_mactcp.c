@@ -1209,6 +1209,15 @@ static void finish_listen(PT_Context_Internal *ctx, int i)
     }
 }
 
+static int dial_why(OSErr err)
+{
+    CLOG_DEBUG("Dial failed, error %d", (int)err);
+    if (err == openFailed || err == connectionTerminated) {
+        return PT_WHY_REFUSED;
+    }
+    return err == commandTimeout ? PT_WHY_TIMEOUT : PT_WHY_UNKNOWN;
+}
+
 /* A dial has completed: 1 with a CONNECTED event, else 0. */
 static int open_event(int i, PT_Event *out)
 {
@@ -1225,6 +1234,7 @@ static int open_event(int i, PT_Event *out)
     if (peer) {
         /* failure: pt_complete_connect(ok=0) calls tcp_disconnect,
            which aborts this stream — single abort, owned by core. */
+        peer->dial_why = dial_why(ts->open_pb.ioResult);
         out->type = PT_EVT_CONNECTED;
         out->peer = peer;
         out->ok = 0;

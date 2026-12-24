@@ -15,6 +15,7 @@ int    fake_in_sys_heap(const void *p, size_t n); /* memory that survives us */
 /* A connection is named by the index fake_incoming()/fake_dialed() return. */
 int    fake_incoming(unsigned long ip);      /* -1 if nobody is listening */
 int    fake_dialed(unsigned long ip);        /* outgoing dial to ip, or -1 */
+extern int fake_dial_error; /* why the next failure says it failed, 0 = plain */
 void   fake_dial_result(int c, int ok);
 void   fake_feed(int c, const void *data, size_t len); /* bytes arrive */
 void   fake_close(int c, int orderly);       /* remote closes */

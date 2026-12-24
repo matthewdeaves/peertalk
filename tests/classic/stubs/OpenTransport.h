@@ -44,7 +44,7 @@ typedef struct { TNetbuf addr; OTQLen qlen; } TBind;
 typedef struct { TNetbuf addr, opt, udata; long sequence; } TCall;
 typedef struct { TNetbuf addr, opt, udata; } TUnitData;
 typedef struct { TNetbuf addr, opt; long error; } TUDErr;
-typedef struct TDiscon TDiscon;
+typedef struct TDiscon { TNetbuf udata; long reason; long sequence; } TDiscon;
 
 typedef struct { UInt16 fAddressType; InetPort fPort; InetHost fHost; } InetAddress;
 typedef struct { InetHost fAddress, fNetmask, fBroadcastAddr; } InetInterfaceInfo;

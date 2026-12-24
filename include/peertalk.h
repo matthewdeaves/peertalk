@@ -54,7 +54,8 @@ typedef enum {
                              is taken; the log says which */
     PT_ERR_NOT_CONNECTED, /* PT_Send: no connection to this peer */
     PT_ERR_SEND_FAILED,   /* the network would not take it: the link is
-                             broken or not keeping up */
+                             broken or not keeping up, or (PT_Connect,
+                             PT_OnError) a dial failed */
     PT_ERR_INVALID_ARG,   /* NULL, a name over 31 bytes, a reserved message
                              type, or PT_Connect to a lost peer */
     PT_ERR_NO_ROOM        /* message too long (PT_MAX_MESSAGE_SIZE reliable,
@@ -63,9 +64,11 @@ typedef enum {
 } PT_Status;
 
 typedef enum {
-    PT_PEER_DISCOVERED,
-    PT_PEER_CONNECTED,
-    PT_PEER_DISCONNECTED
+    PT_PEER_DISCOVERED,   /* known and never connected, even if a dial is
+                             under way or has failed */
+    PT_PEER_CONNECTED,    /* PT_Send works */
+    PT_PEER_DISCONNECTED  /* was connected and is not now; also what a NULL
+                             peer gives */
 } PT_PeerState;
 
 typedef enum {
@@ -197,7 +200,8 @@ int       PT_ShouldInitiate(const PT_Context *ctx, const PT_Peer *peer);
    itself. Enable once after PT_Init; PT_StartDiscovery still gates which peers
    become known. enable=0 turns it off (existing connections are left intact;
    use PT_Disconnect/PT_DisconnectAll to tear them down). A dial that fails
-   is reported to PT_OnError, at most once a minute, and tried again. */
+   is tried again; its failures are reported to PT_OnError at most once a
+   minute for each peer. */
 void      PT_EnableAutoMesh(PT_Context *ctx, int enable);
 
 /* ------------------------------------------------------------------ */
@@ -252,7 +256,8 @@ void PT_Poll(PT_Context *ctx);
    Register before PT_StartDiscovery. */
 
 /* A machine has announced itself for the first time, or again after its
-   connection ended: it is then reported again without having been lost.
+   connection ended or a dial to it failed: it is then reported again without
+   having been lost.
    A machine that connects to us before we hear it gets PT_OnConnected
    first, with an empty name, and may never be reported here. */
 void PT_OnPeerDiscovered(PT_Context *ctx, PT_PeerCallback cb,
@@ -283,9 +288,16 @@ void PT_OnDisconnected(PT_Context *ctx, PT_DisconnectCallback cb,
 void PT_OnMessage(PT_Context *ctx, unsigned char type,
                   PT_MessageCallback cb, void *user_data);
 
-/* A dial failed (peer set), there was no room for another peer (peer NULL,
-   at most once a minute), or a message too large for us arrived (peer
-   set). Failed sends are not reported here: PT_Send returns them. */
+/* error and description say which:
+     PT_ERR_SEND_FAILED  a dial failed (peer set): "Connection refused",
+                         "Peer unreachable", "Connection timed out", or
+                         "Connection failed" when the system gives no reason
+     PT_ERR_NO_ROOM      "No free connection" for a dial (peer set); an
+                         "Incoming ... too large" (peer set); or no room for
+                         another peer or caller (peer NULL, at most once a
+                         minute)
+   Every dial you make with PT_Connect is reported; auto-mesh's are limited as
+   above. Failed sends are not reported here: PT_Send returns them. */
 void PT_OnError(PT_Context *ctx, PT_ErrorCallback cb,
                 void *user_data);
 

@@ -135,14 +135,34 @@ void pt_abort_dial(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
     peer->connect_start = 0;
 }
 
+static const char *pt_dial_text(const PT_Peer_Internal *peer,
+                                PT_Status status)
+{
+    static const char *const why[] = {
+        "Connection failed", "Connection refused", "Peer unreachable",
+        "Connection timed out"
+    };
+    return status == PT_ERR_NO_ROOM ? "No free connection"
+                                    : why[peer->dial_why];
+}
+
+/* Tell the app a dial failed.  One it asked for is always reported; auto-mesh
+   retries every 2 s, so its failures are reported once a minute a peer. */
+static void pt_report_dial(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
+                           PT_Status status)
+{
+    if (peer->auto_dial && !pt_warn_due(ctx, &peer->dial_warned)) return;
+    pt_fire_error(ctx, peer, status, pt_dial_text(peer, status));
+}
+
 /* An outbound dial failed or timed out: abort it, mark the peer
    DISCONNECTED and tell the app. */
 static void pt_fail_dial(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
-                         const char *desc)
+                         PT_Status status)
 {
     pt_abort_dial(ctx, peer);
     peer->state = PT_PEER_DISCONNECTED;
-    pt_fire_error(ctx, peer, PT_ERR_SEND_FAILED, desc);
+    pt_report_dial(ctx, peer, status);
 }
 
 PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx)
@@ -164,6 +184,10 @@ PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx)
             ctx->peers[i].mesh_wait = 0;
             ctx->peers[i].dial_held = 0;
             ctx->peers[i].inbound = 0;
+            ctx->peers[i].linked = 0;
+            ctx->peers[i].auto_dial = 0;
+            ctx->peers[i].dial_why = PT_WHY_UNKNOWN;
+            ctx->peers[i].dial_warned = 0;
             ctx->peers[i].in_use = 1;
             pt_peer_reset_rx(&ctx->peers[i]);
             ctx->peers[i].reassembly_type = 0;
@@ -282,6 +306,7 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
        bytes from a replaced connection bleed into it. */
     peer->platform_peer = *ppeer;
     peer->state = PT_PEER_CONNECTED;
+    peer->linked = 1;
     peer->txq_holder = NULL;    /* the new link takes the queue over */
     peer->dial_held = 0;
     peer->inbound = 1;
@@ -373,6 +398,7 @@ void pt_complete_connect(PT_Context_Internal *ctx,
 
     if (ok) {
         peer->state = PT_PEER_CONNECTED;
+        peer->linked = 1;
         peer->inbound = 0;
         peer->last_tcp_activity = ctx->current_time;
         peer->last_tcp_send = ctx->current_time;
@@ -383,7 +409,7 @@ void pt_complete_connect(PT_Context_Internal *ctx,
                 ctx->callbacks.on_connected_data);
         }
     } else {
-        pt_fail_dial(ctx, peer, "TCP connect failed");
+        pt_fail_dial(ctx, peer, PT_ERR_SEND_FAILED);
     }
 }
 
@@ -641,6 +667,7 @@ static PT_Status pt_dial(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
     PT_Status status;
 
     pt_peer_reset_rx(peer);
+    peer->dial_why = PT_WHY_UNKNOWN;
 
     status = ctx->platform_ops->tcp_connect(ctx, peer);
     if (status != PT_OK) return status;
@@ -652,13 +679,9 @@ static PT_Status pt_dial(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
     return PT_OK;
 }
 
-PT_Status PT_Connect(PT_Context *pub_ctx, PT_Peer *pub_peer)
+/* Dial unless there is a link, or a dial, already. */
+static PT_Status pt_connect(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
 {
-    PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
-    PT_Peer_Internal *peer = (PT_Peer_Internal *)pub_peer;
-
-    if (!ctx || !peer || !peer->in_use) return PT_ERR_INVALID_ARG;
-
     if (peer->state == PT_PEER_CONNECTED) return PT_OK;
 
     if (peer->connect_start > 0 || peer->dial_held) {
@@ -670,6 +693,23 @@ PT_Status PT_Connect(PT_Context *pub_ctx, PT_Peer *pub_peer)
         return PT_OK;
     }
     return pt_dial(ctx, peer);
+}
+
+PT_Status PT_Connect(PT_Context *pub_ctx, PT_Peer *pub_peer)
+{
+    PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
+    PT_Peer_Internal *peer = (PT_Peer_Internal *)pub_peer;
+    PT_Status status;
+
+    if (!ctx || !peer || !peer->in_use) return PT_ERR_INVALID_ARG;
+
+    peer->auto_dial = 0;
+    status = pt_connect(ctx, peer);
+    if (status != PT_OK) {
+        CLOG_WARN("Cannot dial %s: %s", peer->addr_str,
+                  pt_dial_text(peer, status));
+    }
+    return status;
 }
 
 void PT_Disconnect(PT_Context *pub_ctx, PT_Peer *pub_peer)
@@ -790,7 +830,8 @@ void pt_check_peer_timeouts(PT_Context_Internal *ctx)
             PT_ELAPSED(ctx->current_time, ctx->peers[i].connect_start) >=
                 PT_CONNECT_TIMEOUT) {
             CLOG_WARN("Connect timeout for %s", ctx->peers[i].name);
-            pt_fail_dial(ctx, &ctx->peers[i], "Connection timeout");
+            ctx->peers[i].dial_why = PT_WHY_TIMEOUT;
+            pt_fail_dial(ctx, &ctx->peers[i], PT_ERR_SEND_FAILED);
         }
 
         /* TCP keepalive — send if no TCP data sent recently */
@@ -826,11 +867,11 @@ static int pt_mesh_waited(PT_Context_Internal *ctx, PT_Peer_Internal *p)
 /* Nobody else sees the result of an automatic dial: report a failure. */
 static void pt_mesh_dial(PT_Context_Internal *ctx, PT_Peer_Internal *p)
 {
-    PT_Status status = PT_Connect((PT_Context *)ctx, (PT_Peer *)p);
+    PT_Status status;
 
-    if (status != PT_OK && pt_warn_due(ctx, &ctx->mesh_warned)) {
-        pt_fire_error(ctx, p, status, "Connection failed");
-    }
+    p->auto_dial = 1;
+    status = pt_connect(ctx, p);
+    if (status != PT_OK) pt_report_dial(ctx, p, status);
 }
 
 /* Auto-mesh dial sweep.  When enabled, keep a connection open to every
@@ -872,8 +913,9 @@ static void pt_dial_held(PT_Context_Internal *ctx)
         PT_Peer_Internal *p = &ctx->peers[i];
         if (!p->in_use || !p->dial_held || p->txq_holder) continue;
         p->dial_held = 0;
-        if (pt_dial(ctx, p) != PT_OK) {
-            pt_fail_dial(ctx, p, "Connection failed");
+        {
+            PT_Status status = pt_dial(ctx, p);
+            if (status != PT_OK) pt_fail_dial(ctx, p, status);
         }
     }
 }
@@ -1065,6 +1107,10 @@ PT_PeerState PT_GetPeerState(const PT_Peer *pub_peer)
 {
     const PT_Peer_Internal *peer = (const PT_Peer_Internal *)pub_peer;
     if (!peer) return PT_PEER_DISCONNECTED;
+    /* a failed dial alone does not make a peer "disconnected" */
+    if (peer->state == PT_PEER_DISCONNECTED && !peer->linked) {
+        return PT_PEER_DISCOVERED;
+    }
     return peer->state;
 }
 

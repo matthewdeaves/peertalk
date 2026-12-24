@@ -95,6 +95,12 @@ int pt_interval_due(unsigned long *next, unsigned long now,
 struct PT_Context_Internal;
 struct PT_Peer_Internal;
 
+/* Why a dial failed, when the platform can tell. */
+#define PT_WHY_UNKNOWN     0
+#define PT_WHY_REFUSED     1
+#define PT_WHY_UNREACHABLE 2
+#define PT_WHY_TIMEOUT     3
+
 /* ------------------------------------------------------------------ */
 /* Platform events (the "one card at a time" the adapter hands core)    */
 /* ------------------------------------------------------------------ */
@@ -221,6 +227,10 @@ typedef struct PT_Peer_Internal {
     const void    *txq_holder;  /* the PT_Parting reading the queue (or send
                                    buffer) in the background; do not reuse */
     int            dial_held;   /* PT_Connect waits for that close */
+    int           linked;      /* has been connected at least once */
+    int           auto_dial;   /* the dial is auto-mesh's, not the app's */
+    int           dial_why;    /* PT_WHY_* of the last dial */
+    unsigned long dial_warned; /* last report of a failed auto dial */
 
     unsigned char *reassembly_buf;
     size_t         reassembly_buf_size;
@@ -284,7 +294,6 @@ typedef struct PT_Context_Internal {
     unsigned long version_warned;      /* last "wrong wire version" log */
     unsigned long announce_warned;     /* ... "announcement not sent" */
     unsigned long slots_warned;        /* ... "no peer slots" */
-    unsigned long mesh_warned;         /* ... auto-mesh dial failed */
 
     /* UDP send buffer (R48: moved from PT_Send stack to avoid
        68k stack overflow on Mac SE with ~8KB stack) */

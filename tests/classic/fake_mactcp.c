@@ -432,7 +432,9 @@ void fake_dial_result(int c, int ok)
 {
     Stream *s = &s_tcp[c];
     s->connected = ok;
-    s->open_pb->ioResult = ok ? noErr : connectionTerminated;
+    s->open_pb->ioResult = ok ? noErr :
+                           fake_dial_error ? (OSErr)fake_dial_error :
+                           connectionTerminated;
     s->open_pb = NULL;
 }
 

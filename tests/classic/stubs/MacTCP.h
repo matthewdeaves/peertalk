@@ -10,6 +10,7 @@ typedef struct ICMPReport ICMPReport;
 
 #define inProgress         1
 #define connectionClosing  (-23005)
+#define openFailed         (-23015)
 #define commandTimeout     (-23016)
 #define connectionTerminated (-23012)
 

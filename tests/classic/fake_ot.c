@@ -332,7 +332,7 @@ OSStatus OTSndDisconnect(EndpointRef ep, TCall *call)
 }
 OSStatus OTRcvDisconnect(EndpointRef ep, TDiscon *d)
 {
-    (void)d;
+    if (d) d->reason = fake_dial_error;
     reset_conn(ep);
     return kOTNoError;
 }

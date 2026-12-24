@@ -784,7 +784,7 @@ static PT_Status ot_tcp_connect(PT_Context_Internal *ctx,
     res = OTConnect(slot->ep, &sndcall, NULL);
     /* Async connect returns kOTNoDataErr (not yet complete) */
     if (res != kOTNoError && res != kOTNoDataErr) {
-        CLOG_WARN("OTConnect failed: %d", (int)res);
+        CLOG_DEBUG("OTConnect failed: %d", (int)res);
         return PT_ERR_SEND_FAILED;
     }
 
@@ -1195,6 +1195,31 @@ static int data_event(OTEndpointSlot *slot, PT_Event *out)
     return 0;
 }
 
+/* TDiscon.reason is an XTI errno, plain or as its kE...Err OSStatus. */
+static int dial_why(long reason)
+{
+    if (reason <= -3200) reason = -3199 - reason;
+    switch (reason) {
+    case 61: return PT_WHY_REFUSED;          /* ECONNREFUSED */
+    case 60: return PT_WHY_TIMEOUT;          /* ETIMEDOUT */
+    case 50:                                 /* ENETDOWN */
+    case 51:                                 /* ENETUNREACH */
+    case 64:                                 /* EHOSTDOWN */
+    case 65: return PT_WHY_UNREACHABLE;      /* EHOSTUNREACH */
+    default: return PT_WHY_UNKNOWN;
+    }
+}
+
+static void dial_refused(OTEndpointSlot *slot)
+{
+    TDiscon discon;
+
+    memset(&discon, 0, sizeof(discon));
+    OTRcvDisconnect(slot->ep, &discon);
+    CLOG_DEBUG("Dial failed, reason %ld", (long)discon.reason);
+    slot->owner->dial_why = dial_why((long)discon.reason);
+}
+
 /* What an endpoint with a dial under way has to report. */
 static int dialing_event(OTEndpointSlot *slot, int had_data, int had_discon,
                          int had_ordrel, int had_connect, PT_Event *out)
@@ -1205,8 +1230,7 @@ static int dialing_event(OTEndpointSlot *slot, int had_data, int had_discon,
         return 1;
     }
     if (had_discon) {
-        /* dial refused */
-        OTRcvDisconnect(slot->ep, NULL);
+        dial_refused(slot);
         out->type = PT_EVT_CONNECTED;
         out->peer = slot->owner;
         out->ok = 0;
