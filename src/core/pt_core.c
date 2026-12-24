@@ -23,7 +23,7 @@
    order).  NOT true for a 64-bit big-endian host (address would sit in the
    last 4 bytes); pt_format_ip shares the same limit.  No such target is
    supported, and C89 has no portable compile-time endianness test. */
-int pt_ip_cmp(unsigned long a, unsigned long b)
+static int pt_ip_cmp(unsigned long a, unsigned long b)
 {
     const unsigned char *pa = (const unsigned char *)&a;
     const unsigned char *pb = (const unsigned char *)&b;
@@ -46,7 +46,7 @@ static unsigned long pt_loopback_ip(void)
     return ip;
 }
 
-unsigned long pt_local_ip_for(const PT_Context_Internal *ctx,
+static unsigned long pt_local_ip_for(const PT_Context_Internal *ctx,
                               unsigned long peer_ip)
 {
     int i;
@@ -167,7 +167,7 @@ void pt_peer_reset_rx(PT_Peer_Internal *peer)
 
 /* Cancel a dial in flight: release the half-open transport and clear the
    "dial in flight" marker.  Does not touch peer->state. */
-void pt_abort_dial(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
+static void pt_abort_dial(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
 {
     ctx->platform_ops->tcp_disconnect(ctx, peer);
     peer->connect_start = 0;

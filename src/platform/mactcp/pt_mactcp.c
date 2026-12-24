@@ -1335,7 +1335,7 @@ static int mactcp_next_event(PT_Context_Internal *ctx, PT_Event *out)
     }
 
     for (i = g_mactcp.ev_cursor; i < MAX_TCP_STREAMS; i++) {
-        TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
+        const TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
         if (!ts->stream) continue;
 
         if (ts->link.state == PT_LINK_LISTENING &&

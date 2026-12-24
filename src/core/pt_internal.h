@@ -442,10 +442,6 @@ void      pt_messaging_process_udp_data(PT_Context_Internal *ctx,
 
 /* pt_core.c */
 void      pt_format_ip(unsigned long ip, char *buf);
-int       pt_ip_cmp(unsigned long a, unsigned long b);
-/* The local address a peer at peer_ip sees us as. */
-unsigned long pt_local_ip_for(const PT_Context_Internal *ctx,
-                              unsigned long peer_ip);
 /* 1 at most once per PT_WARN_INTERVAL: a fault that repeats with every
    announcement must not be logged (a file write) every time. */
 int       pt_warn_due(const PT_Context_Internal *ctx, unsigned long *last);
@@ -460,7 +456,6 @@ PT_Peer_Internal *pt_find_peer_by_ip(PT_Context_Internal *ctx,
                                      unsigned long ip);
 PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx);
 void      pt_peer_reset_rx(PT_Peer_Internal *peer);
-void      pt_abort_dial(PT_Context_Internal *ctx, PT_Peer_Internal *peer);
 void      pt_remove_peer(PT_Context_Internal *ctx, PT_Peer_Internal *peer);
 /* Returns the peer slot that adopted *ppeer's transport, or NULL if core
    rejected it (duplicate, lost tiebreak, no room).  The accepting backend

@@ -174,6 +174,24 @@ void pt_messaging_send_goodbye(PT_Context_Internal *ctx,
     send_reliable(ctx, peer, PT_MSG_TYPE_GOODBYE, NULL, 0);
 }
 
+/* A PT_FAST message: one datagram.  It is built in ctx->udp_send_buf, not on
+   the stack: a Mac SE application has about 8 KB of stack. */
+static PT_Status send_fast(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
+                           unsigned char type, const void *data, size_t len)
+{
+    unsigned char *buf = ctx->udp_send_buf;
+
+    if (len > PT_UDP_MTU_SAFE) return PT_ERR_NO_ROOM;
+
+    buf[0] = (unsigned char)((len >> 8) & 0xFF);
+    buf[1] = (unsigned char)(len & 0xFF);
+    buf[2] = type;
+    if (len > 0) memcpy(buf + PT_UDP_HEADER_SIZE, data, len);
+
+    return ctx->platform_ops->udp_send(ctx, peer, PT_UDP_MSG_PORT, buf,
+                                       PT_UDP_HEADER_SIZE + len);
+}
+
 /* ------------------------------------------------------------------ */
 /* Public API: PT_Send                                                 */
 /* ------------------------------------------------------------------ */
@@ -196,27 +214,8 @@ PT_Status PT_Send(PT_Context *pub_ctx, PT_Peer *pub_peer,
 
     if (transport == PT_RELIABLE) {
         return send_reliable(ctx, peer, type, data, len);
-    } else {
-        /* UDP (PT_FAST) path — build header in ctx->udp_send_buf
-         * (R48: moved from stack to context to avoid 68k stack
-         * overflow on Mac SE with ~8KB application stack) */
-        unsigned char *buf = ctx->udp_send_buf;
-
-        if (len > PT_UDP_MTU_SAFE) return PT_ERR_NO_ROOM;
-
-        buf[0] = (unsigned char)((len >> 8) & 0xFF);
-        buf[1] = (unsigned char)(len & 0xFF);
-        buf[2] = type;
-
-        if (len > 0) {
-            memcpy(buf + PT_UDP_HEADER_SIZE, data, len);
-        }
-
-        return ctx->platform_ops->udp_send(ctx, peer,
-                                            PT_UDP_MSG_PORT,
-                                            buf,
-                                            PT_UDP_HEADER_SIZE + len);
     }
+    return send_fast(ctx, peer, type, data, len);
 }
 
 /* ------------------------------------------------------------------ */
