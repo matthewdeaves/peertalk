@@ -15,6 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     # Core build tools
     build-essential \
     make \
+    cmake \
     # Coverage
     lcov \
     # Python for scripts

@@ -32,22 +32,27 @@ int main(void)
     PT_Context *ctx;
     long free_before, free_after;
 
-    /* Step 1: Extend heap FIRST (before any other call) */
+    /* Step 1: Extend heap FIRST (before any other call).  Carbon has
+       neither the heap calls nor the Toolbox init below. */
+#if !TARGET_API_MAC_CARBON
     MaxApplZone();
     MoreMasters();
     MoreMasters();
     MoreMasters();
     MoreMasters();
+#endif
 
     free_before = FreeMem();
 
     /* Step 2: Full Toolbox init (v1 pattern) */
+#if !TARGET_API_MAC_CARBON
     InitGraf(&qd.thePort);
     InitFonts();
     InitWindows();
     InitMenus();
     TEInit();
     InitDialogs(NULL);
+#endif
     InitCursor();
 
     /* Step 3: clog to file */
