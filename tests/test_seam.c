@@ -1052,6 +1052,79 @@ static void test_disconnect_holds_mesh(void)
     g_ctx->platform_ops = saved;
 }
 
+/* PT_Init says no, and leaves no context behind. */
+static void init_refuses(void)
+{
+    PT_Context *out = (PT_Context *)g_ctx;
+    char longer[PT_NAME_MAX + 2];
+
+    memset(longer, 'n', sizeof(longer) - 1);
+    longer[sizeof(longer) - 1] = '\0';
+    CHECK(PT_Init(NULL, "x") == PT_ERR_INVALID_ARG, "no place for a context");
+    CHECK(PT_Init(&out, NULL) == PT_ERR_INVALID_ARG && !out, "no name");
+    out = (PT_Context *)g_ctx;
+    CHECK(PT_Init(&out, longer) == PT_ERR_INVALID_ARG && !out,
+          "a name longer than a peer can hold");
+}
+
+/* A NULL context is ignored by every call that takes one. */
+static void null_context(void)
+{
+    PT_Peer *peer = (PT_Peer *)&g_ctx->peers[0];
+
+    PT_Shutdown(NULL);
+    CHECK(PT_SetAppID(NULL, "x") == PT_ERR_INVALID_ARG, "PT_SetAppID");
+    CHECK(PT_StartDiscovery(NULL) == PT_ERR_INVALID_ARG, "PT_StartDiscovery");
+    PT_StopDiscovery(NULL);
+    CHECK(PT_Connect(NULL, peer) == PT_ERR_INVALID_ARG, "PT_Connect");
+    PT_Disconnect(NULL, peer);
+    PT_DisconnectAll(NULL);
+    PT_RegisterMessage(NULL, MSG_TYPE, PT_FAST);
+}
+
+/* Calls the header rules out change nothing. */
+static void test_refused_calls(void)
+{
+    PT_Context *pub = (PT_Context *)g_ctx;
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Peer_Internal *p;
+    PT_Transport goodbye = g_ctx->message_types[PT_MSG_TYPE_GOODBYE];
+    PT_Transport keepalive = g_ctx->message_types[PT_MSG_TYPE_KEEPALIVE];
+    int listening = g_ctx->discovery_listening;
+
+    printf("[refused_calls]\n");
+    init_refuses();
+    reset_all_peers();
+    reset_recorders();
+    null_context();
+
+    g_ctx->discovery_listening = 1;
+    CHECK(PT_SetAppID(pub, "late") == PT_ERR_INVALID_ARG &&
+          strcmp(g_ctx->app_id, "late") != 0,
+          "no new identity once discovery has started");
+    g_ctx->discovery_listening = listening;
+
+    p = fresh_peer(PT_PEER_DISCOVERED);
+    p->held = 0;
+    PT_Disconnect(pub, (PT_Peer *)p);
+    PT_Disconnect(pub, NULL);
+    CHECK(p->state == PT_PEER_DISCOVERED && !p->held && g_disconnected == 0,
+          "PT_Disconnect without a link does nothing");
+    p->in_use = 0;
+    g_connect_calls = 0;
+    CHECK(PT_Connect(pub, (PT_Peer *)p) == PT_ERR_INVALID_ARG &&
+          g_connect_calls == 0, "a lost peer is not dialled");
+    CHECK(PT_Connect(pub, NULL) == PT_ERR_INVALID_ARG, "nor is NULL");
+
+    PT_RegisterMessage(pub, PT_MSG_TYPE_GOODBYE, PT_FAST);
+    PT_RegisterMessage(pub, PT_MSG_TYPE_KEEPALIVE, PT_FAST);
+    CHECK(g_ctx->message_types[PT_MSG_TYPE_GOODBYE] == goodbye &&
+          g_ctx->message_types[PT_MSG_TYPE_KEEPALIVE] == keepalive,
+          "reserved types are not registered");
+    reset_all_peers();
+    g_ctx->platform_ops = saved;
+}
+
 static void test_auto_mesh_fallback(void)
 {
     PT_PlatformOps *saved;
@@ -4667,6 +4740,7 @@ static void (*const g_tests[])(void) = {
     test_auto_mesh_sweep,
     test_auto_mesh_fallback,
     test_disconnect_holds_mesh,
+    test_refused_calls,
 
     /* Wire protocol: TCP framing / reassembly */
     test_frame_single,
