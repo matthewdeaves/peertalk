@@ -892,7 +892,7 @@ static void service_closing(const PT_Context_Internal *ctx)
 {
     int i;
     for (i = 0; i < OT_MAX_ENDPOINTS; i++) {   /* mull-ignore: cxx_lt_to_le, one past is no endpoint */
-        OTEndpointSlot *slot = &g_ot.tcp_eps[i];
+        const OTEndpointSlot *slot = &g_ot.tcp_eps[i];
         if (slot->link.state != PT_LINK_PARTING) continue;
         pt_link_service(&g_eps, i, ctx);
     }

@@ -331,10 +331,10 @@ void PT_OnMessage(PT_Context *ctx, unsigned char type,
 /* An error here, "... is not a function", means that cb has the wrong form:
    1.x callbacks lack `type` (docs/details.md, "Moving from 1.x"). A C compiler
    would only warn and the program would read the wrong arguments. The call
-   inside sizeof is checked and never made. */
+   behind `0 ?` is checked and never made. */
 #define PT_OnMessage(ctx, type, cb, user_data) \
-    ((void)sizeof((0 ? (cb) : (PT_MessageCallback)0)( \
-         (PT_Peer *)0, 0, (const void *)0, 0, (void *)0), 0), \
+    ((0 ? (0 ? (cb) : (PT_MessageCallback)0)( \
+              (PT_Peer *)0, 0, (const void *)0, 0, (void *)0) : (void)0), \
      (PT_OnMessage)((ctx), (type), (cb), (user_data)))
 
 /* error and description say which:

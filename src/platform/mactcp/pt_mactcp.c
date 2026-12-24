@@ -150,7 +150,6 @@ typedef struct {
 
     /* next_event() iterator state: UDP + accepts handled once per round,
        then one per-stream lifecycle event handed back per call. */
-    int           ev_started;  /* round's one-time work done? */
     int           ev_cursor;   /* next TCP stream index to examine */
 } MacTCPState;
 
