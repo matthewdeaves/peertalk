@@ -1167,6 +1167,7 @@ static void test_accessors(void)
     PT_Context *pub = (PT_Context *)g_ctx;
     PT_Peer_Internal *p, *q;
     char longer[PT_NAME_MAX + 2], name[PT_NAME_MAX + 1];
+    unsigned long now_local;
 
     printf("[accessors]\n");
     null_context_callbacks();
@@ -1189,6 +1190,20 @@ static void test_accessors(void)
     CHECK(PT_SetName(pub, longer) == PT_ERR_INVALID_ARG &&
           PT_SetName(pub, NULL) == PT_ERR_INVALID_ARG &&
           strcmp(g_ctx->name, name) == 0, "a bad name changes nothing");
+
+    p->ip_addr = htonl(0x0A0102FEUL);
+    pt_format_ip(p->ip_addr, p->addr_str);
+    CHECK(PT_PeerIP((PT_Peer *)p) == 0x0A0102FEUL &&
+          strcmp(PT_PeerAddress((PT_Peer *)p), "10.1.2.254") == 0,
+          "a peer's address as a number, first part highest");
+    now_local = g_ctx->local_ip;
+    g_ctx->local_ip = htonl(0xC0000207UL);
+    CHECK(PT_LocalIP(pub) == 0xC0000207UL &&
+          strcmp(PT_LocalAddress(pub), "192.0.2.7") == 0, "and this one's");
+    g_ctx->local_ip = 0;
+    CHECK(PT_LocalIP(pub) == 0 && PT_LocalIP(NULL) == 0 &&
+          PT_PeerIP(NULL) == 0, "0 when there is none");
+    g_ctx->local_ip = now_local;
 
     /* only links count towards a rank */
     p->ip_addr = 0x0A000005UL;

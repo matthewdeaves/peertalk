@@ -315,7 +315,9 @@ void PT_OnDisconnected(PT_Context *ctx, PT_DisconnectCallback cb,
 
 /* From a connected peer only: after PT_OnConnected, never after
    PT_OnDisconnected. Reliable messages arrive in the order sent. Types 254
-   and 255 are PeerTalk's own: nothing is registered for them. */
+   and 255 are PeerTalk's own: nothing is registered for them. The callback
+   is not told the type: to use one function for many, register it for each
+   with the type as user_data, (void *)(long)type. */
 void PT_OnMessage(PT_Context *ctx, unsigned char type,
                   PT_MessageCallback cb, void *user_data);
 
@@ -343,6 +345,11 @@ PT_Status PT_SetName(PT_Context *ctx, const char *name);
 /* One static buffer, overwritten by the next call. */
 const char      *PT_LocalAddress(const PT_Context *ctx);
 
+/* The same address as a number, the first part highest (10.0.0.2 is
+   0x0A000002) on every machine, so it can be compared, sent or used as a
+   key. 0 without a context or a network. */
+unsigned long    PT_LocalIP(const PT_Context *ctx);
+
 /* ------------------------------------------------------------------ */
 /* Peers                                                               */
 /* ------------------------------------------------------------------ */
@@ -359,6 +366,7 @@ PT_Peer         *PT_GetPeer(PT_Context *ctx, int index);
    connected before being discovered. */
 const char      *PT_PeerName(const PT_Peer *peer);
 const char      *PT_PeerAddress(const PT_Peer *peer);
+unsigned long    PT_PeerIP(const PT_Peer *peer); /* as PT_LocalIP */
 
 PT_PeerState     PT_GetPeerState(const PT_Peer *peer);
 

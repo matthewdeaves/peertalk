@@ -1154,6 +1154,27 @@ const char *PT_PeerName(const PT_Peer *pub_peer)
     return peer->name;
 }
 
+/* ip holds the four parts in the order they are written. */
+static unsigned long pt_ip_number(unsigned long ip)
+{
+    const unsigned char *b = (const unsigned char *)&ip;
+
+    return ((unsigned long)b[0] << 24) | ((unsigned long)b[1] << 16) |
+           ((unsigned long)b[2] << 8) | (unsigned long)b[3];
+}
+
+unsigned long PT_PeerIP(const PT_Peer *pub_peer)
+{
+    const PT_Peer_Internal *peer = (const PT_Peer_Internal *)pub_peer;
+    return peer ? pt_ip_number(peer->ip_addr) : 0;
+}
+
+unsigned long PT_LocalIP(const PT_Context *pub_ctx)
+{
+    const PT_Context_Internal *ctx = (const PT_Context_Internal *)pub_ctx;
+    return ctx ? pt_ip_number(ctx->local_ip) : 0;
+}
+
 const char *PT_PeerAddress(const PT_Peer *pub_peer)
 {
     const PT_Peer_Internal *peer = (const PT_Peer_Internal *)pub_peer;
