@@ -80,8 +80,9 @@ still pull the `PT_<appname>` clog file directly.
 
 1.14.1 has carried whole network games between a real Mac SE (MacTCP), Performa
 6200 (PPC MacTCP) and Power Macintosh 6400 (Open Transport), all three in one
-match with the same result on each. The test apps were last run on real
-hardware with 1.13.
+match with the same result on each. The Open Transport build for 68k and a
+failed Open Transport accept have only been tested against the fake transport;
+PPC MacTCP changes since 1.14.0 too.
 
 Emulated Macs with 1.14, each talking to a Linux peer:
 
@@ -95,11 +96,3 @@ Emulated Macs with 1.14, each talking to a Linux peer:
   reconnection after both.
 
 Emulators say nothing about speed on the real machines.
-
-Last results on real hardware (1.13 and earlier):
-
-- **Mac SE** (68000, System 6.0.8, MacTCP): test_lifecycle, test_reliable, test_multi PASS
-- **Performa 6200** (PPC 603, System 7.5.3, MacTCP): test_lifecycle, test_reliable, test_multi, test_init_only PASS
-- **Performa 6400** (PPC 603e, System 7.6.1, Open Transport): test_lifecycle, test_reliable, test_multi, test_init_only PASS
-
-4-peer multi-peer test verified (1.13 and earlier): all 4 machines (POSIX + Mac SE + 6200 + 6400) discovering, connecting, and exchanging broadcasts simultaneously.

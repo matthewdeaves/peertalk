@@ -16,14 +16,30 @@ finds the others by itself, and talks to them as an equal.
 See it at work in [FuseBots](https://github.com/matthewdeaves/FuseBots), a game
 for up to four players across four decades of Macs.
 
+## What it does not do
+
+- **No internet play.** It finds machines on the same subnet only. Nothing
+  crosses a router, and there is no matchmaking or NAT traversal. No IPv6.
+- **No security.** Nothing is encrypted or checked for who sent it. Use it on
+  a network you trust, and treat what arrives as untrusted input.
+- **No conversion of your data.** Byte order is yours to handle between
+  68k/PPC (big-endian) and Intel/ARM.
+- **No big transfers.** A message is at most 4096 bytes; split anything longer.
+- **No large crowds.** A classic Mac knows at most 7 other machines.
+- **One program per machine** can use it at a time.
+
 ## Works on
 
-| Computer | Networking |
-|---|---|
-| Mac SE and other 68k Macs | MacTCP |
-| Power Macs with classic Mac OS | MacTCP or Open Transport |
-| Mac OS X 10.4 and later, PowerPC, Intel and Apple Silicon | Built in |
-| Linux | Built in |
+| Mac | System | Build for |
+|---|---|---|
+| Mac SE and other 68000 Macs | 6 or 7 | 68k, MacTCP |
+| 68030 and 68040 | with MacTCP | 68k, MacTCP |
+| 68030 and 68040 | 7.6.1 to 8.1 with Open Transport | 68k, Open Transport (built by CI, not run on a real Mac) |
+| Power Mac | with MacTCP | PPC, MacTCP |
+| Power Mac | 7.6.1 to 9 with Open Transport | PPC, Open Transport |
+| Power Mac | 8.1 to 9 with CarbonLib | Carbon |
+| Mac OS X 10.4 and later (PowerPC, Intel, Apple Silicon) | | native |
+| Linux | | native |
 
 ## A quick look
 
@@ -48,8 +64,9 @@ while (running) {
 PT_Shutdown(ctx);
 ```
 
-A complete program, a small chat, is in
-[`examples/chat.c`](examples/chat.c). On Mac OS X or Linux:
+Two complete programs: [`examples/classic/`](examples/classic) is a classic Mac
+application with its event loop, and [`examples/chat.c`](examples/chat.c) is a
+small chat for Mac OS X and Linux:
 
 ```sh
 cmake -B build && cmake --build build
@@ -62,7 +79,9 @@ Every function is explained in one header,
 ## How it works
 
 - **Finding peers.** Each machine announces itself with a UDP broadcast. You get
-  one callback when a peer appears and another when it goes.
+  one callback when a peer appears and another when it goes. The first one comes
+  again when a connection ends and the peer is still there, with no loss in
+  between, so do not count players by it.
 - **Connecting.** Call `PT_EnableAutoMesh(ctx, 1)` and PeerTalk connects to
   everyone it finds. Prefer to choose? Call `PT_Connect` yourself.
 - **Sending.** Register each message type as `PT_RELIABLE` (TCP, in order, up to
@@ -70,18 +89,6 @@ Every function is explained in one header,
   to one peer or `PT_Broadcast` to all.
 - **Who is player one?** Peers are ranked by IP address, so every machine works
   out the same order without asking.
-
-## What it does not do
-
-- **No internet play.** It finds machines on the same subnet only. Nothing
-  crosses a router, and there is no matchmaking or NAT traversal. No IPv6.
-- **No security.** Nothing is encrypted or checked for who sent it. Use it on
-  a network you trust, and treat what arrives as untrusted input.
-- **No conversion of your data.** Byte order is yours to handle between
-  68k/PPC (big-endian) and Intel/ARM.
-- **No big transfers.** A message is at most 4096 bytes; split anything longer.
-- **No large crowds.** A classic Mac knows at most 7 other machines.
-- **One program per machine** can use it at a time.
 
 ## Add it to your project
 
@@ -115,7 +122,7 @@ target_link_libraries(myapp PRIVATE peertalk clog)
 ## Read more
 
 - [PeerTalk in detail](docs/details.md): lost connections, memory use, how much
-  an old Mac can take, and moving up from 1.13
+  an old Mac can take, and what changes when you upgrade
 - [When machines do not see each other](docs/troubleshooting.md)
 - [Building it yourself](docs/building.md) and [testing](docs/testing.md)
 - [How it is designed](ARCHITECTURE.md)

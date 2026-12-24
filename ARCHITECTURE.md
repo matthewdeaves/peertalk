@@ -176,6 +176,7 @@ graph LR
         t5["<b>test_multi</b><br/><i>2-4 peer broadcast</i>"]
         t6["<b>test_init_only</b><br/><i>Init + error paths</i>"]
         t7["<b>test_clog_minimal</b><br/><i>Logging only</i>"]
+        t8["<b>test_mesh</b><br/><i>Auto-mesh</i>"]
     end
 
     style t1 fill:#438dd5,stroke:#2e6295,color:#fff
@@ -185,6 +186,7 @@ graph LR
     style t5 fill:#438dd5,stroke:#2e6295,color:#fff
     style t6 fill:#438dd5,stroke:#2e6295,color:#fff
     style t7 fill:#438dd5,stroke:#2e6295,color:#fff
+    style t8 fill:#438dd5,stroke:#2e6295,color:#fff
 ```
 
 ## Discovery and Connection Sequence
@@ -212,8 +214,8 @@ sequenceDiagram
     B->>B: Accept incoming from A
     A->>A: Outgoing completes
 
-    A->>A: on_connected fires
-    B->>B: on_connected fires
+    A->>A: PT_OnConnected fires
+    B->>B: PT_OnConnected fires
 ```
 
 ### Automatic full-mesh (`PT_EnableAutoMesh`)
@@ -231,9 +233,9 @@ dropped link is re-dialed automatically, so the mesh self-heals. If no link
 has come after 10 s, the higher IP dials too (the lower one may be unable to
 reach it), and a dial that has been pending for 4 s then gives way to the
 incoming one.
-In that case an app may see `on_error` for a dial it did not ask for, and, if
-both dials get through, a link reported `on_disconnected`
-(`PT_DISCONNECT_ERROR`) and at once `on_connected` again for the same peer;
+In that case an app may see `PT_OnError` for a dial it did not ask for, and, if
+both dials get through, a link reported `PT_OnDisconnected`
+(`PT_DISCONNECT_ERROR`) and at once `PT_OnConnected` again for the same peer;
 what was queued on the first link is lost. It is opt-in and composes with
 the primitive — an app wanting a star/host topology leaves it off and calls
 `PT_Connect` itself. This is the topology layer any full-mesh LAN app needs:
@@ -330,7 +332,7 @@ sequenceDiagram
     N->>R: Frame arrives
     R->>R: received == total → deliver to callback
 
-    Note over R: A partial message is dropped only with its connection
+    Note over R: A partial message is dropped with its connection,<br/>or alone (link kept) on a chunk out of sequence or too large
 ```
 
 ## Poll Cycle
@@ -341,10 +343,10 @@ graph TB
     time["Update current_time"]
     disc{"Discovery<br/>timer expired?"}
     bcast["Broadcast UDP :7353<br/>(every 2s)"]
-    plat["<b>Platform poll()</b><br/>Check sockets/streams/endpoints"]
+    plat["<b>Platform next_event()</b><br/>Check sockets/streams/endpoints"]
     events["Process events:<br/>discovery_receive<br/>process_tcp_data<br/>process_udp_data<br/>handle_disconnect"]
     dt{"Discovery<br/>timeout? (15s)"}
-    dtact["Fire on_peer_lost"]
+    dtact["Fire PT_OnPeerLost"]
     ct{"Connect<br/>timeout? (15s)"}
     ctact["Abort, fire error"]
     tt{"TCP inactive?<br/>(8s)"}
@@ -387,7 +389,8 @@ If an application needs to reject a peer that claims another peer's identity, th
 - **Shutdown ordering.** `PT_Shutdown` broadcasts a UDP leave and closes TCP abruptly. A partner normally reports the leave as `PT_QUIT`, whether its link then ends by reset, abort or close: every backend reads UDP before the connections, and MacTCP and Open Transport act only on an end seen before that read. The leave is one datagram; if it is lost the end is reported as `PT_DISCONNECT_ERROR`. It releases the connection on hearing the leave, so TCP data it has not yet read is lost. An app whose last messages must arrive calls `PT_DisconnectAll` and keeps polling before `PT_Shutdown`.
 - **Closing.** `PT_Disconnect` closes in the background on every backend: the stream, endpoint or socket is kept until the queued bytes and goodbye are sent and, on MacTCP and Open Transport, the peer has closed too (TCPClose, `OTSndOrderlyDisconnect`), for at most 8 s. Then it is reset. A new link with the same peer takes the queue over and ends the old one sooner (`PT_Connect` waits for it first), as does a shortage of slots on the Mac; Open Transport endpoints without orderly release are reset at once. A reset can cost the peer data it has not yet read.
 - **Discovery stopped on both sides.** After `PT_StopDiscovery` on both ends, a link cut for more than 15 s does not come back: neither side announces, so the peer records expire. It returns when one of them calls `PT_StartDiscovery` again.
-- **Cross builds and hardware.** The 1.14.0 MacTCP (68k) and Open Transport changes are tested against fake transports on the build host and on emulated Macs (System 6.0.8, Mac OS 9.2.2), not yet on real hardware. PPC MacTCP is built and tested against the fake transport only. A failed Open Transport accept has only been seen with the fake transport.
+- **Cross builds and hardware.** What has and has not been run on real Macs is
+  listed in [docs/testing.md](docs/testing.md).
 
 ## Layering
 

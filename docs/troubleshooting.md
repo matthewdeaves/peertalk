@@ -37,9 +37,19 @@ you name one.
 
 ## `PT_Init` or `PT_StartDiscovery` returns `PT_ERR_INIT`
 
-The log names the cause: not enough memory, no network, or a port already
-taken. Only one program on a machine can use PeerTalk at a time, so look for a
-copy still running.
+The log names the cause: not enough memory, no network, or a port it cannot
+open. On Mac OS X and Linux that line gives the port and the system's reason:
+
+```
+Cannot open TCP port 7354: Address already in use (is another PeerTalk program running?)
+```
+
+Only one program on a machine can use PeerTalk at a time, so look for a copy
+still running.
+
+`PT_OK` from `PT_StartDiscovery` does not mean the network is there. While an
+announcement cannot be sent the log says `Could not announce`, at most once a
+minute.
 
 ## Versions
 
@@ -49,10 +59,6 @@ another wire version is ignored, and the log says so, at most once a minute:
 ```
 Ignoring <address>: its wire version is 1, ours is 2; build every peer with the same PeerTalk release
 ```
-
-Releases with the same wire version can still differ: 1.14 drops a peer that is
-silent for 8 s, which 1.13 does not expect (see
-[PeerTalk in detail](details.md)).
 
 ## Connections that drop
 

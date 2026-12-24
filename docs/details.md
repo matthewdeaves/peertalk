@@ -13,8 +13,8 @@ What to know once your app is talking. The functions themselves are described in
   or the peer is reported disconnected. The application does not retry or
   acknowledge.
 - A new connection from an already connected peer (crossed dials, or a restart)
-  replaces the old one and is reported as `on_disconnected` (error) followed by
-  `on_connected`, because messages queued on the old one are lost.
+  replaces the old one and is reported as `PT_OnDisconnected` (error) followed by
+  `PT_OnConnected`, because messages queued on the old one are lost.
 - `PT_Disconnect` returns at once. What was queued, then the goodbye, is sent
   by later `PT_Poll` calls, for up to 8 s, so keep polling for a moment before
   `PT_Shutdown`.
@@ -24,18 +24,19 @@ What to know once your app is talking. The functions themselves are described in
 ## Memory on Classic Mac
 
 PeerTalk allocates everything in `PT_Init` and nothing afterwards. It sizes
-itself from `FreeMem()` at that moment: it may take up to 75% of it (the
-`PeerTalk may take up to` log line, a ceiling), but takes far less on any but
-the smallest heaps. The `Mac sizing` log line estimates what it took. For 7
-peers, roughly:
+itself from `FreeMem()` at that moment, which is what is left of your
+application's partition (its `SIZE` resource), not of the machine's memory. It
+may take up to 75% of that (the `PeerTalk may take up to` log line, a ceiling),
+but takes far less on any but the smallest heaps. The `Mac sizing` log line
+estimates what it took. For 7 peers:
 
 | Free heap at `PT_Init` | MacTCP | Open Transport |
 |---|---|---|
-| under 2 MB | 190 KB | 110 KB |
-| 2 to 8 MB (a 4 MB SE) | 300 KB | 210 KB |
-| 8 MB or more | 730 KB | 620 KB |
+| under 2.7 MB | 183 KB | 132 KB |
+| 2.7 to 10.7 MB | 284 KB | 226 KB |
+| 10.7 MB or more | 704 KB | 632 KB |
 
-With very little free memory it also lowers the number of peers. The stack
+With under about 250 KB free it also lowers the number of peers. The stack
 takes some memory of its own on top (Open Transport per endpoint).
 
 Allocate the memory your app must have before calling `PT_Init`, so that
@@ -56,13 +57,17 @@ difference. At 20 datagrams a second that is a third of the machine, so put
 several things in one datagram and send slow peers fewer of them. Up to 16 can
 wait between two calls of `PT_Poll`; beyond that, or beyond 8 KB, they are lost.
 
-## Upgrading to 1.14
+## Upgrading to this release
 
-- Upgrade every node together. Links are now kept alive and dropped when they
-  go silent, which older releases do not expect.
-- Reliable messages are smaller. Up to 1.13 one could be 64 KB where memory
-  allowed; the limit is now `PT_MAX_MESSAGE_SIZE`, 4096 bytes. Split large data
-  yourself.
-- `PT_Disconnect` no longer blocks.
-- If both ends call `PT_StopDiscovery` and the link is then cut for more than
-  15 s, they do not find each other again until one calls `PT_StartDiscovery`.
+Build every machine's program with the same release. Nothing is removed from
+the API and the wire format is that of 1.14, but a few results differ:
+
+- `PT_Connect` on a connected peer returns `PT_OK` (was
+  `PT_ERR_NOT_CONNECTED`).
+- A fast message over 1400 bytes is refused with `PT_ERR_NO_ROOM` (was
+  `PT_ERR_SEND_FAILED`), by `PT_Broadcast` even with nobody connected.
+- No peer is reported and no connection taken before `PT_StartDiscovery`.
+- A dial made by `PT_EnableAutoMesh` that fails at once now reaches
+  `PT_OnError`; "no room for another peer" reaches it at most once a minute.
+
+Coming from 1.13 or older, read the 1.14.0 release notes too.

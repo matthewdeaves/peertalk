@@ -7,14 +7,15 @@
   **Apple's Universal Interfaces**. The free "multiversal" headers it can be
   built with have no `MacTCP.h` or `OpenTransport.h`. `docker/Dockerfile` gives
   you an image that has them. `$RETRO68_TOOLCHAIN` below is Retro68's
-  `toolchain` folder.
+  `toolchain` folder; in that image it is `/Retro68-build/toolchain`.
 - [clog](https://github.com/matthewdeaves/clog) is fetched automatically, or
   pass `-DCLOG_DIR=path` for a local checkout.
 
 ## Building
 
 ```bash
-# Mac OS X or Linux, with the example program build/peertalk_chat
+# Mac OS X or Linux, with the example program build/peertalk_chat.
+# The cross builds below also make the classic example, peertalk_classic.
 cmake -B build && cmake --build build
 
 T=$RETRO68_TOOLCHAIN
@@ -28,7 +29,8 @@ cmake -B build-68k-ot -DPT_PLATFORM=OT \
 # PPC, MacTCP or Open Transport (-DPT_PLATFORM=MACTCP or OT)
 cmake -B build-ppc -DPT_PLATFORM=OT \
   -DCMAKE_TOOLCHAIN_FILE=$T/powerpc-apple-macos/cmake/retroppc.toolchain.cmake
-# Carbon (CarbonLib and Mac OS X), Open Transport
+# Carbon: Mac OS 8.1 to 9 with CarbonLib, Open Transport. Not Mac OS X,
+# which has no Open Transport: build natively there.
 cmake -B build-carbon -DPT_PLATFORM=OT \
   -DCMAKE_TOOLCHAIN_FILE=$T/powerpc-apple-macos/cmake/retrocarbon.toolchain.cmake
 
@@ -53,7 +55,8 @@ cmake --build build-68k
 The POSIX backend also builds as a single universal Mach-O that runs on any
 Mac OS X 10.4–10.7 machine, PowerPC or Intel. It needs a vintage build host
 (Intel Lion with Xcode 3.2.6 / the 10.4u SDK), not CMake — see
-[tools/build-macosx-fat.md](../tools/build-macosx-fat.md):
+[tools/build-macosx-fat.md](../tools/build-macosx-fat.md). CI cannot build it:
+there is no hosted machine with that compiler.
 
 ```bash
 CLOG_DIR=~/clog tools/build-macosx-fat.sh   # run on the OS X build host
@@ -68,5 +71,6 @@ src/platform/posix/         # BSD sockets + select()
 src/platform/mactcp/        # MacTCP async parameter blocks
 src/platform/opentransport/ # OT endpoints + notifiers
 examples/chat.c             # a complete program (Mac OS X and Linux)
+examples/classic/           # a complete classic Mac application
 tests/                      # test apps + test_seam core-logic unit tests
 ```
