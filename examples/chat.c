@@ -8,6 +8,9 @@
  * The PeerTalk calls are the same on a classic Mac: there the main loop is
  * your event loop, and it calls PT_Poll on every pass.
  */
+/* NOLINTBEGIN(cert-err33-c): a print to the user that fails has nowhere
+   else to be reported. */
+
 #include <signal.h>
 #include <stdio.h>
 #include <sys/select.h>
@@ -160,3 +163,5 @@ int main(int argc, char **argv)
     clog_shutdown();
     return 0;
 }
+
+/* NOLINTEND(cert-err33-c) */

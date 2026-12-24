@@ -8,7 +8,7 @@
  * Carbon (CarbonLib, Mac OS 8.6 to 9).
  */
 
-#include "pt_internal.h"
+#include "pt_internal.h"  /* IWYU pragma: keep: used under the #ifdef */
 
 #ifdef PT_PLATFORM_OT
 

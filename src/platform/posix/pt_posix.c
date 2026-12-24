@@ -8,7 +8,7 @@
 #define _DEFAULT_SOURCE 1 /* NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) */
 #endif
 
-#include "pt_internal.h"
+#include "pt_internal.h"  /* IWYU pragma: keep: used under the #ifdef */
 
 #ifdef PT_PLATFORM_POSIX
 

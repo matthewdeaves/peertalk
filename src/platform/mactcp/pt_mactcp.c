@@ -7,7 +7,7 @@
  * Built for 68k and PPC Macs with MacTCP, System 6.0.8 and later.
  */
 
-#include "pt_internal.h"
+#include "pt_internal.h"  /* IWYU pragma: keep: used under the #ifdef */
 #include "../mac/pt_mac.h"
 
 #ifdef PT_PLATFORM_MACTCP
