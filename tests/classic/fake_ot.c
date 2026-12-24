@@ -6,6 +6,7 @@
 #include <OpenTransport.h>
 #include "fake.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #define NEP   64
@@ -34,6 +35,7 @@ struct FakeEP {
     InetHost      listen_ip[24];
     int           nlisten;
     int           uderr, unbound;
+    int           bound, blocking, fail_send;
 };
 
 /* off: how much of it earlier reads have taken */
@@ -56,6 +58,27 @@ static enum { COOKIE_EP, COOKIE_LISTENER, COOKIE_OPAQUE } s_cookie;
 static EndpointRef   s_hung_ep, s_last_ep;  /* named by a late failure */
 static long          s_stuck;   /* sequence of a call neither taken nor refused */
 static int           s_cfg_tcp, s_cfg_udp, s_cfg_listen;
+static int           s_fail_connect;
+static unsigned char s_last_udp[4096];
+static size_t        s_last_udp_len;
+int fake_upps;
+
+/* What a real endpoint would refuse, or would block on. */
+static void require(int ok, const char *what)
+{
+    if (ok) return;
+    printf("  bad request: %s\n", what);
+    fake_bad_request++;
+}
+#define REQUIRE(c) require((c) != 0, #c)
+/* Calls made from the poll must neither wait nor complete later unseen. */
+#define IN_POLL_MODE(ep) REQUIRE(!(ep)->sync && !(ep)->blocking)
+
+static void require_address(const TNetbuf *b)
+{
+    const InetAddress *a = (const InetAddress *)(const void *)b->buf;
+    REQUIRE(b->len == sizeof(InetAddress) && a->fAddressType == 2);
+}
 
 static void notify(EndpointRef ep, OTEventCode code)
 {
@@ -113,6 +136,7 @@ EndpointRef OTOpenEndpoint(OTConfigurationRef cfg, UInt32 flags, void *info,
         s_ep[i].used = 1;
         s_ep[i].udp = (cfg == &s_cfg_udp);
         s_ep[i].window = -1;
+        s_ep[i].sync = s_ep[i].blocking = 1;
         *err = kOTNoError;
         s_opens++;
         return &s_ep[i];
@@ -127,12 +151,17 @@ OSStatus OTBind(EndpointRef ep, TBind *req, TBind *ret)
     const InetAddress *a = (const InetAddress *)(const void *)req->addr.buf;
     (void)ret;
     if (ep->aborting) return kOTOutStateErr;
+    REQUIRE(ep->sync);              /* nothing here awaits a late bind */
+    REQUIRE(!ep->bound);
+    require_address(&req->addr);
+    REQUIRE(req->qlen < 64);
     if (s_fail_bind) {
         s_fail_bind = 0;
         ep->unbound = 1;
         return kOTOutStateErr;
     }
     ep->unbound = 0;
+    ep->bound = 1;
     ep->port = a->fPort;
     ep->listener_qlen = (int)req->qlen;
     arrive_at_bind(ep);
@@ -140,7 +169,12 @@ OSStatus OTBind(EndpointRef ep, TBind *req, TBind *ret)
 }
 OSStatus OTUnbind(EndpointRef ep)
 {
-    return ep->aborting ? kOTOutStateErr : kOTNoError;
+    if (ep->aborting) return kOTOutStateErr;
+    REQUIRE(ep->sync);
+    if (ep->connected) return kOTOutStateErr;
+    ep->bound = 0;
+    ep->accepting = 0;              /* unbinding cancels it */
+    return kOTNoError;
 }
 OSStatus OTInstallNotifier(EndpointRef ep, OTNotifyUPP proc, void *context)
 {
@@ -150,8 +184,8 @@ OSStatus OTInstallNotifier(EndpointRef ep, OTNotifyUPP proc, void *context)
 }
 OSStatus OTSetSynchronous(EndpointRef ep) { ep->sync = 1; return 0; }
 OSStatus OTSetAsynchronous(EndpointRef ep) { ep->sync = 0; return 0; }
-OSStatus OTSetBlocking(EndpointRef ep) { (void)ep; return 0; }
-OSStatus OTSetNonBlocking(EndpointRef ep) { (void)ep; return 0; }
+OSStatus OTSetBlocking(EndpointRef ep) { ep->blocking = 1; return 0; }
+OSStatus OTSetNonBlocking(EndpointRef ep) { ep->blocking = 0; return 0; }
 
 void OTInitInetAddress(InetAddress *addr, InetPort port, InetHost host)
 {
@@ -192,6 +226,15 @@ OSStatus OTConnect(EndpointRef ep, TCall *snd, TCall *rcv)
 {
     const InetAddress *a = (const InetAddress *)(const void *)snd->addr.buf;
     (void)rcv;
+    IN_POLL_MODE(ep);
+    if ((ep->pend & (T_DISCONNECT | T_ORDREL)) || ep->nseg) return kOTLookErr;
+    REQUIRE(ep->bound && !ep->connected && !ep->connecting);
+    require_address(&snd->addr);
+    REQUIRE(a->fPort == 7354 && !snd->opt.len && !snd->udata.len);
+    if (s_fail_connect) {
+        s_fail_connect = 0;
+        return kOTOutStateErr;
+    }
     reset_conn(ep);
     ep->dead = ep->flow_blocked = 0;
     ep->txlen = ep->seen = 0;
@@ -219,6 +262,8 @@ static int s_nnames;
 OSStatus OTListen(EndpointRef ep, TCall *call)
 {
     InetAddress *a = (InetAddress *)(void *)call->addr.buf;
+    IN_POLL_MODE(ep);
+    REQUIRE(ep->listener_qlen && call->addr.maxlen >= sizeof(InetAddress));
     if (ep->pend & T_DISCONNECT) return kOTLookErr;
     if (s_stuck || !ep->nlisten) return kOTNoDataErr;
     OTInitInetAddress(a, 4000, ep->listen_ip[0]);
@@ -236,6 +281,9 @@ OSStatus OTAccept(EndpointRef listener, EndpointRef data, TCall *call)
         s_stuck = call->sequence;
         return kOTOutStateErr;
     }
+    REQUIRE(!listener->sync);
+    REQUIRE(data->bound && !data->connected && !data->connecting &&
+            !data->listener_qlen);
     reset_conn(data);
     data->dead = data->flow_blocked = 0;
     data->txlen = data->seen = 0;
@@ -262,6 +310,11 @@ OTResult OTSnd(EndpointRef ep, void *buf, OTByteCount n, OTFlags flags)
 {
     size_t take = n;
     (void)flags;
+    IN_POLL_MODE(ep);
+    if (ep->fail_send) {
+        ep->fail_send = 0;
+        return kOTOutStateErr;
+    }
     if (ep->pend & (T_DISCONNECT | T_ORDREL)) return kOTLookErr;
     if (!ep->connected || ep->orderly) return kOTOutStateErr;
     if (ep->window >= 0 && (long)take > ep->window) take = (size_t)ep->window;
@@ -286,6 +339,7 @@ OTResult OTSnd(EndpointRef ep, void *buf, OTByteCount n, OTFlags flags)
 OTResult OTRcv(EndpointRef ep, void *buf, OTByteCount n, OTFlags *flags)
 {
     size_t take;
+    IN_POLL_MODE(ep);
     *flags = 0;
     if (ep->pend & T_DISCONNECT) return kOTLookErr;
     if (!ep->nseg) {
@@ -313,6 +367,7 @@ int fake_refusals(void) { return s_refusals; }
 OSStatus OTSndDisconnect(EndpointRef ep, TCall *call)
 {
     if (ep->listener_qlen) {
+        if (ep->pend & T_DISCONNECT) return kOTLookErr;
         s_refusals++;
         if (call && s_stuck && call->sequence == s_stuck) {
             s_stuck = 0;
@@ -321,6 +376,7 @@ OSStatus OTSndDisconnect(EndpointRef ep, TCall *call)
         return kOTNoError;
     }
     if (ep->connected) {
+        if (ep->pend & (T_DISCONNECT | T_ORDREL)) return kOTLookErr;
         ep->aborts++;
         ep->txlen = ep->seen;
         if (!ep->sync) ep->aborting = 1;
@@ -354,14 +410,25 @@ OSStatus OTRcvOrderlyDisconnect(EndpointRef ep)
 
 OSStatus OTSndUData(EndpointRef ep, TUnitData *u)
 {
-    (void)u;
-    return ep->uderr ? kOTLookErr : kOTNoError;
+    IN_POLL_MODE(ep);
+    if (ep->uderr) return kOTLookErr;
+    require_address(&u->addr);
+    REQUIRE(!u->opt.len && u->udata.buf && u->udata.len > 0 &&
+            u->udata.len <= sizeof(s_last_udp));
+    if (u->udata.buf && u->udata.len <= sizeof(s_last_udp)) {
+        s_last_udp_len = u->udata.len;
+        memcpy(s_last_udp, u->udata.buf, s_last_udp_len);
+    }
+    return kOTNoError;
 }
 
 OSStatus OTRcvUData(EndpointRef ep, TUnitData *u, OTFlags *flags)
 {
     int i;
     InetAddress *a;
+    IN_POLL_MODE(ep);
+    REQUIRE(u->addr.maxlen >= sizeof(InetAddress) && !u->opt.maxlen &&
+            u->udata.maxlen);
     *flags = 0;
     if (ep->uderr) return kOTLookErr;
     for (i = 0; i < s_nq; i++) {
@@ -525,7 +592,7 @@ void fake_close(int c, int orderly)
 
 int fake_open_handles(void)
 {
-    int i, n = s_ot_open;
+    int i, n = s_ot_open + fake_upps;
     for (i = 0; i < NEP; i++) n += s_ep[i].used;
     return n;
 }
@@ -554,6 +621,14 @@ void fake_fail_accept_sync(void) { s_sync_fail = 1; }
 void fake_accept_cookie_listener(void) { s_cookie = COOKIE_LISTENER; }
 void fake_accept_cookie_opaque(void) { s_cookie = COOKIE_OPAQUE; }
 void fake_fail_bind(void) { s_fail_bind = 1; }
+void fake_fail_connect(void) { s_fail_connect = 1; }
+void fake_fail_send(int c) { conn(c)->fail_send = 1; }
+size_t fake_udp_last(unsigned char *out, size_t cap)
+{
+    size_t n = s_last_udp_len < cap ? s_last_udp_len : cap;
+    memcpy(out, s_last_udp, n);
+    return n;
+}
 int fake_opens(void) { return s_opens; }
 int fake_unbound(void)
 {

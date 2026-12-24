@@ -16,8 +16,9 @@ typedef UInt32          InetHost;
 typedef void           *OTConfigurationRef;
 typedef void (*OTNotifyProcPtr)(void *, OTEventCode, OTResult, void *);
 typedef OTNotifyProcPtr OTNotifyUPP;
-#define NewOTNotifyUPP(f)     (f)
-#define DisposeOTNotifyUPP(f) ((void)(f))
+extern int fake_upps;           /* made and not yet disposed of */
+#define NewOTNotifyUPP(f)     (fake_upps++, (f))
+#define DisposeOTNotifyUPP(f) ((void)(f), fake_upps--)
 
 #define kOTNoError             0L
 #define kOTOutStateErr         (-3155L)

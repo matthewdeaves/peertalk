@@ -166,8 +166,6 @@ static pascal void listener_notifier(void *context, OTEventCode code,
         accept_failed(st, cookie);
     } else if (code == T_LISTEN) {
         OTAtomicSetBit((UInt8 *)&st->listener_flags, EVT_BIT_LISTEN);
-    } else if (code == T_PASSCON) {
-        OTAtomicSetBit((UInt8 *)&st->listener_flags, EVT_BIT_PASSCON);
     } else if (code == T_DISCONNECT) {
         /* A queued connection was aborted before we accepted it.
          * Must track this so service_listener can take it (OTRcvDisconnect) --
@@ -1071,7 +1069,6 @@ static void accept_listening(PT_Context_Internal *ctx)
             continue;
         }
 
-        slot->state = EP_ACCEPTING;
         slot->accept_ip = (unsigned long)remote_addr.fHost;
         slot->accept_since = ctx->current_time;
         slot->accept_seq = call.sequence;
@@ -1095,8 +1092,6 @@ static void service_listener(PT_Context_Internal *ctx)
 
     /* ---- Handle listener events (T_LISTEN) ---- */
     if (OTAtomicClearBit((UInt8 *)&g_ot.listener_flags, EVT_BIT_LISTEN)) {
-        /* Also clear PASSCON on listener (processed below on data ep) */
-        OTAtomicClearBit((UInt8 *)&g_ot.listener_flags, EVT_BIT_PASSCON);
         accept_listening(ctx);
     }
 }
@@ -1234,7 +1229,7 @@ static void dial_refused(OTEndpointSlot *slot)
 }
 
 /* What an endpoint with a dial under way has to report. */
-static int dialing_event(OTEndpointSlot *slot, int had_data, int had_discon,
+static int dialing_event(OTEndpointSlot *slot, int had_discon,
                          int had_ordrel, int had_connect, PT_Event *out)
 {
     /* ---- Active connect completion -> CONNECTED event ---- */
@@ -1248,9 +1243,6 @@ static int dialing_event(OTEndpointSlot *slot, int had_data, int had_discon,
         out->peer = slot->owner;
         out->ok = 0;
         return 1;
-    }
-    if (had_data) {
-        OTAtomicSetBit((UInt8 *)&slot->flags, EVT_BIT_DATA);
     }
     return 0;
 }
@@ -1285,8 +1277,8 @@ static int ot_slot_event(OTEndpointSlot *slot, PT_Event *out)
     }
 
     if (slot->state == EP_CONNECTING) {
-        return dialing_event(slot, had_data, had_discon, had_ordrel,
-                             had_connect, out);
+        /* data is left for the confirmation, which looks for it */
+        return dialing_event(slot, had_discon, had_ordrel, had_connect, out);
     }
     if (slot->state != EP_CONNECTED) return 0;
 
@@ -1358,14 +1350,10 @@ static void ot_cleanup_streams(PT_Context_Internal *ctx)
         if (slot->state == EP_CLOSING || slot->state == EP_ACCEPTING ||
             slot->state == EP_UNBOUND) continue;
 
-        /* Drain any stale events left by the notifier after disconnect */
+        /* Drain any stale events left by the notifier after disconnect.
+           Core calls this with no link up, so what is here is free. */
         drain_endpoint_events(slot->ep);
         slot->flags = 0;
-
-        /* If endpoint is still connected/connecting, force cleanup */
-        if (slot->state != EP_FREE) {
-            abort_endpoint(slot);
-        }
     }
 
     CLOG_INFO("OT endpoint cleanup complete");

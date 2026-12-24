@@ -87,7 +87,6 @@ typedef struct {
     int         state;
     unsigned char send_busy[SEND_PBS];
     unsigned char send_failed;
-    const struct PT_Peer_Internal *send_from; /* whose buffer is in flight */
     unsigned char close_sent;   /* TCPClose issued, in send_pb[0] */
     unsigned char peer_closed;  /* the peer's FIN has arrived */
     PT_Parting  parting;        /* valid while STREAM_CLOSING */

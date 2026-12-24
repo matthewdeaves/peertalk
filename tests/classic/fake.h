@@ -55,11 +55,12 @@ extern unsigned long fake_local_ip; /* OT interface address, 0 = none yet */
 void   fake_udp(int port, const void *data, size_t len, unsigned long ip);
 int    fake_udp_pending(int port);
 
+void   fake_fail_send(int c);                /* the next send fails */
+size_t fake_udp_last(unsigned char *out, size_t cap); /* last datagram sent */
+
 /* MacTCP only */
-void   fake_fail_send(int c);                /* the next TCPSend fails */
 int    fake_listening(void);                 /* passive opens pending */
 int    fake_udp_releases(void);
-size_t fake_udp_last(unsigned char *out, size_t cap); /* last datagram sent */
 void   fake_stale_data_flag(int c);          /* ASR says data, none there */
 void   fake_at_asr_window(void (*fn)(void)); /* run once inside the poll */
 void   fake_fail_listen(void);
@@ -74,6 +75,7 @@ int    fake_incoming_at_bind(unsigned long ip); /* calls as we bind */
 void   fake_hang_accept(void);       /* the next accept never completes */
 void   fake_late_accept_error(int hung); /* ... and may still fail, later */
 void   fake_fail_bind(void);                 /* the next OTBind fails */
+void   fake_fail_connect(void);              /* the next OTConnect fails */
 int    fake_opens(void);                     /* endpoints ever opened */
 int    fake_unbound(void);                   /* open ones left unbound */
 void   fake_udp_error(int port);             /* ICMP error: T_UDERR */
