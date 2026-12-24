@@ -215,11 +215,27 @@ static void drop_departed(PT_Context_Internal *ctx, unsigned long source_ip)
     pt_remove_peer(ctx, peer);
 }
 
+/* Say why a machine is not seen, once for each.  When more of them than the
+   list holds push each other out, once a minute. */
+static void log_other_app(PT_Context_Internal *ctx, const char *app,
+                          unsigned long source_ip)
+{
+    char addr[16];
+
+    if (ctx->other_app[ctx->other_next] != 0 &&
+        !pt_warn_due(ctx, &ctx->app_warned)) return;
+    pt_format_ip(source_ip, addr);
+    CLOG_INFO("Ignoring %s: it runs another program (its identity is \"%s\", "
+              "ours is \"%s\"; see PT_SetAppID)", addr, app, ctx->app_id);
+}
+
 /* Its program is not ours: whoever we had there has left, and it is not to
    be let in. */
-static void note_other_app(PT_Context_Internal *ctx, unsigned long source_ip)
+static void note_other_app(PT_Context_Internal *ctx, const char *app,
+                           unsigned long source_ip)
 {
     if (!pt_discovery_is_other_app(ctx, source_ip)) {
+        log_other_app(ctx, app, source_ip);
         ctx->other_app[ctx->other_next] = source_ip;
         ctx->other_next = (ctx->other_next + 1) % PT_OTHER_APPS;
     }
@@ -280,7 +296,7 @@ void pt_discovery_receive(PT_Context_Internal *ctx,
         if (pkt[5] == PT_DISCOVERY_FLAG_LEAVE) {
             forget_other_app(ctx, source_ip);   /* its address is free again */
         } else {
-            note_other_app(ctx, source_ip);
+            note_other_app(ctx, app, source_ip);
         }
         return;
     }

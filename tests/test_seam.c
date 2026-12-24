@@ -3283,6 +3283,54 @@ static void test_app_id_packet(void)
     g_ctx->discovery_listening = 0;
 }
 
+static char g_app_line[200];
+static int g_app_lines;
+static void count_app_lines(const char *msg, int len, void *ud)
+{
+    (void)len; (void)ud;
+    if (!strstr(msg, "another program (")) return;
+    g_app_lines++;
+    strncpy(g_app_line, msg, sizeof(g_app_line) - 1);
+}
+
+/* The log says why a machine is not seen, once, however often it speaks. */
+static void test_app_id_logged(void)
+{
+    PT_Context *pub = (PT_Context *)g_ctx;
+    unsigned long now = g_ctx->current_time;
+    int i;
+
+    printf("[app_id_logged]\n");
+    reset_all_peers();
+    memset(g_ctx->other_app, 0, sizeof(g_ctx->other_app));
+    g_ctx->discovery_listening = 0;
+    PT_SetAppID(pub, "g1");
+    g_ctx->discovery_listening = 1;
+    g_ctx->current_time = 1000;
+    g_ctx->app_warned = 0;
+    g_app_lines = 0;
+    clog_set_level(CLOG_LVL_INFO);
+    clog_set_network_sink(count_app_lines, NULL);
+    for (i = 0; i < 3; i++) hear("g2", PT_DISCOVERY_FLAG_ANNOUNCE, 0x0A000005UL);
+    CHECK(g_app_lines == 1, "three announcements, one line");
+    CHECK(strstr(g_app_line, "\"g2\"") && strstr(g_app_line, "\"g1\""),
+          "naming both identities");
+    hear("g2", PT_DISCOVERY_FLAG_ANNOUNCE, 0x0A000006UL);
+    CHECK(g_app_lines == 2, "and one for the next machine");
+    g_app_lines = 0;
+    for (i = 0; i < 4 * PT_OTHER_APPS; i++) {
+        hear("g2", PT_DISCOVERY_FLAG_ANNOUNCE,
+             0x0A000100UL + (unsigned long)(i % (2 * PT_OTHER_APPS)));
+    }
+    CHECK(g_app_lines <= PT_OTHER_APPS, "more than are remembered: no flood");
+    clog_set_network_sink(NULL, NULL);
+    clog_set_level(CLOG_LVL_WARN);
+    g_ctx->discovery_listening = 0;
+    PT_SetAppID(pub, NULL);
+    memset(g_ctx->other_app, 0, sizeof(g_ctx->other_app));
+    g_ctx->current_time = now;
+}
+
 static void test_app_id_peers(void)
 {
     PT_Context *pub = (PT_Context *)g_ctx;
@@ -4686,6 +4734,7 @@ static void (*const g_tests[])(void) = {
     test_reserved_types,
     test_app_id_packet,
     test_app_id_peers,
+    test_app_id_logged,
     test_reused_fd,
     test_posix_parting_full_socket,
     test_posix_parting_queue_reused,

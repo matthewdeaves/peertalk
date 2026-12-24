@@ -64,11 +64,15 @@ typedef enum {
 } PT_Status;
 
 typedef enum {
-    PT_PEER_DISCOVERED,   /* known and never connected, even if a dial is
-                             under way or has failed */
+    PT_PEER_DISCOVERED,   /* known and not connected, even if a dial is under
+                             way or has failed: never connected, or heard
+                             announcing again since the link went */
     PT_PEER_CONNECTED,    /* PT_Send works */
-    PT_PEER_DISCONNECTED  /* was connected and is not now; also what a NULL
-                             peer gives */
+    PT_PEER_DISCONNECTED  /* the link has just gone.  The peer's next
+                             announcement (usually within 2 s) makes it
+                             DISCOVERED again, with PT_OnPeerDiscovered, so
+                             note who dropped out in PT_OnDisconnected.  Also
+                             what a NULL peer gives */
 } PT_PeerState;
 
 typedef enum {
@@ -226,7 +230,9 @@ int       PT_ShouldInitiate(const PT_Context *ctx, const PT_Peer *peer);
    use PT_Disconnect/PT_DisconnectAll to tear them down). A dial that fails
    is tried again; its failures are reported to PT_OnError at most once a
    minute for each peer. A peer that either app disconnected is left alone,
-   as said at PT_Disconnect; enable=1 ends that for every peer. */
+   as said at PT_Disconnect; enable=1 ends that for every peer.
+   Here the second argument is on (1) or off (0). PT_EnableDebugBroadcast's
+   is not: it is a port. */
 void      PT_EnableAutoMesh(PT_Context *ctx, int enable);
 
 /* ------------------------------------------------------------------ */
@@ -383,7 +389,9 @@ PT_Status        PT_SendUDPBroadcast(PT_Context *ctx, unsigned short port,
 /* Log lines broadcast on the subnet for another machine to read (port 0
    means 7356). PT_DebugSend adds "[name@address] " and a newline, cuts the
    line to fit 255 bytes, and does nothing unless enabled. Peers do not
-   receive it as a message. */
+   receive it as a message.
+   The second argument is a port, not on/off: PT_EnableDebugBroadcast(ctx, 0)
+   turns logging ON. To turn it off call PT_DisableDebugBroadcast. */
 PT_Status PT_EnableDebugBroadcast(PT_Context *ctx, unsigned short port);
 void      PT_DebugSend(PT_Context *ctx, const char *msg, size_t len);
 void      PT_DisableDebugBroadcast(PT_Context *ctx);
