@@ -1279,6 +1279,23 @@ static void t_failed_init(void)
     CHECK(accept_one(PEER_IP) >= 0 && g_conn == 1, "a later PT_Init works");
 }
 
+/* Every peer's buffers lie inside the one block the core asked for. */
+static int buffers_inside_the_block(void)
+{
+    const PT_Context_Internal *in = (const PT_Context_Internal *)ctx;
+    const long *block = (const long *)in->memory_block;
+    const unsigned char *end = (const unsigned char *)block + block[-2];
+    int i;
+
+    for (i = 0; i < in->max_peers; i++) {
+        const PT_Peer_Internal *p = &in->peers[i];
+
+        if (p->tcp_send_buf + p->tcp_send_size > end ||
+            p->txq + p->txq_size > end) return 0;
+    }
+    return 1;
+}
+
 /* 4 MB machine: seven peers at most, and little memory. */
 static void t_memory(void)
 {
@@ -1287,6 +1304,7 @@ static void t_memory(void)
     start();
     printf("  allocated %ld bytes\n", fake_allocated);
     CHECK(fake_allocated < 250000L, "under 250 KB");
+    CHECK(buffers_inside_the_block(), "the peers' buffers are all inside it");
     for (i = 0; i < 9; i++) {
         accept_one(PEER_IP + 10UL + (unsigned long)i);
     }

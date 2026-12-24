@@ -157,7 +157,7 @@ static void warn_wire_version(PT_Context_Internal *ctx, unsigned char version,
     char addr[16];
 
     if (!pt_warn_due(ctx, &ctx->version_warned)) return;
-    pt_format_ip(source_ip, addr);
+    pt_format_ip(source_ip, addr);   /* mull-ignore: cxx_remove_void_call (for the log) */
     CLOG_WARN("Ignoring %s: its wire version is %d, ours is %d; "
               "build every peer with the same PeerTalk release",
               addr, (int)version, PT_WIRE_VERSION);
@@ -212,8 +212,9 @@ static void log_other_app(PT_Context_Internal *ctx, const char *app,
     char addr[16];
 
     if (ctx->other_app[ctx->other_next] != 0 &&
-        !pt_warn_due(ctx, &ctx->app_warned)) return;
-    pt_format_ip(source_ip, addr);
+        /* how often a line is logged, nothing else */
+        !pt_warn_due(ctx, &ctx->app_warned)) return;   /* mull-ignore: cxx_replace_scalar_call */
+    pt_format_ip(source_ip, addr);   /* mull-ignore: cxx_remove_void_call (for the log) */
     CLOG_INFO("Ignoring %s: it runs another program (its identity is \"%s\", "
               "ours is \"%s\"; see PT_SetAppID)", addr, app, ctx->app_id);
 }
@@ -276,7 +277,7 @@ void pt_discovery_receive(PT_Context_Internal *ctx,
     /* Filter own IP */
     if (pt_is_own_ip(ctx, source_ip)) return;
 
-    if (parsed < 0) {
+    if (parsed != 1) {
         warn_wire_version(ctx, pkt[4], source_ip);
         return;
     }

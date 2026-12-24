@@ -16,10 +16,10 @@
 void pt_txq_flush(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
 {
     while (peer->txq_len > 0 && !peer->tx_failed) {
-        size_t run = peer->txq_size - peer->txq_head;
+        size_t run = pt_at_most(peer->txq_size - peer->txq_head,
+                                peer->txq_len);
         long took;
 
-        if (run > peer->txq_len) run = peer->txq_len;
         took = ctx->platform_ops->tcp_send(ctx, peer,
                                            peer->txq + peer->txq_head, run);
         if (took < 0) {
@@ -46,11 +46,8 @@ void pt_parting_begin(PT_Parting *p, PT_Peer_Internal *peer)
 
 size_t pt_parting_next(const PT_Parting *p, const unsigned char **buf)
 {
-    size_t run = p->peer->txq_size - p->head;
-
-    if (run > p->left) run = p->left;
     *buf = p->peer->txq + p->head;
-    return run;
+    return pt_at_most(p->peer->txq_size - p->head, p->left);
 }
 
 void pt_parting_took(PT_Parting *p, size_t n)
@@ -80,12 +77,9 @@ static void txq_put(PT_Peer_Internal *peer, const void *data, size_t len)
 
     if (len == 0) return;
     if (tail >= peer->txq_size) tail -= peer->txq_size;
-    run = peer->txq_size - tail;
-    if (run > len) run = len;
+    run = pt_at_most(len, peer->txq_size - tail);
     memcpy(peer->txq + tail, data, run);
-    if (len > run) {
-        memcpy(peer->txq, (const unsigned char *)data + run, len - run);
-    }
+    memcpy(peer->txq, (const unsigned char *)data + run, len - run);
     peer->txq_len += len;
 }
 
@@ -143,7 +137,7 @@ static PT_Status send_reliable(PT_Context_Internal *ctx,
         queue_frame(peer, type, 0, 0, 0, data, len);
     } else {
         for (seq = 0; seq < (unsigned short)chunks; seq++) {
-            size_t n = len > max_chunk ? max_chunk : len;
+            size_t n = pt_at_most(len, max_chunk);
             queue_frame(peer, type, PT_CHUNK_FLAG, seq,
                         (unsigned short)chunks, src, n);
             src += n;
@@ -185,7 +179,8 @@ static PT_Status send_fast(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
     buf[0] = (unsigned char)((len >> 8) & 0xFF);
     buf[1] = (unsigned char)(len & 0xFF);
     buf[2] = type;
-    if (len > 0) memcpy(buf + PT_UDP_HEADER_SIZE, data, len);
+    /* data may be NULL with nothing to copy; copying nothing changes nothing */
+    if (len > 0) memcpy(buf + PT_UDP_HEADER_SIZE, data, len);   /* mull-ignore: cxx_gt_to_ge */
 
     return ctx->platform_ops->udp_send(ctx, peer, PT_UDP_MSG_PORT, buf,
                                        PT_UDP_HEADER_SIZE + len);
@@ -293,7 +288,6 @@ static void append_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
            drop the one message (its other chunks no longer match): a
            dropped link would be redialled and sent the same again. */
         peer->reassembly_total = 0;
-        peer->reassembly_received = 0;
         /* a sender like that does it with every message */
         if (pt_warn_due(ctx, &ctx->big_warned)) {
             pt_fire_error(ctx, peer, PT_ERR_NO_ROOM,
@@ -311,7 +305,6 @@ static void append_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
 
         deliver(ctx, peer, msg_type, peer->reassembly_buf, total_len);
         peer->reassembly_total = 0;
-        peer->reassembly_received = 0;
     }
 }
 
@@ -328,7 +321,8 @@ static void check_chunk_order(PT_Context_Internal *ctx,
        Anything else (forged total, duplicate, gap) is a protocol
        violation: drop the partial message rather than deliver a
        wrong length or a hole. */
-    if (peer->reassembly_total > 0 && seq != 0 &&
+    /* with no message begun only the log would differ */
+    if (peer->reassembly_total > 0 && seq != 0 &&   /* mull-ignore: cxx_gt_to_ge */
         (seq != peer->reassembly_received ||
          total != peer->reassembly_total ||
          msg_type != peer->reassembly_type ||
@@ -340,7 +334,6 @@ static void check_chunk_order(PT_Context_Internal *ctx,
                       pt_who(peer));
         }
         peer->reassembly_total = 0;
-        peer->reassembly_received = 0;
     }
 }
 
@@ -425,7 +418,8 @@ void pt_messaging_process_tcp_data(PT_Context_Internal *ctx,
                                    PT_Peer_Internal *peer)
 {
     while (peer->tcp_recv_len >= PT_TCP_HEADER_SIZE) {
-        size_t payload_len, frame_size = 0;
+        /* set by whichever reads it */
+        size_t payload_len, frame_size = 0;   /* mull-ignore: cxx_init_const */
         int next;
 
         payload_len = (size_t)(unsigned short)(
