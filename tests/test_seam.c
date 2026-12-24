@@ -1942,9 +1942,11 @@ static unsigned long ip_from_bytes(unsigned a, unsigned b, unsigned c,
    *cancel = tiebreaker (outbound pending) cancelled our outbound
    *swap   = tiebreaker (outbound already connected) adopted the incoming
    *rself, *rpeer = PT_GetPeerRank of self / of the peer */
-static void ip_view(unsigned long local, unsigned long remote, int *init,
-                    int *dials, int *cancel, int *swap, int *rself,
-                    int *rpeer)
+typedef struct {
+    int init, dials, cancel, swap, rself, rpeer;
+} IpView;
+
+static void ip_view(unsigned long local, unsigned long remote, IpView *v)
 {
     PT_PlatformOps *saved;
     PT_PlatformPeer incoming;
@@ -1959,9 +1961,9 @@ static void ip_view(unsigned long local, unsigned long remote, int *init,
     p->platform_peer.tcp_fd = 7;
     g_ctx->peer_count = 1;
     p->last_tcp_activity = g_ctx->current_time; /* a live link */
-    *init = PT_ShouldInitiate((PT_Context *)g_ctx, (PT_Peer *)p) ? 1 : 0;
-    *rself = PT_GetPeerRank((PT_Context *)g_ctx, NULL);
-    *rpeer = PT_GetPeerRank((PT_Context *)g_ctx, (PT_Peer *)p);
+    v->init = PT_ShouldInitiate((PT_Context *)g_ctx, (PT_Peer *)p) ? 1 : 0;
+    v->rself = PT_GetPeerRank((PT_Context *)g_ctx, NULL);
+    v->rpeer = PT_GetPeerRank((PT_Context *)g_ctx, (PT_Peer *)p);
 
     /* Tiebreaker, our outbound already completed. */
     reset_recorders();
@@ -1970,7 +1972,7 @@ static void ip_view(unsigned long local, unsigned long remote, int *init,
     incoming.tcp_fd = 42;
     incoming_from(remote, &incoming);
     g_ctx->platform_ops = saved;
-    *swap = (g_disconnect_calls == 1);
+    v->swap = (g_disconnect_calls == 1);
 
     /* Tiebreaker, our outbound still pending. */
     p = fresh_peer(PT_PEER_DISCOVERED);
@@ -1980,7 +1982,7 @@ static void ip_view(unsigned long local, unsigned long remote, int *init,
     saved = install_mock_ops();
     incoming_from(remote, &incoming);
     g_ctx->platform_ops = saved;
-    *cancel = (g_disconnect_calls == 1);
+    v->cancel = (g_disconnect_calls == 1);
 
     /* Auto-mesh sweep. */
     p = fresh_peer(PT_PEER_DISCOVERED);
@@ -1995,7 +1997,7 @@ static void ip_view(unsigned long local, unsigned long remote, int *init,
     pt_mesh_dial_sweep(g_ctx);
     g_ctx->auto_mesh = 0;
     g_ctx->platform_ops = saved;
-    *dials = (g_connect_calls == 1);
+    v->dials = (g_connect_calls == 1);
 
     reset_all_peers();
 }
@@ -2003,25 +2005,24 @@ static void ip_view(unsigned long local, unsigned long remote, int *init,
 static void check_ip_pair(const char *tag, unsigned long lo_ip,
                           unsigned long hi_ip)
 {
-    int li, ld, lc, lw, lrs, lrp;   /* view from the lower-IP host  */
-    int hi, hd, hc, hw, hrs, hrp;   /* view from the higher-IP host */
+    IpView l, h;   /* from the lower-IP host, from the higher */
     char m[96];
 
-    ip_view(lo_ip, hi_ip, &li, &ld, &lc, &lw, &lrs, &lrp);
-    ip_view(hi_ip, lo_ip, &hi, &hd, &hc, &hw, &hrs, &hrp);
+    ip_view(lo_ip, hi_ip, &l);
+    ip_view(hi_ip, lo_ip, &h);
 
     sprintf(m, "%s: lower IP is the initiator, higher is not", tag);
-    CHECK(li == 1 && hi == 0, m);
+    CHECK(l.init == 1 && h.init == 0, m);
     sprintf(m, "%s: exactly one side dials in auto-mesh", tag);
-    CHECK(ld == 1 && hd == 0, m);
+    CHECK(l.dials == 1 && h.dials == 0, m);
     sprintf(m, "%s: tiebreaker cancels/swaps only on the higher IP", tag);
-    CHECK(lc == 0 && hc == 1 && lw == 0 && hw == 1, m);
+    CHECK(l.cancel == 0 && h.cancel == 1 && l.swap == 0 && h.swap == 1, m);
     sprintf(m, "%s: tiebreaker agrees with PT_ShouldInitiate", tag);
-    CHECK(lc == !li && hc == !hi && lw == !li && hw == !hi, m);
+    CHECK(l.cancel == !l.init && h.cancel == !h.init && l.swap == !l.init && h.swap == !h.init, m);
     sprintf(m, "%s: ranks strictly ordered (lower 0, higher 1)", tag);
-    CHECK(lrs == 0 && lrp == 1 && hrs == 1 && hrp == 0, m);
+    CHECK(l.rself == 0 && l.rpeer == 1 && h.rself == 1 && h.rpeer == 0, m);
     sprintf(m, "%s: both hosts agree on each address's rank", tag);
-    CHECK(lrs == hrp && lrp == hrs, m);
+    CHECK(l.rself == h.rpeer && l.rpeer == h.rself, m);
 }
 
 static void test_ip_byte_order(void)
@@ -2042,14 +2043,14 @@ static void test_ip_byte_order(void)
    local_ip >= peer ip -> skip. */
 static void test_ip_equal(void)
 {
-    int init, dials, cancel, swap, rself, rpeer;
+    IpView v;
     unsigned long ip = ip_from_bytes(10, 0, 2, 15);
     printf("[ip_equal]\n");
 
-    ip_view(ip, ip, &init, &dials, &cancel, &swap, &rself, &rpeer);
-    CHECK(init == 0, "equal IP: PT_ShouldInitiate is false");
-    CHECK(dials == 0, "equal IP: auto-mesh sweep does not dial");
-    CHECK(rself == rpeer, "equal IP: self and peer share a rank");
+    ip_view(ip, ip, &v);
+    CHECK(v.init == 0, "equal IP: PT_ShouldInitiate is false");
+    CHECK(v.dials == 0, "equal IP: auto-mesh sweep does not dial");
+    CHECK(v.rself == v.rpeer, "equal IP: self and peer share a rank");
 }
 
 /* pt_alloc_peer must hand out every slot then return NULL at capacity. */
@@ -2243,6 +2244,18 @@ static void test_peer_timeouts(void)
     pt_check_peer_timeouts(g_ctx);
     CHECK(g_disconnected == 1, "inactivity: on_disconnected fired");
     CHECK(g_last_reason == PT_TIMEOUT, "inactivity: reason is TIMEOUT");
+
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+static void test_udp_keeps_link(void)
+{
+    PT_PlatformOps *saved;
+    PT_Peer_Internal *p;
+    printf("[udp_keeps_link]\n");
+
+    saved = install_mock_ops();
 
     /* --- lossy link: TCP silent, fast messages still arriving --- */
     reset_all_peers();
@@ -4332,9 +4345,147 @@ static void test_posix_dial_refused_at_once(void)
     reset_all_peers();
 }
 
+/* PT_Send refuses a length with no data on a live link. */
+static void test_send_null_data(void)
+{
+    PT_Peer_Internal *p;
+    PT_PlatformOps *saved;
+
+    printf("[send_null_data]\n");
+    saved = install_mock_ops();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    reset_recorders();
+    CHECK(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, NULL, 10) ==
+          PT_ERR_INVALID_ARG && g_tcp_sends == 0, "NULL data with a length");
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+static void (*const g_tests[])(void) = {
+    /* Event-seam transitions */
+    test_connect_success,
+    test_connect_failure,
+    test_close_clean_goodbye,
+    test_close_abrupt,
+    test_close_message_then_goodbye,
+    test_poll_drain_order,
+
+    /* Simultaneous-connect tiebreaker + no-room */
+    test_tiebreak_swap_outbound_for_incoming,
+    test_tiebreak_lower_keeps_outbound,
+    test_tiebreak_true_duplicate_rejected,
+    test_no_room_leaves_fd_to_platform,
+    test_incoming_adoption,
+    test_incoming_reentrant_dial,
+    test_posix_accept_fd_reuse,
+    test_posix_leave_on_accept,
+    test_posix_leave_then_end,
+    test_posix_gone_and_back,
+    test_posix_replaced_link,
+
+    /* Auto-mesh topology maintenance */
+    test_auto_mesh_sweep,
+    test_auto_mesh_fallback,
+
+    /* Wire protocol: TCP framing / reassembly */
+    test_frame_single,
+    test_frame_partial_then_rest,
+    test_frame_two_back_to_back,
+    test_frame_keepalive_consumed,
+    test_chunked_reassembly,
+    test_chunked_many,
+    test_chunk_last_full_stride,
+    test_chunk_total_one,
+    test_chunk_oversize_rejected,
+    test_message_size_limit,
+    test_incoming_size_limit,
+    test_fast_size_limit,
+    test_broadcast_results,
+    test_chunk_forged_total,
+    test_chunk_duplicate,
+    test_chunk_out_of_order,
+    test_chunk_stride_mismatch,
+    test_keepalive_with_payload,
+    test_disconnect_inside_callback,
+
+    /* Wire protocol: UDP fast messages */
+    test_udp_message,
+
+    /* Discovery v2 parse */
+    test_discovery_announce,
+    test_discovery_rejects,
+    test_discovery_version_warning,
+    test_discovery_leave,
+    test_discovery_leave_connected,
+    test_discovery_timeout_dialing,
+    test_dial_at_time_zero,
+    test_removal_callback_reconnect,
+
+    /* Peer management + ranking */
+    test_peer_rank,
+    test_ip_byte_order,
+    test_ip_equal,
+    test_alloc_peer_exhaustion,
+
+    /* Timeout sweeps */
+    test_stall_keeps_message,
+    test_redial_after_quiet_discovery,
+    test_discovery_timeout,
+    test_peer_timeouts,
+    test_udp_keeps_link,
+    test_send_null_data,
+
+    /* POSIX backend */
+    test_posix_partial_send_reports_count,
+    test_multi_homed,
+    test_own_address_refresh,
+    test_peer_changes_name,
+    test_debug_prefix_follows_address,
+    test_one_broadcast_per_subnet,
+    test_chunk_changes,
+    test_self_slot_removed,
+    test_wall_clock_jump,
+    test_udp_drain_bounded,
+    test_empty_datagram,
+    test_reserved_types,
+    test_app_id_packet,
+    test_app_id_peers,
+    test_reused_fd,
+    test_posix_parting_full_socket,
+    test_posix_parting_queue_reused,
+    test_posix_parting_dial_cancelled,
+    test_posix_parting_unread_input,
+    test_posix_parting_gives_up,
+    test_posix_interrupted_recv,
+    test_unannounced_times_out,
+    test_empty_name,
+    test_memory_accounted,
+    test_misuse,
+    test_restarted_peer,
+    test_posix_fd_beyond_setsize,
+    test_debug_send_huge_len,
+
+    /* Clock stepping backwards */
+    test_clock_step_back,
+    test_clock_step_back_recovers,
+    test_interval_due,
+
+    /* TCP send error paths */
+    test_send_error_paths,
+
+    test_nothing_before_start,
+    test_fast_oversize_incoming,
+    test_repeated_faults,
+    test_failed_dials_reported,
+    test_each_dial_reported,
+    test_posix_dial_says_refused,
+    test_posix_dial_refused_at_once,
+};
+
 int main(void)
 {
     PT_Context *pub;
+    size_t i;
 
     clog_init("test_seam", CLOG_LVL_WARN);
 
@@ -4354,123 +4505,7 @@ int main(void)
     PT_OnPeerDiscovered(pub, on_disc_found, NULL);
     PT_OnPeerLost(pub, on_lost, NULL);
 
-    /* Event-seam transitions */
-    test_connect_success();
-    test_connect_failure();
-    test_close_clean_goodbye();
-    test_close_abrupt();
-    test_close_message_then_goodbye();
-    test_poll_drain_order();
-
-    /* Simultaneous-connect tiebreaker + no-room */
-    test_tiebreak_swap_outbound_for_incoming();
-    test_tiebreak_lower_keeps_outbound();
-    test_tiebreak_true_duplicate_rejected();
-    test_no_room_leaves_fd_to_platform();
-    test_incoming_adoption();
-    test_incoming_reentrant_dial();
-    test_posix_accept_fd_reuse();
-    test_posix_leave_on_accept();
-    test_posix_leave_then_end();
-    test_posix_gone_and_back();
-    test_posix_replaced_link();
-
-    /* Auto-mesh topology maintenance */
-    test_auto_mesh_sweep();
-    test_auto_mesh_fallback();
-
-    /* Wire protocol: TCP framing / reassembly */
-    test_frame_single();
-    test_frame_partial_then_rest();
-    test_frame_two_back_to_back();
-    test_frame_keepalive_consumed();
-    test_chunked_reassembly();
-    test_chunked_many();
-    test_chunk_last_full_stride();
-    test_chunk_total_one();
-    test_chunk_oversize_rejected();
-    test_message_size_limit();
-    test_incoming_size_limit();
-    test_fast_size_limit();
-    test_broadcast_results();
-    test_chunk_forged_total();
-    test_chunk_duplicate();
-    test_chunk_out_of_order();
-    test_chunk_stride_mismatch();
-    test_keepalive_with_payload();
-    test_disconnect_inside_callback();
-
-    /* Wire protocol: UDP fast messages */
-    test_udp_message();
-
-    /* Discovery v2 parse */
-    test_discovery_announce();
-    test_discovery_rejects();
-    test_discovery_version_warning();
-    test_discovery_leave();
-    test_discovery_leave_connected();
-    test_discovery_timeout_dialing();
-    test_dial_at_time_zero();
-    test_removal_callback_reconnect();
-
-    /* Peer management + ranking */
-    test_peer_rank();
-    test_ip_byte_order();
-    test_ip_equal();
-    test_alloc_peer_exhaustion();
-
-    /* Timeout sweeps */
-    test_stall_keeps_message();
-    test_redial_after_quiet_discovery();
-    test_discovery_timeout();
-    test_peer_timeouts();
-
-    /* POSIX backend */
-    test_posix_partial_send_reports_count();
-    test_multi_homed();
-    test_own_address_refresh();
-    test_peer_changes_name();
-    test_debug_prefix_follows_address();
-    test_one_broadcast_per_subnet();
-    test_chunk_changes();
-    test_self_slot_removed();
-    test_wall_clock_jump();
-    test_udp_drain_bounded();
-    test_empty_datagram();
-    test_reserved_types();
-    test_app_id_packet();
-    test_app_id_peers();
-    test_reused_fd();
-    test_posix_parting_full_socket();
-    test_posix_parting_queue_reused();
-    test_posix_parting_dial_cancelled();
-    test_posix_parting_unread_input();
-    test_posix_parting_gives_up();
-    test_posix_interrupted_recv();
-    test_unannounced_times_out();
-    test_empty_name();
-    test_memory_accounted();
-    test_misuse();
-    test_restarted_peer();
-    test_posix_fd_beyond_setsize();
-    test_debug_send_huge_len();
-
-    /* Clock stepping backwards */
-    test_clock_step_back();
-    test_clock_step_back_recovers();
-    test_interval_due();
-
-    /* TCP send error paths */
-    test_send_error_paths();
-
-    test_nothing_before_start();
-    test_fast_oversize_incoming();
-    test_repeated_faults();
-    test_failed_dials_reported();
-    test_each_dial_reported();
-    test_posix_dial_says_refused();
-    test_posix_dial_refused_at_once();
-
+    for (i = 0; i < sizeof(g_tests) / sizeof(g_tests[0]); i++) g_tests[i]();
     test_shutdown_log_sink(pub);
     test_shutdown_inside_callback(0);
     test_shutdown_inside_callback(1);

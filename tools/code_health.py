@@ -9,6 +9,10 @@ new one fails. --update rewrites the list and refuses to let it get worse:
 raising a number or adding a line is an edit by hand, with a reason in the
 commit. --report prints the worst functions and always succeeds.
 
+The tests are held to the same sizes and, on their own, to the same share of
+duplication. A few test programs were over the sizes already: they are listed
+too, and named in the output. src and include have nothing on the list.
+
 Dead code: a function that nothing else in the sources names (a test alone
 does not count). It looks at the text, not one build, so code used on a single platform counts as
 used. Functions in the public headers (PUBLIC) are the library's API.
@@ -24,6 +28,7 @@ import lizard
 CCN, LINES, PARAMS = 15, 80, 7      # branches + 1, code lines, parameters
 DUPLICATE_PERCENT = 2.0
 SOURCES = ['src', 'include']
+TESTS = ['tests']                  # sizes and duplication, not dead code
 PUBLIC = ['include/peertalk.h']      # headers whose functions are the API
 
 # Named by nothing in the sources, and wanted all the same.
@@ -100,11 +105,13 @@ def duplicated(paths):
 
 def main():
     paths = list(files(SOURCES, ('.c', '.h')))
+    tests = list(files(TESTS, ('.c', '.h')))
     found = measure(paths)
+    sizes = dict(found, **measure(tests))
     known = read_list()
     first = not os.path.exists(LIST) and '--update' in sys.argv
     limits = (CCN, LINES, PARAMS)
-    over = {k: v for k, v in found.items()
+    over = {k: v for k, v in sizes.items()
             if any(a > b for a, b in zip(v, limits))}
     if '--report' in sys.argv:
         for key, size in sorted(over.items(), key=lambda x: x[1])[::-1]:
@@ -119,11 +126,14 @@ def main():
             if now > most and not first:
                 bad.append('%s: %s %d, at most %d' % (key, what, now, most))
     bad += ['%s: nothing uses it' % key for key in dead(found, paths)]
-    percent, blocks = duplicated(paths)
-    if percent > DUPLICATE_PERCENT:
-        bad.append('duplicated code %.1f%%, at most %.1f%%'
-                   % (percent, DUPLICATE_PERCENT))
-        bad += ['  ' + block for block in blocks]
+    shares = []
+    for what, group in (('', paths), (' in tests', tests)):
+        percent, blocks = duplicated(group)
+        shares.append(percent)
+        if percent > DUPLICATE_PERCENT:
+            bad.append('duplicated code%s %.1f%%, at most %.1f%%'
+                       % (what, percent, DUPLICATE_PERCENT))
+            bad += ['  ' + block for block in blocks]
     if bad:
         print('\n'.join(bad))
         print('code health: FAILED')
@@ -139,8 +149,11 @@ def main():
     elif any(known.get(k) != over.get(k) for k in known):
         print('code health: ok, and better than the list: run --update')
         return 0
+    for key in sorted(over):
+        print('over the limits, as listed: ' + key)
     print('code health: ok (%d functions, %d over the limits, %.1f%% '
-          'duplicated)' % (len(found), len(over), percent))
+          'duplicated, %.1f%% in tests)'
+          % ((len(sizes), len(over)) + tuple(shares)))
     return 0
 
 

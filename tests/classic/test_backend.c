@@ -1792,12 +1792,10 @@ static int goes_to(PT_Peer *p, int c, int other, const char *word)
 /* A found peer connects, talks, is replaced by a new link from the same
    address, a second peer joins, sends garbage, and the first leaves.  One
    callback along the way does one thing. */
-static void callback_story(void)
+static void story_opens(void)
 {
-    static const unsigned char leave[] = {'P','T','L','K',2,1,'h','i',0};
-    static const unsigned char bad[] = {0xFF, 0xF0, MSG_R, 0, 1, 2};
     unsigned char one[16];
-    int c1, c2, c3;
+    int c1;
 
     start();
     PT_OnPeerDiscovered(ctx, m_found, NULL);
@@ -1811,6 +1809,24 @@ static void callback_story(void)
     c1 = caller(PEER_IP);
     if (c1 >= 0 && !g_gone) fake_feed(c1, one, frame(one, MSG_R, "m", 1));
     quiet_poll(3);
+}
+
+static void story_ends(int c3)
+{
+    static const unsigned char leave[] = {'P','T','L','K',2,1,'h','i',0};
+    static const unsigned char bad[] = {0xFF, 0xF0, MSG_R, 0, 1, 2};
+
+    if (c3 >= 0 && !g_gone) fake_feed(c3, bad, sizeof(bad));
+    quiet_poll(3);
+    if (!g_gone) fake_udp(7353, leave, sizeof(leave), PEER_IP);
+    quiet_poll(3);
+}
+
+static void callback_story(void)
+{
+    int c2, c3;
+
+    story_opens();
     fake_ticks += 4 * 60;       /* silent long enough to be a dead link */
     quiet_poll(1);
     c2 = caller(PEER_IP);
@@ -1825,10 +1841,7 @@ static void callback_story(void)
                g_where != IN_LOST) {
         CHECK(0, "both peers end up connected");
     }
-    if (c3 >= 0 && !g_gone) fake_feed(c3, bad, sizeof(bad));
-    quiet_poll(3);
-    if (!g_gone) fake_udp(7353, leave, sizeof(leave), PEER_IP);
-    quiet_poll(3);
+    story_ends(c3);
     CHECK(g_fired || g_what == DO_CONNECT, "the callback ran");
     CHECK(fake_blocked == 0, "nothing blocked");
     if (!g_gone) PT_Shutdown(ctx);
@@ -1860,113 +1873,114 @@ static void t_callbacks(void)
 
 typedef struct { const char *name; void (*fn)(void); } Test;
 
-int main(int argc, char **argv)
-{
-    static const Test tests[] = {
-        {"send_buffer", t_send_buffer},
-        {"before_start", t_before_start},
-        {"many_closes", t_many_closes},
-        {"backlog", t_backlog},
-        {"backlog_then_close", t_backlog_then_close},
+static const Test tests[] = {
+    {"send_buffer", t_send_buffer},
+    {"before_start", t_before_start},
+    {"many_closes", t_many_closes},
+    {"backlog", t_backlog},
+    {"backlog_then_close", t_backlog_then_close},
 #ifdef PT_PLATFORM_OT
-        {"oversize_datagram", t_oversize_datagram},
-        {"listen_abort", t_listen_abort},
-        {"listen_abort_alone", t_listen_abort_alone},
-        {"no_endpoint", t_no_endpoint},
+    {"oversize_datagram", t_oversize_datagram},
+    {"listen_abort", t_listen_abort},
+    {"listen_abort_alone", t_listen_abort_alone},
+    {"no_endpoint", t_no_endpoint},
 #else
-        {"dial_takes_listener", t_dial_takes_listener},
+    {"dial_takes_listener", t_dial_takes_listener},
 #endif
-        {"partial_send", t_partial_send},
-        {"overflow", t_overflow},
-        {"read_all", t_read_all},
-        {"data_with_connect", t_data_with_connect},
-        {"udp_burst", t_udp_burst},
+    {"partial_send", t_partial_send},
+    {"overflow", t_overflow},
+    {"read_all", t_read_all},
+    {"data_with_connect", t_data_with_connect},
+    {"udp_burst", t_udp_burst},
 #ifndef PT_PLATFORM_OT
-        {"udp_burst_late", t_udp_burst_late},
+    {"udp_burst_late", t_udp_burst_late},
 #endif
-        {"leave_then_end", t_leave_then_end},
-        {"leave_mid_round", t_leave_mid_round},
-        {"cancel_redial", t_cancel_redial},
-        {"held_dial_incoming", t_held_dial_incoming},
-        {"held_dial_no_drain", t_held_dial_no_drain},
-        {"held_dial_fails", t_held_dial_fails},
+    {"leave_then_end", t_leave_then_end},
+    {"leave_mid_round", t_leave_mid_round},
+    {"cancel_redial", t_cancel_redial},
+    {"held_dial_incoming", t_held_dial_incoming},
+    {"held_dial_no_drain", t_held_dial_no_drain},
+    {"held_dial_fails", t_held_dial_fails},
 #ifdef PT_PLATFORM_OT
-        {"udp_error", t_udp_error},
-        {"godata_race", t_godata_race},
-        {"late_address", t_late_address},
-        {"listen_across_restart", t_listen_across_restart},
+    {"udp_error", t_udp_error},
+    {"godata_race", t_godata_race},
+    {"late_address", t_late_address},
+    {"listen_across_restart", t_listen_across_restart},
 #else
-        {"stale_flag", t_stale_flag},
-        {"dead_send", t_dead_send},
-        {"asr_race", t_asr_race},
-        {"stale_terminate", t_stale_terminate},
-        {"restart_in_datagram", t_restart_in_datagram},
+    {"stale_flag", t_stale_flag},
+    {"dead_send", t_dead_send},
+    {"asr_race", t_asr_race},
+    {"stale_terminate", t_stale_terminate},
+    {"restart_in_datagram", t_restart_in_datagram},
 #endif
-        {"send_then_disconnect", t_send_then_disconnect},
-        {"disconnect_backlog", t_disconnect_backlog},
-        {"disconnect_silent", t_disconnect_silent},
-        {"redial_while_closing", t_redial_while_closing},
-        {"connect_while_closing", t_connect_while_closing},
-        {"disconnect_then_rediscover", t_disconnect_then_rediscover},
-        {"no_orderly_release", t_no_orderly_release},
-        {"refused_dial", t_refused_dial},
-        {"discovery_restart", t_discovery_restart},
-        {"double_connect", t_double_connect},
-        {"timeout", t_timeout},
-        {"oversize", t_oversize},
-        {"remote_close", t_remote_close},
-        {"shutdown", t_shutdown},
-        {"after_a_gap", t_after_a_gap},
-        {"dial_after_slow_callback", t_dial_after_slow_callback},
-        {"gone_and_back_they_dialled", t_gone_and_back_they_dialled},
-        {"gone_and_back_we_dialled", t_gone_and_back_we_dialled},
-        {"gone_and_back_low", t_gone_and_back_low},
-        {"failed_init", t_failed_init},
-        {"memory", t_memory},
-        {"send_on_accept", t_send_on_accept},
-        {"send_on_redial", t_send_on_redial},
-        {"closed_twice", t_closed_twice},
-        {"disconnect_on_accept", t_disconnect_on_accept},
-        {"no_streams", t_no_streams},
-        {"short_pool", t_short_pool},
-        {"udp_backlog", t_udp_backlog},
-        {"close_with_confirm", t_close_with_confirm},
-        {"abort_with_confirm", t_abort_with_confirm},
-        {"init_says_why", t_init_says_why},
-        {"dial_reason", t_dial_reason},
-        {"state_after_link", t_state_after_link},
-        {"callbacks", t_callbacks},
+    {"send_then_disconnect", t_send_then_disconnect},
+    {"disconnect_backlog", t_disconnect_backlog},
+    {"disconnect_silent", t_disconnect_silent},
+    {"redial_while_closing", t_redial_while_closing},
+    {"connect_while_closing", t_connect_while_closing},
+    {"disconnect_then_rediscover", t_disconnect_then_rediscover},
+    {"no_orderly_release", t_no_orderly_release},
+    {"refused_dial", t_refused_dial},
+    {"discovery_restart", t_discovery_restart},
+    {"double_connect", t_double_connect},
+    {"timeout", t_timeout},
+    {"oversize", t_oversize},
+    {"remote_close", t_remote_close},
+    {"shutdown", t_shutdown},
+    {"after_a_gap", t_after_a_gap},
+    {"dial_after_slow_callback", t_dial_after_slow_callback},
+    {"gone_and_back_they_dialled", t_gone_and_back_they_dialled},
+    {"gone_and_back_we_dialled", t_gone_and_back_we_dialled},
+    {"gone_and_back_low", t_gone_and_back_low},
+    {"failed_init", t_failed_init},
+    {"memory", t_memory},
+    {"send_on_accept", t_send_on_accept},
+    {"send_on_redial", t_send_on_redial},
+    {"closed_twice", t_closed_twice},
+    {"disconnect_on_accept", t_disconnect_on_accept},
+    {"no_streams", t_no_streams},
+    {"short_pool", t_short_pool},
+    {"udp_backlog", t_udp_backlog},
+    {"close_with_confirm", t_close_with_confirm},
+    {"abort_with_confirm", t_abort_with_confirm},
+    {"init_says_why", t_init_says_why},
+    {"dial_reason", t_dial_reason},
+    {"state_after_link", t_state_after_link},
+    {"callbacks", t_callbacks},
 #ifdef PT_PLATFORM_OT
-        {"one_accept_of_two_fails", t_one_accept_of_two_fails},
-        {"accept_fails", t_accept_fails},
-        {"accept_fails_listener", t_accept_fails_listener},
-        {"accept_fails_opaque", t_accept_fails_opaque},
-        {"two_accepts", t_two_accepts},
-        {"two_accepts_listener", t_two_accepts_listener},
-        {"two_accepts_opaque", t_two_accepts_opaque},
-        {"accept_fails_late", t_accept_fails_late},
-        {"accept_fails_late_listener", t_accept_fails_late_listener},
-        {"accept_fails_late_opaque", t_accept_fails_late_opaque},
-        {"accept_never_fails", t_accept_never_fails},
-        {"accept_never_fails_listener", t_accept_never_fails_listener},
-        {"accept_never_fails_opaque", t_accept_never_fails_opaque},
-        {"accept_refused_sync", t_accept_refused_sync},
-        {"accept_bounded", t_accept_bounded},
-        {"events_at_bind", t_events_at_bind},
-        {"rebind_fails", t_rebind_fails},
-        {"abort_keeps_pool", t_abort_keeps_pool},
+    {"one_accept_of_two_fails", t_one_accept_of_two_fails},
+    {"accept_fails", t_accept_fails},
+    {"accept_fails_listener", t_accept_fails_listener},
+    {"accept_fails_opaque", t_accept_fails_opaque},
+    {"two_accepts", t_two_accepts},
+    {"two_accepts_listener", t_two_accepts_listener},
+    {"two_accepts_opaque", t_two_accepts_opaque},
+    {"accept_fails_late", t_accept_fails_late},
+    {"accept_fails_late_listener", t_accept_fails_late_listener},
+    {"accept_fails_late_opaque", t_accept_fails_late_opaque},
+    {"accept_never_fails", t_accept_never_fails},
+    {"accept_never_fails_listener", t_accept_never_fails_listener},
+    {"accept_never_fails_opaque", t_accept_never_fails_opaque},
+    {"accept_refused_sync", t_accept_refused_sync},
+    {"accept_bounded", t_accept_bounded},
+    {"events_at_bind", t_events_at_bind},
+    {"rebind_fails", t_rebind_fails},
+    {"abort_keeps_pool", t_abort_keeps_pool},
 #else
-        {"close_unread_data", t_close_unread_data},
-        {"peer_closed_first", t_peer_closed_first},
-        {"udp_never_blocks", t_udp_never_blocks},
-        {"udp_release", t_udp_release},
-        {"udp_quit_stalled", t_udp_quit_stalled},
-        {"udp_restart_stalled", t_udp_restart_stalled},
-        {"recreate_fails", t_recreate_fails},
-        {"udp_no_sys_heap", t_udp_no_sys_heap},
+    {"close_unread_data", t_close_unread_data},
+    {"peer_closed_first", t_peer_closed_first},
+    {"udp_never_blocks", t_udp_never_blocks},
+    {"udp_release", t_udp_release},
+    {"udp_quit_stalled", t_udp_quit_stalled},
+    {"udp_restart_stalled", t_udp_restart_stalled},
+    {"recreate_fails", t_recreate_fails},
+    {"udp_no_sys_heap", t_udp_no_sys_heap},
 #endif
 
-    };
+};
+
+int main(int argc, char **argv)
+{
     size_t i;
 
     setvbuf(stdout, NULL, _IONBF, 0);
