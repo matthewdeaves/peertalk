@@ -42,7 +42,7 @@ if(NOT TARGET clog)
         message(STATUS "Fetching clog from GitHub")
         FetchContent_Declare(clog
             GIT_REPOSITORY https://github.com/matthewdeaves/clog.git
-            GIT_TAG        v1.5.1
+            GIT_TAG        v1.6.1
             GIT_SHALLOW    TRUE
         )
         set(CLOG_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -158,16 +158,17 @@ if(PT_PLATFORM STREQUAL "POSIX" AND CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOUR
    AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests")
     # complexity 15, 80 lines of code, 7 parameters; the exceptions are in the
     # whitelist. jscpd takes a share of all lines, renamed copies included: the
-    # two thresholds sit just above what is shared today (2.97% and 2.45%), so
+    # two thresholds sit just above what is shared today (2.54% and 2.49%), so
     # that another clone of 10 lines fails. Lower them when that share drops.
-    set(jscpd jscpd --min-lines 10 --ignore-identifiers --reporters console)
+    set(jscpd jscpd --min-lines 10 --ignore-identifiers --reporters console
+              --formats-exts c:c,h)
     add_custom_target(health
         COMMAND lizard -C 15 -a 7 -T nloc=80 -W tools/lizard-whitelist.txt
                 --warnings_only src include tests
         COMMAND cppcheck --quiet --error-exitcode=1 --enable=unusedFunction
                 --check-level=exhaustive --suppress=staticFunction
                 --suppress-xml=tools/cppcheck-unused.xml -Iinclude -Isrc/core src
-        COMMAND ${jscpd} --threshold 3.0 src include
+        COMMAND ${jscpd} --threshold 2.6 src include
         COMMAND ${jscpd} --threshold 2.5 tests
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
         VERBATIM)
