@@ -997,6 +997,56 @@ static PT_Peer_Internal *meshed_peer(void)
     return p;
 }
 
+/* What the sweep leaves alone: a dial of the app's, a retry not yet due,
+   the same address as ours, and a free slot's old dial. */
+static void test_mesh_sweep_skips(void)
+{
+    PT_Context *pub = (PT_Context *)g_ctx;
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Peer_Internal *p;
+    unsigned long now = g_ctx->current_time;
+    unsigned long local = g_ctx->local_ip;
+
+    printf("[mesh_sweep_skips]\n");
+    PT_EnableAutoMesh(pub, 1);
+    p = meshed_peer();
+    p->state = PT_PEER_DISCOVERED;
+    p->connect_start = 0;
+    p->auto_dial = 0;
+    PT_Connect(pub, (PT_Peer *)p);
+    mesh_dials();
+    CHECK(!p->auto_dial, "the app's dial stays the app's");
+
+    g_mock_ops.tcp_connect = mock_tcp_connect_fails;
+    p->connect_start = 0;
+    g_errors = 0;
+    g_ctx->current_time = 5000;
+    g_ctx->mesh_dial_timer = 0;
+    p->dial_warned = 0;
+    pt_mesh_dial_sweep(g_ctx);
+    p->dial_warned = 0;
+    pt_mesh_dial_sweep(g_ctx);
+    CHECK(g_errors == 1, "a failed dial is not retried at once");
+
+    g_mock_ops.tcp_connect = mock_tcp_connect;
+    p->ip_addr = g_ctx->local_ip;
+    p->mesh_wait = 0;
+    CHECK(mesh_dials() == 0, "nobody at our own address is dialled late");
+
+    p->in_use = 0;
+    p->connect_start = 1;
+    g_errors = 0;
+    g_ctx->current_time = 5000 + PT_CONNECT_TIMEOUT;
+    pt_check_peer_timeouts(g_ctx);
+    CHECK(g_errors == 0, "a lost peer's dial does not time out");
+
+    PT_EnableAutoMesh(pub, 0);
+    g_ctx->current_time = now;
+    g_ctx->local_ip = local;
+    reset_all_peers();
+    g_ctx->platform_ops = saved;
+}
+
 static void test_disconnect_holds_mesh(void)
 {
     static const unsigned char BYE[4] = {0, 0, PT_MSG_TYPE_GOODBYE, 0};
@@ -1080,6 +1130,72 @@ static void null_context(void)
     PT_Disconnect(NULL, peer);
     PT_DisconnectAll(NULL);
     PT_RegisterMessage(NULL, MSG_TYPE, PT_FAST);
+    PT_Poll(NULL);
+}
+
+static void null_context_callbacks(void)
+{
+    PT_OnPeerDiscovered(NULL, NULL, NULL);
+    PT_OnPeerLost(NULL, NULL, NULL);
+    PT_OnConnected(NULL, NULL, NULL);
+    PT_OnDisconnected(NULL, NULL, NULL);
+    PT_OnMessage(NULL, MSG_TYPE, NULL, NULL);
+    PT_OnError(NULL, NULL, NULL);
+    PT_EnableAutoMesh(NULL, 1);
+    PT_DisableDebugBroadcast(NULL);
+    PT_DebugSend(NULL, "x", 1);
+    CHECK(PT_EnableDebugBroadcast(NULL, 0) == PT_ERR_INVALID_ARG &&
+          PT_SetName(NULL, "x") == PT_ERR_INVALID_ARG &&
+          PT_SendUDPBroadcast(NULL, 1, "x", 1) == PT_ERR_INVALID_ARG,
+          "setters and senders say so");
+    CHECK(PT_GetPeerCount(NULL) == 0 && !PT_GetPeer(NULL, 0) &&
+          PT_GetPeerRank(NULL, NULL) == -1 &&
+          PT_LocalAddress(NULL)[0] == '\0', "getters give nothing");
+}
+
+/* The list of peers, their details, and arguments refused. */
+static void test_accessors(void)
+{
+    PT_Context *pub = (PT_Context *)g_ctx;
+    PT_Peer_Internal *p, *q;
+    char longer[PT_NAME_MAX + 2], name[PT_NAME_MAX + 1];
+
+    printf("[accessors]\n");
+    null_context_callbacks();
+    reset_all_peers();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    q = &g_ctx->peers[2];
+    q->in_use = 1;
+    q->state = PT_PEER_DISCOVERED;
+    CHECK(PT_GetPeer(pub, 0) == (PT_Peer *)p &&
+          PT_GetPeer(pub, 1) == (PT_Peer *)q, "the peers, in turn");
+    CHECK(!PT_GetPeer(pub, 2) && !PT_GetPeer(pub, -1), "and no others");
+    CHECK(PT_PeerName(NULL)[0] == '\0' && PT_PeerAddress(NULL)[0] == '\0',
+          "no peer, no name or address");
+    CHECK(!PT_ShouldInitiate(pub, NULL) && !PT_ShouldInitiate(NULL, NULL),
+          "nobody to dial");
+
+    memset(longer, 'n', sizeof(longer) - 1);
+    longer[sizeof(longer) - 1] = '\0';
+    strcpy(name, g_ctx->name);
+    CHECK(PT_SetName(pub, longer) == PT_ERR_INVALID_ARG &&
+          PT_SetName(pub, NULL) == PT_ERR_INVALID_ARG &&
+          strcmp(g_ctx->name, name) == 0, "a bad name changes nothing");
+    CHECK(PT_SendUDPBroadcast(pub, 1, NULL, 1) == PT_ERR_INVALID_ARG,
+          "no data to broadcast");
+
+    /* only links count towards a rank */
+    p->ip_addr = 0x0A000005UL;
+    q->ip_addr = 0x0A000001UL;
+    g_ctx->local_ip = 0x0A000003UL;
+    CHECK(PT_GetPeerRank(pub, NULL) == 0 &&
+          PT_GetPeerRank(pub, (PT_Peer *)p) == 1 &&
+          PT_GetPeerRank(pub, (PT_Peer *)q) == -1,
+          "a peer not connected has no rank and takes none");
+    q->in_use = 0;
+    q->state = PT_PEER_CONNECTED;
+    CHECK(PT_GetPeerRank(pub, NULL) == 0, "nor does a free slot");
+    reset_all_peers();
 }
 
 /* Calls the header rules out change nothing. */
@@ -1106,6 +1222,10 @@ static void test_refused_calls(void)
 
     p = fresh_peer(PT_PEER_DISCOVERED);
     p->held = 0;
+    g_connect_calls = 0;
+    CHECK(PT_Connect(pub, (PT_Peer *)p) == PT_OK && g_connect_calls == 0,
+          "a dial under way is not made again");
+    p->connect_start = 0;
     PT_Disconnect(pub, (PT_Peer *)p);
     PT_Disconnect(pub, NULL);
     CHECK(p->state == PT_PEER_DISCOVERED && !p->held && g_disconnected == 0,
@@ -1767,6 +1887,19 @@ static void test_discovery_rejects(void)
     heard(pkt, len - 1, 0x0A000009UL); /* chop the NUL */
     CHECK(g_discovered == 0 && g_ctx->peer_count == 0,
           "unterminated name dropped");
+
+    /* each in a buffer of exactly its size, for the sanitiser */
+    {
+        static const unsigned char NO_NAME[6] =
+            { 'P', 'T', 'L', 'K', PT_WIRE_VERSION, 0 };
+        static const unsigned char NO_IDENTITY[9] =
+            { 'P', 'T', 'L', 'K', PT_WIRE_VERSION, 0, 0, 0, 0 };
+        reset_recorders();
+        heard(NO_NAME, sizeof(NO_NAME), 0x0A000009UL);
+        heard(NO_IDENTITY, sizeof(NO_IDENTITY), 0x0A000009UL);
+        CHECK(g_discovered == 0 && g_ctx->peer_count == 0,
+              "no name, or an empty identity: dropped");
+    }
 
     /* Our own broadcast (source_ip == local_ip) */
     len = build_discovery(pkt, PT_WIRE_VERSION,
@@ -4626,6 +4759,10 @@ static void test_start_discovery_rules(void)
     p->connect_start = 0;
     CHECK(PT_StartDiscovery(ctx) == PT_OK && g_cleanups == 1,
           "idle streams are made afresh");
+    g_ctx->adopting = 1;        /* as in a callback while a caller waits */
+    CHECK(PT_StartDiscovery(ctx) == PT_OK && g_cleanups == 1,
+          "a caller's stream is kept too");
+    g_ctx->adopting = 0;
     g_listen_port_fails = PT_DISCOVERY_PORT;
     CHECK(PT_StartDiscovery(ctx) == PT_ERR_NO_ROOM, "no discovery listener");
     g_listen_port_fails = PT_UDP_MSG_PORT;
@@ -4741,6 +4878,8 @@ static void (*const g_tests[])(void) = {
     test_auto_mesh_fallback,
     test_disconnect_holds_mesh,
     test_refused_calls,
+    test_accessors,
+    test_mesh_sweep_skips,
 
     /* Wire protocol: TCP framing / reassembly */
     test_frame_single,
