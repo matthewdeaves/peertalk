@@ -6353,8 +6353,8 @@ static void test_no_peer_past_the_last(void)
     CHECK(strcmp(PT_LocalAddress(pub), "10.9.9.9") == 0,
           "not asked for our own address");
     CHECK(PT_GetPeerRank(pub, NULL) == 0, "not ranked");
-    PT_Broadcast(pub, MSG_TYPE, "x", 1);
-    CHECK(g_tcp_sends == 0, "not sent to");
+    CHECK(PT_Broadcast(pub, MSG_TYPE, "x", 1) == PT_OK && g_tcp_sends == 0,
+          "not sent to, and nobody to send to is no failure");
 
     forge_peer_past_the_last(ip_from_bytes(10, 9, 9, 200),
                              PT_PEER_DISCOVERED);
@@ -6392,6 +6392,8 @@ static void test_second_context(void)
         if (c->peers[0].tcp_recv_buf[i]) dirty++;
     }
     CHECK(dirty == 0, "no peer is set up past the last");
+    CHECK(c->message_types[0] == PT_RELIABLE &&
+          c->message_types[255] == PT_RELIABLE, "every type starts reliable");
 
     ops = *c->platform_ops;
     ops.udp_broadcast = mock_udp_broadcast;
@@ -6501,6 +6503,11 @@ static void test_link_table(void)
     g_links[0].state = PT_LINK_OPEN;
     g_links[1].state = PT_LINK_FREE;
     CHECK(pt_link_take(&pool) == -1, "nothing past the pool's end");
+    g_links[0].state = PT_LINK_FREE;
+    g_links[1].state = PT_LINK_PARTING;
+    g_links[1].parting.peer = p;
+    pt_link_close(&pool, 0, p, 0);
+    CHECK(g_links[1].state == PT_LINK_PARTING, "nor closed past it");
     reset_all_peers();
 }
 

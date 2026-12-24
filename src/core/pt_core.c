@@ -563,7 +563,7 @@ PT_Status PT_Init(PT_Context **out_ctx, const char *name)
     {
         int i;
         for (i = 0; i < 256; i++) {
-            ctx->message_types[i] = PT_RELIABLE;   /* mull-ignore: cxx_assign_const, it is 1 */
+            ctx->message_types[i] = PT_RELIABLE;
         }
     }
 
