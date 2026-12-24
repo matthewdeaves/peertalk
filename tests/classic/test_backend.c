@@ -3,6 +3,8 @@
  * driven through the public API against a fake transport.  Each test runs
  * in its own process: the backends keep static state.
  */
+#define _POSIX_C_SOURCE 200112L /* fork, waitpid, alarm */
+
 #include "pt_internal.h"
 #include "fake.h"
 #ifndef PT_PLATFORM_OT
@@ -11,6 +13,9 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <string.h>
 #include "clog.h"
 #include <sys/wait.h>
@@ -2388,6 +2393,37 @@ static const Test tests[] = {
 
 };
 
+static int run_test(size_t i)
+{
+    printf("[%s]\n", tests[i].name);
+    keep_log();
+    tests[i].fn();
+    CHECK(fake_bad_request == 0, "every request well formed");
+    CHECK(g_bad_moves == 0, "every link moved as core allows");
+    return g_fail ? 1 : 0;
+}
+
+/* Every test, each in its own process and stopping at the first that fails:
+   one run of the program that says whether the backend passes, which is
+   what mutation testing needs. */
+static int run_all(void)
+{
+    size_t i;
+
+    for (i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+        int status = 0;
+        pid_t child = fork();
+
+        if (child == 0) {
+            alarm(20);
+            _exit(run_test(i));
+        }
+        if (child < 0 || waitpid(child, &status, 0) != child || status != 0)
+            return 1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     size_t i;
@@ -2398,15 +2434,9 @@ int main(int argc, char **argv)
             printf("%s\n", tests[i].name);
         return 0;
     }
+    if (strcmp(argv[1], "all") == 0) return run_all();
     for (i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
-        if (strcmp(argv[1], tests[i].name) == 0) {
-            printf("[%s]\n", tests[i].name);
-            keep_log();
-            tests[i].fn();
-            CHECK(fake_bad_request == 0, "every request well formed");
-            CHECK(g_bad_moves == 0, "every link moved as core allows");
-            return g_fail ? 1 : 0;
-        }
+        if (strcmp(argv[1], tests[i].name) == 0) return run_test(i);
     }
     return 2;
 }

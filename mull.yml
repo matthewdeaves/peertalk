@@ -1,0 +1,9 @@
+# What `cmake --build b --target mutants` changes: see tools/mutants.cmake.
+# The core first (test_seam and the backends' test_backend run it), then the
+# POSIX backend (test_seam) and the classic ones (test_backend).
+mutators: [cxx_all, cxx_logical]
+includePaths: [src/]
+excludePaths: [tests/]
+# The classic backends' run takes a few seconds unoptimised; Mull's own
+# limit is shorter than that. A mutant that loops is cut off here.
+timeout: 20000

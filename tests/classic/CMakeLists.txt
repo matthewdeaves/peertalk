@@ -40,6 +40,13 @@ foreach(backend mactcp ot)
             -Wno-unused-parameter)
     endforeach()
 
+    # Under a test launcher (mutation testing, tools/mutants.cmake) the
+    # program is one test: it runs every case itself.
+    if(CMAKE_TEST_LAUNCHER)
+        add_test(NAME classic_${backend} COMMAND test_${backend} all)
+        continue()
+    endif()
+
     # One ctest test for each name the program lists, so it is asked when
     # ctest runs. No list (not built, or broken) is a failing test.
     file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${backend}-tests.cmake
