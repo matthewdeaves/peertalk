@@ -166,6 +166,12 @@ static void set_nosigpipe(int fd)
 #endif
 }
 
+static void close_fd(int *fd)
+{
+    if (*fd >= 0) close(*fd);
+    *fd = -1;
+}
+
 /* select() cannot watch fd >= FD_SETSIZE (FD_SET would overflow the set).
    Close such an fd and report failure so it is never handed to the loop. */
 static int fd_fits_select(int fd)
@@ -369,7 +375,7 @@ static PT_Status posix_init(PT_Context_Internal *ctx)
     g_posix.tcp_listen_fd = create_tcp_listener(PT_TCP_PORT);
     if (g_posix.tcp_listen_fd < 0) {
         log_port_failure("TCP", PT_TCP_PORT);
-        close(g_posix.discovery_fd);
+        close_fd(&g_posix.discovery_fd);
         return PT_ERR_INIT;
     }
 
@@ -379,8 +385,8 @@ static PT_Status posix_init(PT_Context_Internal *ctx)
     g_posix.udp_msg_fd = create_udp_socket(PT_UDP_MSG_PORT, 1);
     if (g_posix.udp_msg_fd < 0) {
         log_port_failure("UDP", PT_UDP_MSG_PORT);
-        close(g_posix.discovery_fd);
-        close(g_posix.tcp_listen_fd);
+        close_fd(&g_posix.discovery_fd);
+        close_fd(&g_posix.tcp_listen_fd);
         return PT_ERR_INIT;
     }
 
@@ -402,11 +408,8 @@ static PT_Status posix_init(PT_Context_Internal *ctx)
 
 static void closing_abort(PosixClosing *c)
 {
-    if (c->fd >= 0) {
-        close(c->fd);
-        pt_parting_release(&c->out);
-    }
-    c->fd = -1;
+    if (c->fd >= 0) pt_parting_release(&c->out);
+    close_fd(&c->fd);
 }
 
 /* Send what the socket takes.  0 if the link is broken. */
@@ -472,25 +475,14 @@ static void posix_shutdown(PT_Context_Internal *ctx)
 
     /* Close per-peer TCP connections */
     for (i = 0; i < ctx->max_peers; i++) {
-        if (ctx->peers[i].in_use &&
-            ctx->peers[i].platform_peer.tcp_fd >= 0) {
-            close(ctx->peers[i].platform_peer.tcp_fd);
-            ctx->peers[i].platform_peer.tcp_fd = -1;
+        if (ctx->peers[i].in_use) {
+            close_fd(&ctx->peers[i].platform_peer.tcp_fd);
         }
     }
 
-    if (g_posix.discovery_fd >= 0) {
-        close(g_posix.discovery_fd);
-        g_posix.discovery_fd = -1;
-    }
-    if (g_posix.tcp_listen_fd >= 0) {
-        close(g_posix.tcp_listen_fd);
-        g_posix.tcp_listen_fd = -1;
-    }
-    if (g_posix.udp_msg_fd >= 0) {
-        close(g_posix.udp_msg_fd);
-        g_posix.udp_msg_fd = -1;
-    }
+    close_fd(&g_posix.discovery_fd);
+    close_fd(&g_posix.tcp_listen_fd);
+    close_fd(&g_posix.udp_msg_fd);
 
     (void)ctx;
 }
@@ -711,25 +703,25 @@ static int watch_sockets(const PT_Context_Internal *ctx)
     return maxfd;
 }
 
-/* Discovery datagrams, a bounded number per poll. */
-static void drain_discovery(PT_Context_Internal *ctx)
+/* The datagrams waiting on one socket, a bounded number per poll. */
+static void drain_datagrams(PT_Context_Internal *ctx, int fd,
+                            void (*take)(PT_Context_Internal *, const void *,
+                                         size_t, unsigned long))
 {
     int i;
 
-    if (g_posix.discovery_fd < 0 ||
-        !FD_ISSET(g_posix.discovery_fd, &g_posix.ev_readfds)) return;
+    if (fd < 0 || !FD_ISSET(fd, &g_posix.ev_readfds)) return;
 
     for (i = 0; i < UDP_DRAIN_MAX; i++) {
-        unsigned char buf[PT_DISCOVERY_MAX + 16];
+        unsigned char buf[2048];
         struct sockaddr_in from;
         socklen_t fromlen = sizeof(from);
         ssize_t n;
 
-        n = recvfrom(g_posix.discovery_fd, buf, sizeof(buf), 0,
+        n = recvfrom(fd, buf, sizeof(buf), 0,
                      (struct sockaddr *)&from, &fromlen);
         if (n < 0) break;       /* 0 is an empty datagram */
-        pt_discovery_receive(ctx, buf, (size_t)n,
-                             from.sin_addr.s_addr);
+        take(ctx, buf, (size_t)n, from.sin_addr.s_addr);
     }
 }
 
@@ -770,28 +762,6 @@ static void accept_inbound(PT_Context_Internal *ctx)
     }
 }
 
-/* UDP message datagrams, a bounded number per poll. */
-static void drain_messages(PT_Context_Internal *ctx)
-{
-    int i;
-
-    if (g_posix.udp_msg_fd < 0 ||
-        !FD_ISSET(g_posix.udp_msg_fd, &g_posix.ev_readfds)) return;
-
-    for (i = 0; i < UDP_DRAIN_MAX; i++) {
-        unsigned char buf[2048];
-        struct sockaddr_in from;
-        socklen_t fromlen = sizeof(from);
-        ssize_t n;
-
-        n = recvfrom(g_posix.udp_msg_fd, buf, sizeof(buf), 0,
-                     (struct sockaddr *)&from, &fromlen);
-        if (n < 0) break;       /* 0 is an empty datagram */
-        pt_messaging_process_udp_data(ctx, buf, (size_t)n,
-                                      from.sin_addr.s_addr);
-    }
-}
-
 /* Build fd sets, run one non-blocking select(), and handle everything
    that is NOT a per-peer lifecycle transition inline: discovery and UDP
    datagrams (handed straight to core helpers, no duplicated state) and
@@ -819,9 +789,9 @@ static void posix_select_round(PT_Context_Internal *ctx)
         return;
     }
 
-    drain_discovery(ctx);
+    drain_datagrams(ctx, g_posix.discovery_fd, pt_discovery_receive);
     accept_inbound(ctx);
-    drain_messages(ctx);
+    drain_datagrams(ctx, g_posix.udp_msg_fd, pt_messaging_process_udp_data);
 }
 
 static long posix_tcp_read(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
