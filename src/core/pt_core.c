@@ -541,7 +541,8 @@ static int copy_name(char *dst, const char *name)
         CLOG_ERR("Name too long (%d bytes at most): %.40s", PT_NAME_MAX, name);
         return 0;
     }
-    strcpy(dst, name[0] != '\0' ? name : PT_DEFAULT_NAME);
+    if (name[0] == '\0') name = PT_DEFAULT_NAME;
+    memcpy(dst, name, strlen(name) + 1);
     return 1;
 }
 
@@ -563,7 +564,7 @@ PT_Status PT_Init(PT_Context **out_ctx, const char *name)
         return PT_ERR_INIT;
     }
 
-    strcpy(ctx->name, checked);
+    memcpy(ctx->name, checked, strlen(checked) + 1);
     pt_discovery_build_packet(ctx);
 
     /* Default all message types to PT_RELIABLE */
