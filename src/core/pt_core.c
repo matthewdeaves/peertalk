@@ -463,7 +463,9 @@ PT_Status PT_Init(PT_Context **out_ctx, const char *name)
     size_t namelen;
     PT_Status status;
 
-    if (!out_ctx || !name) return PT_ERR_INVALID_ARG;
+    if (!out_ctx) return PT_ERR_INVALID_ARG;
+    *out_ctx = NULL;
+    if (!name) return PT_ERR_INVALID_ARG;
 
     namelen = strlen(name);
     if (namelen > PT_NAME_MAX) return PT_ERR_INVALID_ARG;

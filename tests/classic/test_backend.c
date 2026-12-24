@@ -1370,7 +1370,7 @@ static void t_abort_keeps_pool(void)
 
 static void t_no_streams(void)
 {
-    PT_Context *c = NULL;
+    PT_Context *c = (PT_Context *)&fake_ticks;  /* must not survive */
     fake_fail_create = FIRST_POOL_CREATE;
     CHECK(PT_Init(&c, "me") != PT_OK && !c, "PT_Init fails");
     CHECK(fake_allocated == 0 && fake_open_handles() == 0, "nothing left over");

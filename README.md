@@ -47,7 +47,8 @@ for up to four players across four decades of Macs.
 #include "peertalk.h"
 
 PT_Context *ctx;
-PT_Init(&ctx, "MyApp");
+if (PT_Init(&ctx, "MyApp") != PT_OK)
+    return 1;                /* ctx is NULL; the log says why */
 
 PT_OnPeerDiscovered(ctx, on_discovered, NULL);
 PT_OnConnected(ctx, on_connected, NULL);
