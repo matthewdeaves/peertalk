@@ -4,7 +4,8 @@
  * Notifier sets volatile flags only; processing happens in poll.
  * Uses tilisten,tcp for concurrent accept handling.
  *
- * Targets PPC Macs with System 7.6.1+ / Mac OS 8/9.
+ * Built for PPC and 68040/68030 Macs with System 7.6.1 to 9, and for
+ * Carbon (CarbonLib, Mac OS 8.6 to 9).
  */
 
 #include "pt_internal.h"
@@ -169,7 +170,7 @@ static pascal void listener_notifier(void *context, OTEventCode code,
         OTAtomicSetBit((UInt8 *)&st->listener_flags, EVT_BIT_PASSCON);
     } else if (code == T_DISCONNECT) {
         /* A queued connection was aborted before we accepted it.
-         * Must track this so ot_poll can consume it via OTRcvDisconnect --
+         * Must track this so service_listener can take it (OTRcvDisconnect) --
          * OT won't deliver new T_LISTEN events while T_DISCONNECT is
          * pending on the listener (per XTI state machine rules). */
         OTAtomicSetBit((UInt8 *)&st->listener_flags, EVT_BIT_DISCONNECT);

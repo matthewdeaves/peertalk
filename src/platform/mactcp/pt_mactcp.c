@@ -4,7 +4,7 @@
  * Async parameter blocks + polling. ioCompletion=NULL on all PBs.
  * ASR sets volatile flags only; processing happens in poll.
  *
- * Targets 68k Macs with System 6.0.8 - 7.5.5.
+ * Built for 68k and PPC Macs with MacTCP, System 6.0.8 and later.
  */
 
 #include "pt_internal.h"

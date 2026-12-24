@@ -187,20 +187,17 @@ static void log_port_failure(const char *kind, unsigned short port)
              " (is another PeerTalk program running?)" : "");
 }
 
-static int create_udp_socket(unsigned short port, int broadcast)
+/* Bind a new socket to port on every address and make it non-blocking.
+   Returns fd, or -1 with it closed and errno saying why. */
+static int bind_socket(int fd, unsigned short port)
 {
-    int fd;
     int opt = 1;
     struct sockaddr_in addr;
 
-    fd = socket(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0) return -1;
     if (!fd_fits_select(fd)) return -1;
 
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
-    if (broadcast) {
-        setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &opt, sizeof(opt));
-    }
 
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
@@ -218,32 +215,20 @@ static int create_udp_socket(unsigned short port, int broadcast)
     return fd;
 }
 
+static int create_udp_socket(unsigned short port, int broadcast)
+{
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    int opt = 1;
+
+    if (fd >= 0 && broadcast) {
+        setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &opt, sizeof(opt));
+    }
+    return bind_socket(fd, port);
+}
+
 static int create_tcp_listener(unsigned short port)
 {
-    int fd;
-    int opt = 1;
-    struct sockaddr_in addr;
-
-    fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) return -1;
-    if (!fd_fits_select(fd)) return -1;
-
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
-
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(port);
-    addr.sin_addr.s_addr = htonl(INADDR_ANY);
-
-    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-        int err = errno;
-        close(fd);
-        errno = err;
-        return -1;
-    }
-
-    make_nonblocking(fd);
-    return fd;
+    return bind_socket(socket(AF_INET, SOCK_STREAM, 0), port);
 }
 
 /* Source address of the default route, or 0 if there is none.  Connecting
