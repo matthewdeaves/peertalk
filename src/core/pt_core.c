@@ -309,6 +309,56 @@ static int pt_clear_for_incoming(PT_Context_Internal *ctx,
     return clear;
 }
 
+/* Our own dial to a caller is still under way, and only one of the two
+   links may stay.  1 if it is ours that goes. */
+static int pt_dial_gives_way(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
+                             unsigned long peer_ip)
+{
+    if (pt_ip_cmp(pt_local_ip_for(ctx, peer_ip), peer_ip) >= 0) {
+        /* We should NOT initiate (higher IP, or the same: loopback) --
+           cancel outgoing, accept incoming */
+        CLOG_INFO("Tiebreaker: cancelling outgoing, accepting incoming");
+    } else if (PT_ELAPSED(ctx->current_time, peer->connect_start) >=
+               PT_DIAL_STUCK) {
+        /* On a LAN a dial this old is not getting through (their end
+           blocks it), and theirs has. */
+        CLOG_INFO("Our dial is stuck, accepting incoming");
+    } else {
+        /* We ARE the initiator (lower IP) -- reject incoming,
+           let our outgoing complete */
+        CLOG_INFO("Tiebreaker: rejecting incoming, keeping outgoing");
+        return 0;
+    }
+    pt_abort_dial(ctx, peer);
+    return 1;
+}
+
+/* A slot for a caller never heard of; NULL if every one is taken. */
+static PT_Peer_Internal *pt_new_caller(PT_Context_Internal *ctx,
+                                       unsigned long peer_ip)
+{
+    PT_Peer_Internal *peer = pt_alloc_peer(ctx);
+
+    if (!peer) {
+        /* No room. The transport was never adopted by a peer slot, so the
+           platform layer that accepted it owns the teardown -- POSIX's
+           accept path closes the fd when it finds no peer took it (T069
+           guard), MacTCP/OT tear down likewise.  Core must NOT close here:
+           a core-side POSIX close() would be a second close of the same fd
+           (double-close / fd-reuse hazard) and would reach across the
+           platform seam. */
+        if (pt_warn_due(ctx, &ctx->slots_warned)) {
+            pt_fire_error(ctx, NULL, PT_ERR_NO_ROOM,
+                          "No peer slots for incoming connection");
+        }
+        return NULL;
+    }
+    peer->ip_addr = peer_ip;
+    pt_format_ip(peer_ip, peer->addr_str);
+    ctx->peer_count++;
+    return peer;
+}
+
 PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
                                                 unsigned long peer_ip,
                                                 const PT_PlatformPeer *ppeer)
@@ -329,47 +379,11 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
         !pt_clear_for_incoming(ctx, peer, peer_ip)) return NULL;
 
     /* T021/T022: IP tiebreaker -- our outbound still in progress */
-    if (peer && peer->connect_start > 0) {
-        if (pt_ip_cmp(pt_local_ip_for(ctx, peer_ip), peer_ip) >= 0) {
-            /* We should NOT initiate (higher IP, or the same: loopback) --
-               cancel outgoing, accept incoming */
-            CLOG_INFO("Tiebreaker: cancelling outgoing, accepting incoming");
-            pt_abort_dial(ctx, peer);
-        } else if (PT_ELAPSED(ctx->current_time, peer->connect_start) >=
-                   PT_DIAL_STUCK) {
-            /* On a LAN a dial this old is not getting through (their end
-               blocks it), and theirs has. */
-            CLOG_INFO("Our dial is stuck, accepting incoming");
-            pt_abort_dial(ctx, peer);
-        } else {
-            /* We ARE the initiator (lower IP) -- reject incoming,
-               let our outgoing complete */
-            CLOG_INFO("Tiebreaker: rejecting incoming, keeping outgoing");
-            return NULL;
-        }
-    }
+    if (peer && peer->connect_start > 0 &&
+        !pt_dial_gives_way(ctx, peer, peer_ip)) return NULL;
 
-    if (!peer) {
-        /* Unknown peer connecting -- allocate new slot */
-        peer = pt_alloc_peer(ctx);
-        if (!peer) {
-            /* No room. The transport in *ppeer was never adopted by a
-               peer slot, so the platform layer that accepted it owns the
-               teardown -- POSIX's accept path closes the fd when it finds
-               no peer took it (T069 guard), MacTCP/OT tear down likewise.
-               Core must NOT close here: a core-side POSIX close() would be
-               a second close of the same fd (double-close / fd-reuse
-               hazard) and would reach across the platform seam. */
-            if (pt_warn_due(ctx, &ctx->slots_warned)) {
-                pt_fire_error(ctx, NULL, PT_ERR_NO_ROOM,
-                              "No peer slots for incoming connection");
-            }
-            return NULL;
-        }
-        peer->ip_addr = peer_ip;
-        pt_format_ip(peer_ip, peer->addr_str);
-        ctx->peer_count++;
-    }
+    if (!peer) peer = pt_new_caller(ctx, peer_ip);
+    if (!peer) return NULL;
 
     /* Accept the connection.  A slot without a link has empty buffers: a
        new one, or left so by pt_handle_peer_disconnect. */
@@ -1021,7 +1035,7 @@ static void pt_flush_peers(PT_Context_Internal *ctx)
            read: the peer may have said it was leaving */
         if (p->tx_failed) {
             pt_handle_peer_disconnect(ctx, p, PT_DISCONNECT_ERROR);
-        } else {
+        } else if (p->txq_len > 0) {
             pt_txq_flush(ctx, p);
         }
     }
@@ -1067,9 +1081,15 @@ void PT_Poll(PT_Context *pub_ctx)
        extracted so the core-logic unit tests can drive each directly with a
        hand-set ctx->current_time.  A partial message has no timeout of its
        own: it lives as long as the link does. */
-    pt_discovery_check_timeouts(ctx);
     pt_flush_peers(ctx);
-    pt_check_peer_timeouts(ctx);
+    /* Every timeout is in whole seconds, so nothing they would find changes
+       within one: looking again costs a 68000 more than the rest of an
+       idle poll. */
+    if (ctx->current_time != ctx->swept) {
+        ctx->swept = ctx->current_time;
+        pt_discovery_check_timeouts(ctx);
+        pt_check_peer_timeouts(ctx);
+    }
     pt_dial_held(ctx);
 
     /* Maintain the full mesh (no-op unless PT_EnableAutoMesh was called). */
@@ -1324,10 +1344,8 @@ int PT_GetPeerRank(const PT_Context *pub_ctx, const PT_Peer *pub_peer)
 /* Copy s to at, returning the end. */
 static char *put_text(char *at, const char *s)
 {
-    size_t n = strlen(s);
-
-    memcpy(at, s, n);
-    return at + n;
+    while (*s) *at++ = *s++;
+    return at;
 }
 
 /* "[name@address] " in out, which has room for the longest of both.

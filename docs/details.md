@@ -37,6 +37,37 @@ difference. At 20 datagrams a second that is a third of the machine, so put
 several things in one datagram and send slow peers fewer of them. Up to 16 can
 wait between two calls of `PT_Poll`; beyond that, or beyond 8 KB, they are lost.
 
+## What PeerTalk's own code costs on a 68000
+
+Counted on a simulated 68000 (GameKit's `tools/sim68k`: the manual's cycle
+counts, no wait states), the core compiled with Retro68 and `-O2`, logging
+compiled out, over a platform that does nothing. So these are PeerTalk's share
+only: MacTCP's (above) comes on top, and a Mac SE's screen steals up to a
+quarter more. Times are at 7.83 MHz.
+
+| With seven peers connected unless it says otherwise | Cycles | ms |
+|---|---:|---:|
+| `PT_Poll` with nothing to do, no peers | 2,270 | 0.29 |
+| `PT_Poll` with nothing to do, one peer | 2,378 | 0.30 |
+| `PT_Poll` with nothing to do | 3,026 | 0.39 |
+| `PT_Poll` that sends seven keep-alives (every 2 s when idle) | 33,622 | 4.3 |
+| `PT_Send`, fast, 32 bytes | 2,814 | 0.36 |
+| `PT_Send`, reliable, 32 bytes | 5,372 | 0.69 |
+| `PT_Broadcast`, fast, 32 bytes to seven | 20,006 | 2.6 |
+| a fast message in, 32 bytes, to the end of its callback | 2,148 | 0.27 |
+| `PT_Poll` with one reliable message of 32 bytes in | 5,254 | 0.67 |
+
+On the wire a 32-byte message is a 35-byte datagram or 36 bytes of the stream.
+An idle link costs 4 bytes each way every 2 s, and each machine also sends one
+announcement every 2 s. To count again after a change:
+
+```sh
+cmake -S tools/cost68k -B build-cost \
+  -DCMAKE_TOOLCHAIN_FILE=$T/m68k-apple-macos/cmake/retro68.toolchain.cmake \
+  -DCLOG_DIR=/path/to/clog -DSIM68K_DIR=/path/to/gamekit/tools/sim68k
+cmake --build build-cost --target cost
+```
+
 ## Upgrading to the release after 1.14.1
 
 It will be 2.0.0, because a call is gone, not because the network changed: the

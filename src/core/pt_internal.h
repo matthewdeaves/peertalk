@@ -309,6 +309,7 @@ typedef struct PT_Context_Internal {
 
     /* Time tracking */
     unsigned long current_time;        /* updated each PT_Poll */
+    unsigned long swept;               /* when the timeouts were last seen to */
     unsigned long version_warned;      /* last "wrong wire version" log */
     unsigned long announce_warned;     /* ... "announcement not sent" */
     unsigned long slots_warned;        /* ... "no peer slots" */
