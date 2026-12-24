@@ -27,8 +27,8 @@ for up to four players across four decades of Macs.
 - **No big transfers.** A message is at most 4096 bytes; split anything longer.
 - **No large crowds.** A classic Mac knows at most 7 other machines.
 - **One program per machine** can use it at a time.
-- **No matching of programs unless you ask.** Every PeerTalk program on the
-  network joins every other, unless each names itself with `PT_SetAppID`.
+- **No matching of programs unless you ask.** Name yours with `PT_SetAppID`, as
+  below, or every PeerTalk program on the network joins every other.
 
 ## Works on
 
@@ -46,11 +46,15 @@ for up to four players across four decades of Macs.
 ## A quick look
 
 ```c
-#include "peertalk.h"
+#include <clog.h>
+#include <peertalk.h>
 
 PT_Context *ctx;
-if (PT_Init(&ctx, "MyApp") != PT_OK)
-    return 1;                /* ctx is NULL; the log says why */
+
+clog_init("MyApp", CLOG_LVL_WARN);   /* first, so that a failure says why */
+if (PT_Init(&ctx, "Alice") != PT_OK) /* the name the others see */
+    return 1;
+PT_SetAppID(ctx, "my game 1");       /* meet only others running this */
 
 PT_OnPeerDiscovered(ctx, on_discovered, NULL);
 PT_OnConnected(ctx, on_connected, NULL);
@@ -65,6 +69,7 @@ while (running) {
 }
 
 PT_Shutdown(ctx);
+clog_shutdown();
 ```
 
 Two complete programs: [`examples/classic/`](examples/classic) is a classic Mac
@@ -76,7 +81,7 @@ cmake -B build && cmake --build build
 ./build/peertalk_chat alice      # and on another machine: bob
 ```
 
-Every function is explained in one header,
+Every function and every rule for calling it is in one header,
 [`include/peertalk.h`](include/peertalk.h).
 
 ## How it works
@@ -121,17 +126,10 @@ FetchContent_MakeAvailable(peertalk)
 target_link_libraries(myapp PRIVATE peertalk clog)
 ```
 
-## Three rules
-
-1. Call `PT_Poll` often. If your app goes quiet for 8 seconds, the others drop it.
-2. Don't call `PT_Poll` from inside a callback.
-3. On a Classic Mac, allocate the memory your app must have before `PT_Init`.
-   PeerTalk sizes itself from what is left.
-
 ## Read more
 
-- [PeerTalk in detail](docs/details.md): lost connections, memory use, how much
-  an old Mac can take, and what changes when you upgrade
+- [PeerTalk in detail](docs/details.md): memory use, how much an old Mac can
+  take, and what changes when you upgrade
 - [When machines do not see each other](docs/troubleshooting.md)
 - [Building it yourself](docs/building.md) and [testing](docs/testing.md)
 - [How it is designed](ARCHITECTURE.md)

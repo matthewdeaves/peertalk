@@ -78,8 +78,8 @@ still pull the `PT_<appname>` clog file directly.
 1.14.1 has carried whole network games between a real Mac SE (MacTCP), Performa
 6200 (PPC MacTCP) and Power Macintosh 6400 (Open Transport), all three in one
 match with the same result on each. The Open Transport build for 68k and a
-failed Open Transport accept have only been tested against the fake transport;
-PPC MacTCP changes since 1.14.0 too. The Carbon build has never run on a real
+failed Open Transport accept have only been tested against the fake transport.
+Nothing changed since 1.14.1 has run on a real Mac. The Carbon build has never run on a real
 Mac; its example has run on emulated Mac OS 9.2.2.
 
 Emulated Macs with 1.14, each talking to a Linux peer:

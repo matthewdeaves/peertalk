@@ -17,6 +17,9 @@
 #include <peertalk.h>
 
 #define MSG_CHAT 1
+/* Which program this is: PeerTalk joins only others that say the same. The
+   classic Mac example says it too, so the two meet. */
+#define APP_ID "pt example"
 
 static volatile sig_atomic_t quit_wanted = 0;
 
@@ -125,6 +128,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    PT_SetAppID(ctx, APP_ID);
     PT_RegisterMessage(ctx, MSG_CHAT, PT_RELIABLE);
     PT_OnConnected(ctx, on_connected, NULL);
     PT_OnDisconnected(ctx, on_disconnected, NULL);

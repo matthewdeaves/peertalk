@@ -124,14 +124,16 @@ typedef void (*PT_ErrorCallback)(
 /* The name is what other machines show: at most 31 bytes, copied; an empty
    one (here or in PT_SetName) is replaced with "peer". One context per
    application, one application using PeerTalk per machine. All memory is
-   taken here. A call that fails sets *ctx to NULL. PeerTalk logs through the
+   taken here: on a classic Mac allocate what your application must have
+   before this call, as PeerTalk sizes itself from what is left. A call that fails sets *ctx to NULL. PeerTalk logs through the
    logging library it is built with; initialise that first to see why a call
    failed (see docs/troubleshooting.md). */
 /* On MacTCP and Open Transport, call PT_Shutdown on every way out of the
    application once PT_Init has succeeded, ExitToShell included: streams and
    endpoints left open keep calling into memory that is gone. There is no
    exit handler to do it for you. PT_Shutdown tells the other machines this
-   one is leaving, fires no callbacks and frees ctx. */
+   one is leaving, fires no callbacks and frees ctx. The others report it as
+   PT_QUIT and drop whatever of yours they have not read yet. */
 PT_Status PT_Init(PT_Context **ctx, const char *name);
 void      PT_Shutdown(PT_Context *ctx);
 
@@ -153,8 +155,9 @@ void      PT_Shutdown(PT_Context *ctx);
 PT_Status PT_StartDiscovery(PT_Context *ctx);
 void      PT_StopDiscovery(PT_Context *ctx);
 
-/* Optional: say which program this is, so that other PeerTalk programs on
-   the network are left alone. Call it before PT_StartDiscovery. app_id is
+/* Say which program this is, so that other PeerTalk programs on the network
+   are left alone: the normal way, unless you must still meet builds that do
+   not. Call it before PT_StartDiscovery. app_id is
    copied, at most PT_APP_ID_MAX bytes; put your protocol version in it
    ("chess 2") if old and new builds should not meet. NULL or "" sets none,
    which is how things were before this call existed. PT_ERR_INVALID_ARG if
