@@ -4079,14 +4079,21 @@ static void far_read(int fd, FarEnd *f)
     }
 }
 
-static void pump(int fd, FarEnd *f)
+/* Stops at the end of the stream, or once `want` bytes are in: a link that
+   stays open would otherwise be waited on for all of WAIT_MS. */
+static void pump_for(int fd, FarEnd *f, size_t want)
 {
     unsigned long end = now_ms() + WAIT_MS;
-    while (!f->end && now_ms() < end) {
+    while (!f->end && f->total < want && now_ms() < end) {
         poll_posix_round();
         far_read(fd, f);
         wait_fd(fd, POLLIN, 1);
     }
+}
+
+static void pump(int fd, FarEnd *f)
+{
+    pump_for(fd, f, (size_t)-1);
 }
 
 static PT_Peer_Internal *connected_on(int fd)
@@ -4490,8 +4497,8 @@ static void replaced_link_then_second_peer(void)
     memset(&f, 0, sizeof(f));
     memset(&g, 0, sizeof(g));
     wait_fd(again, POLLIN, WAIT_MS);
-    pump(again, &f);
-    pump(other, &g);
+    pump_for(again, &f, 4 + 3);
+    far_read(other, &g);
     CHECK(f.total >= 3 && g.total == 0, "it reaches the first peer only");
     close(other);
     close(again);
@@ -4573,7 +4580,7 @@ static void gone_and_back(int we_dialled)
     PT_Poll((PT_Context *)g_ctx);
     memset(&f, 0, sizeof(f));
     wait_fd(again, POLLIN, WAIT_MS);
-    pump(again, &f);
+    pump_for(again, &f, 4 + 2);
     CHECK(f.total >= 2 && !f.end, "to them");
     close(again);
 }
