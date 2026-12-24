@@ -5113,6 +5113,80 @@ static void test_posix_dial_refused_at_once(void)
     reset_all_peers();
 }
 
+/* The largest and smallest of everything is taken, one more is not. */
+static void test_exact_limits(void)
+{
+    static unsigned char big[PT_UDP_MTU_SAFE + 1];
+    static const unsigned char EMPTY[3] = { 0x00, 0x00, MSG_TYPE };
+    static const unsigned char FRAME[8] = {
+        0x00, 0x04, MSG_TYPE, 0x00, 'A', 'B', 'C', 'D' };
+    static const unsigned char PAST[12] = {    /* chunk 1 of 1 */
+        0x00, 0x04, MSG_TYPE, PT_CHUNK_FLAG, 0x00, 0x01, 0x00, 0x01,
+        'A', 'B', 'C', 'D' };
+    static const char LONGEST[] = "abcdefghijklmnopqrstuvwxyz12345";
+    PT_Context *pub = (PT_Context *)g_ctx;
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Peer_Internal *p;
+    unsigned char pkt[PT_DISCOVERY_MAX];
+    char text[300];
+    size_t len, size;
+
+    printf("[exact_limits]\n");
+    reset_all_peers();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    p->ip_addr = 0x0A000005UL;
+    reset_recorders();
+    g_ctx->message_types[MSG_TYPE] = PT_RELIABLE;
+    CHECK(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, NULL, 0) == PT_OK,
+          "no data and no length is a message");
+
+    g_ctx->message_types[MSG_TYPE] = PT_FAST;
+    CHECK(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, big, PT_UDP_MTU_SAFE) == PT_OK
+          && PT_Broadcast(pub, MSG_TYPE, big, PT_UDP_MTU_SAFE) == PT_OK,
+          "the largest fast message goes");
+    CHECK(PT_Broadcast(pub, MSG_TYPE, big, PT_UDP_MTU_SAFE + 1) ==
+          PT_ERR_NO_ROOM, "one byte more does not");
+    g_ctx->message_types[MSG_TYPE] = PT_RELIABLE;
+
+    reset_recorders();
+    pt_messaging_process_udp_data(g_ctx, EMPTY, sizeof(EMPTY), p->ip_addr);
+    CHECK(g_messages == 1 && g_last_msg_len == 0, "an empty datagram message");
+
+    size = p->tcp_recv_size;
+    p->tcp_recv_size = sizeof(FRAME);
+    reset_recorders();
+    feed_bytes(p, FRAME, sizeof(FRAME));
+    CHECK(g_messages == 1 && g_errors == 0,
+          "a frame that just fits the buffer");
+    p->tcp_recv_size = size;
+
+    reset_recorders();
+    feed_bytes(p, PAST, sizeof(PAST));
+    CHECK(g_messages == 0, "a chunk past its total is not taken");
+
+    reset_all_peers();
+    len = build_discovery(pkt, PT_WIRE_VERSION,
+                          PT_DISCOVERY_FLAG_ANNOUNCE, LONGEST);
+    heard(pkt, len, 0x0A000009UL);
+    p = pt_find_peer_by_ip(g_ctx, 0x0A000009UL);
+    CHECK(p && strcmp(p->name, LONGEST) == 0, "a name of 31 bytes, whole");
+
+    memset(text, 'x', sizeof(text));
+    g_ctx->debug_port = 7356;
+    strcpy(g_ctx->debug_prefix, "[t] ");
+    g_ctx->debug_prefix_len = 4;
+    reset_recorders();
+    PT_DebugSend(pub, text, sizeof(text));
+    CHECK(g_udp_last_len == 255 && g_udp_last[3] == ' ' &&
+          g_udp_last[4] == 'x' && g_udp_last[253] == 'x' &&
+          g_udp_last[254] == '\n', "a long debug line is cut to fit");
+    g_ctx->debug_port = 0;
+    g_ctx->debug_prefix_len = 0;
+
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
 /* PT_Send refuses a length with no data on a live link. */
 static void test_send_null_data(void)
 {
@@ -5580,6 +5654,7 @@ static void (*const g_tests[])(void) = {
     test_peer_timeouts,
     test_udp_keeps_link,
     test_send_null_data,
+    test_exact_limits,
     test_posix_reset_link,
     test_start_discovery_rules,
 
