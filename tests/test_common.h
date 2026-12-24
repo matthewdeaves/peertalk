@@ -94,6 +94,13 @@ static void test_emit_log(int is_warn, const char *fmt, ...)
 #define TEST_LOG(fmt, ...)  test_emit_log(0, fmt, ##__VA_ARGS__)
 #define TEST_WARN(fmt, ...) test_emit_log(1, fmt, ##__VA_ARGS__)
 
+/* A check that failed.  Every verdict requires none: a test must not print
+   PASS after one of these. */
+static int g_test_failures = 0;
+#define TEST_FAIL(fmt, ...) \
+    do { g_test_failures++; \
+         TEST_WARN("*** FAIL: " fmt " ***", ##__VA_ARGS__); } while (0)
+
 /* Enable the UDP debug-broadcast log sink.  Call once, right after
    PT_Init, so subsequent TEST_LOG/TEST_WARN lines also stream to the
    host on port 7356.  Harmless if nobody is listening. */

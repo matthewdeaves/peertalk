@@ -69,7 +69,7 @@ static void send_move(PT_Peer *peer)
              move.to_row, move.to_col);
 
     if (PT_Send(g_ctx, peer, MSG_MOVE, &move, sizeof(move)) != PT_OK) {
-        TEST_WARN("Failed to send move %d", move.move_num);
+        TEST_FAIL("could not send move %d", g_moves_sent + 1);
     }
     g_moves_sent++;
     g_my_turn = 0;
@@ -108,7 +108,7 @@ static void on_move(PT_Peer *peer, const void *data,
     (void)user;
 
     if (len < sizeof(MoveMsg)) {
-        TEST_WARN("Invalid move size: %lu", (unsigned long)len);
+        TEST_FAIL("invalid move size: %lu", (unsigned long)len);
         return;
     }
 
@@ -289,7 +289,8 @@ int main(int argc, char **argv)
                                        : g_broadcast_received;
         passed = (g_moves_sent == TOTAL_TURNS &&
                   g_moves_received == TOTAL_TURNS &&
-                  g_order_valid && g_payload_valid && broadcast_ok);
+                  g_order_valid && g_payload_valid && broadcast_ok &&
+                  g_test_failures == 0);
     }
 
     if (passed) {

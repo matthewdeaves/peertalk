@@ -87,11 +87,11 @@ static void on_connected(PT_Peer *peer, void *data)
         char big[1500];
         memset(big, 0, sizeof(big));
         if (PT_Send(g_ctx, peer, MSG_POSITION, big, sizeof(big))
-                == PT_ERR_SEND_FAILED) {
+                == PT_ERR_NO_ROOM) {
             TEST_LOG("Oversized UDP correctly rejected");
             g_oversize_rejected = 1;
         } else {
-            TEST_WARN("FAIL: oversized not rejected");
+            TEST_FAIL("oversized not rejected");
         }
     }
 
@@ -304,7 +304,7 @@ int main(int argc, char **argv)
     }
 
     /* T121: bidirectional — both sides must send AND receive */
-    passed = g_oversize_rejected && g_payload_valid &&
+    passed = g_test_failures == 0 && g_oversize_rejected && g_payload_valid &&
              (g_sent > 0) && (g_received >= 10);
 
     if (passed) {

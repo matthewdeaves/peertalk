@@ -269,5 +269,5 @@ int main(int argc, char **argv)
 
     PT_Shutdown(g_ctx);
     test_shutdown_logging();
-    return (dead > 0) ? 1 : 0;
+    return (dead > 0 || g_connects == 0) ? 1 : 0;
 }

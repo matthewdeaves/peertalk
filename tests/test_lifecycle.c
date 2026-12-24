@@ -6,7 +6,8 @@
  * Both sides auto-connect on discovery. After connecting, wait 5s,
  * disconnect. After first disconnect, reconnect. After 2nd disconnect, done.
  *
- * PASS criteria: connect_count >= 2 AND disconnect_count >= 2
+ * PASS criteria: connect_count >= 2, disconnect_count >= 2, then the other
+ * peer reported lost, and no failed check.
  */
 
 #include "test_common.h"
@@ -44,7 +45,7 @@ static void on_discovered(PT_Peer *peer, void *data)
     TEST_LOG("[DISCOVERED] %s@%s", PT_PeerName(peer), addr);
 
     if (!addr[0] || !has_dot(addr)) {
-        TEST_LOG("*** FAIL: PT_PeerAddress empty or invalid for discovered peer ***");
+        TEST_FAIL("PT_PeerAddress empty or invalid for discovered peer");
     }
 
     if (test_should_connect(peer)) {
@@ -73,7 +74,7 @@ static void on_connected(PT_Peer *peer, void *data)
              test_state_str(PT_GetPeerState(peer)));
 
     if (!addr[0] || !has_dot(addr)) {
-        TEST_LOG("*** FAIL: PT_PeerAddress empty or invalid for connected peer ***");
+        TEST_FAIL("PT_PeerAddress empty or invalid for connected peer");
     }
 }
 
@@ -204,15 +205,17 @@ int main(int argc, char **argv)
     TEST_LOG("Connects: %d, Disconnects: %d",
              g_connect_count, g_disconnect_count);
 
-    passed = (g_connect_count >= 2) && (g_disconnect_count >= 2);
+    passed = (g_connect_count >= 2) && (g_disconnect_count >= 2) &&
+             g_peers_lost > 0 && g_test_failures == 0;
 
     if (passed) {
         TEST_LOG("*** PASS ***");
     } else if (!g_ever_connected) {
         TEST_LOG("*** FAIL: no peer connected ***");
     } else {
-        TEST_LOG("*** FAIL: conn=%d disc=%d ***",
-                 g_connect_count, g_disconnect_count);
+        TEST_LOG("*** FAIL: conn=%d disc=%d lost=%d failed=%d ***",
+                 g_connect_count, g_disconnect_count, g_peers_lost,
+                 g_test_failures);
     }
 
     PT_Shutdown(g_ctx);
