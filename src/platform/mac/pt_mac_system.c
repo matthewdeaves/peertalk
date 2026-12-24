@@ -106,12 +106,20 @@ void pt_sys_free(void *p)
     DisposePtr((Ptr)p);
 }
 
+/* The tick count, ~60 Hz since boot.  Read in place where that is allowed: a
+   trap costs a 68000 more than the rest of pt_platform_time. */
+#if TARGET_API_MAC_CARBON
+#define PT_TICKS() ((unsigned long)TickCount())
+#else
+#define PT_TICKS() ((unsigned long)LMGetTicks())
+#endif
+
 /* TickCount() is ~60 Hz since boot.  Every PT_Poll asks, and a long divide
    is dear on a 68000: divide only when the second has changed. */
 unsigned long pt_platform_time(void)
 {
     static unsigned long from = 0, seconds = 1;
-    unsigned long t = (unsigned long)LMGetTicks();
+    unsigned long t = PT_TICKS();
 
     if (t - from >= 60) {
         seconds = t / 60 + 1;
@@ -123,7 +131,7 @@ unsigned long pt_platform_time(void)
 /* Ticks of 1/60 s: 1000 / 60 is 16 and 2/3, without overflow for a year. */
 unsigned long pt_platform_ms(void)
 {
-    unsigned long t = (unsigned long)LMGetTicks();
+    unsigned long t = PT_TICKS();
 
     return (t << 4) + (t << 1) / 3;
 }
