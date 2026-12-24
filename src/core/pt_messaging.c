@@ -76,7 +76,7 @@ static void txq_put(PT_Peer_Internal *peer, const void *data, size_t len)
     size_t run;
 
     if (len == 0) return;
-    if (tail >= peer->txq_size) tail -= peer->txq_size;
+    if (tail >= peer->txq_size) tail -= peer->txq_size;   /* mull-ignore: cxx_ge_to_gt, at the end the first copy is empty */
     run = pt_at_most(len, peer->txq_size - tail);
     memcpy(peer->txq + tail, data, run);
     memcpy(peer->txq, (const unsigned char *)data + run, len - run);

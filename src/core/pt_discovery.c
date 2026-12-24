@@ -133,21 +133,26 @@ static int parse_discovery(const unsigned char *pkt, size_t len,
     return *name != NULL;
 }
 
-int pt_discovery_is_other_app(const PT_Context_Internal *ctx, unsigned long ip)
+/* Where ip is on the list of other programs, which holds each once; -1 if
+   it is not there. */
+static int other_app_at(const PT_Context_Internal *ctx, unsigned long ip)
 {
     int i;
     for (i = 0; i < PT_OTHER_APPS; i++) {
-        if (ctx->other_app[i] == ip) return 1;
+        if (ctx->other_app[i] == ip) return i;
     }
-    return 0;
+    return -1;
+}
+
+int pt_discovery_is_other_app(const PT_Context_Internal *ctx, unsigned long ip)
+{
+    return other_app_at(ctx, ip) >= 0;
 }
 
 static void forget_other_app(PT_Context_Internal *ctx, unsigned long ip)
 {
-    int i;
-    for (i = 0; i < PT_OTHER_APPS; i++) {
-        if (ctx->other_app[i] == ip) ctx->other_app[i] = 0;
-    }
+    int i = other_app_at(ctx, ip);
+    if (i >= 0) ctx->other_app[i] = 0;   /* mull-ignore: cxx_assign_const, 1 is no address either */
 }
 
 /* Say why a peer is invisible, but not for each of its announcements. */
@@ -157,7 +162,7 @@ static void warn_wire_version(PT_Context_Internal *ctx, unsigned char version,
     char addr[16];
 
     if (!pt_warn_due(ctx, &ctx->version_warned)) return;
-    pt_format_ip(source_ip, addr);   /* mull-ignore: cxx_remove_void_call (for the log) */
+    pt_format_ip(source_ip, addr);   /* mull-ignore: cxx_remove_void_call, for the log */
     CLOG_WARN("Ignoring %s: its wire version is %d, ours is %d; "
               "build every peer with the same PeerTalk release",
               addr, (int)version, PT_WIRE_VERSION);
@@ -214,7 +219,7 @@ static void log_other_app(PT_Context_Internal *ctx, const char *app,
     if (ctx->other_app[ctx->other_next] != 0 &&
         /* how often a line is logged, nothing else */
         !pt_warn_due(ctx, &ctx->app_warned)) return;   /* mull-ignore: cxx_replace_scalar_call */
-    pt_format_ip(source_ip, addr);   /* mull-ignore: cxx_remove_void_call (for the log) */
+    pt_format_ip(source_ip, addr);   /* mull-ignore: cxx_remove_void_call, for the log */
     CLOG_INFO("Ignoring %s: it runs another program (its identity is \"%s\", "
               "ours is \"%s\"; see PT_SetAppID)", addr, app, ctx->app_id);
 }

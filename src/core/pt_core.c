@@ -249,7 +249,7 @@ static void pt_read_old_link(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
            guard++ < PT_MAX_EVENTS_PER_POLL) {
         long n = ctx->platform_ops->tcp_read(ctx, peer);
         if (n == 0) break;
-        if (n < 0) {
+        if (n < 0) {   /* mull-ignore: cxx_lt_to_le, 0 has just left */
             pt_drain_disconnect(ctx, peer);
             break;
         }
@@ -563,7 +563,7 @@ PT_Status PT_Init(PT_Context **out_ctx, const char *name)
     {
         int i;
         for (i = 0; i < 256; i++) {
-            ctx->message_types[i] = PT_RELIABLE;
+            ctx->message_types[i] = PT_RELIABLE;   /* mull-ignore: cxx_assign_const, it is 1 */
         }
     }
 
@@ -583,7 +583,7 @@ PT_Status PT_Init(PT_Context **out_ctx, const char *name)
         return status;
     }
 
-    pt_platform_log_info();   /* mull-ignore: cxx_remove_void_call (a log line) */
+    pt_platform_log_info();   /* mull-ignore: cxx_remove_void_call, a log line */
     CLOG_INFO("PeerTalk initialized: name='%s', max_peers=%d",
               ctx->name, ctx->max_peers);
 
@@ -903,7 +903,7 @@ void pt_check_peer_timeouts(PT_Context_Internal *ctx)
 
         /* A dial made since this poll began is ahead of current_time, and
            rightly; only one ahead of the clock itself is stale. */
-        if (ctx->peers[i].connect_start > ctx->current_time &&
+        if (ctx->peers[i].connect_start > ctx->current_time &&   /* mull-ignore: cxx_gt_to_ge, clamping now gives now */
             ctx->peers[i].connect_start > pt_platform_time()) {
             ctx->peers[i].connect_start =
                 pt_clamp_stamp(ctx->peers[i].connect_start, ctx->current_time);
@@ -1281,7 +1281,7 @@ void PT_EnableAutoMesh(PT_Context *pub_ctx, int enable)
         for (i = 0; i < ctx->max_peers; i++) ctx->peers[i].held = 0;
     }
     /* Dial ASAP on the next poll rather than after a full retry interval. */
-    ctx->mesh_dial_timer = 0;   /* mull-ignore: cxx_assign_const (as above) */
+    ctx->mesh_dial_timer = 0;   /* mull-ignore: cxx_assign_const, as above */
     CLOG_INFO("Auto-mesh %s", enable ? "enabled" : "disabled");
 }
 

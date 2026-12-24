@@ -5873,6 +5873,17 @@ static void test_old_link_is_read(void)
     CHECK(incoming_from(p->ip_addr, &call) == NULL, "a second call refused");
     CHECK(g_read_calls == PT_MAX_EVENTS_PER_POLL, "reading is bounded");
 
+    reset_all_peers();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    p->ip_addr = ip_from_bytes(10, 0, 0, 2);
+    p->inbound = 1;
+    p->last_tcp_activity = g_ctx->current_time;
+    g_ctx->peer_count = 1;
+    g_read_calls = 0;
+    g_reads[0] = -1;
+    CHECK(incoming_from(p->ip_addr, &call) != NULL,
+          "a link found ended gives way to the new call");
+
     g_ctx->platform_ops = saved;
     reset_all_peers();
 }
@@ -6309,6 +6320,190 @@ static void test_heard_again_after_a_drop(void)
     reset_all_peers();
 }
 
+/* The place after the last peer is the first peer's receive buffer: what
+   the network wrote there is never read as a peer. */
+static PT_Peer_Internal *forge_peer_past_the_last(unsigned long ip,
+                                                  PT_PeerState state)
+{
+    PT_Peer_Internal *past = &g_ctx->peers[g_ctx->max_peers];
+
+    memset(past, 0, sizeof(*past));
+    past->in_use = 1;
+    past->state = state;
+    past->ip_addr = ip;
+    past->platform_peer.tcp_fd = -1;
+    return past;
+}
+
+static void test_no_peer_past_the_last(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Context *pub = (PT_Context *)g_ctx;
+    int own = g_ctx->own_count;
+    unsigned long own_ip = g_ctx->own_ip[0], own_mask = g_ctx->own_mask[0];
+
+    printf("[no_peer_past_the_last]\n");
+    reset_all_peers();
+    reset_recorders();
+    g_ctx->own_count = 1;
+    g_ctx->own_ip[0] = ip_from_bytes(10, 1, 1, 5);
+    g_ctx->own_mask[0] = ip_from_bytes(255, 255, 255, 0);
+    g_ctx->local_ip = ip_from_bytes(10, 9, 9, 9);
+    forge_peer_past_the_last(ip_from_bytes(10, 1, 1, 1), PT_PEER_CONNECTED);
+    CHECK(strcmp(PT_LocalAddress(pub), "10.9.9.9") == 0,
+          "not asked for our own address");
+    CHECK(PT_GetPeerRank(pub, NULL) == 0, "not ranked");
+    PT_Broadcast(pub, MSG_TYPE, "x", 1);
+    CHECK(g_tcp_sends == 0, "not sent to");
+
+    forge_peer_past_the_last(ip_from_bytes(10, 9, 9, 200),
+                             PT_PEER_DISCOVERED);
+    PT_EnableAutoMesh(pub, 1);
+    g_ctx->mesh_dial_timer = 0;
+    g_ctx->current_time += 100000;
+    PT_Poll(pub);
+    CHECK(g_connect_calls == 0, "not dialled");
+    PT_EnableAutoMesh(pub, 0);
+
+    memset(&g_ctx->peers[g_ctx->max_peers], 0, sizeof(g_ctx->peers[0]));
+    g_ctx->own_count = own;
+    g_ctx->own_ip[0] = own_ip;
+    g_ctx->own_mask[0] = own_mask;
+    g_ctx->platform_ops = saved;
+}
+
+/* A second context: its memory as given, its name in the next announcement,
+   and on the way out only what is connected is closed. */
+static void test_second_context(void)
+{
+    static PT_PlatformOps ops;
+    PT_Context_Internal *c;
+    PT_Context *pub;
+    size_t i, dirty = 0;
+    int k;
+
+    printf("[second_context]\n");
+    if (PT_Init(&pub, "second") != PT_OK) {
+        CHECK(0, "second context");
+        return;
+    }
+    c = (PT_Context_Internal *)pub;
+    for (i = 0; i < c->peers[0].tcp_recv_size; i++) {
+        if (c->peers[0].tcp_recv_buf[i]) dirty++;
+    }
+    CHECK(dirty == 0, "no peer is set up past the last");
+
+    ops = *c->platform_ops;
+    ops.udp_broadcast = mock_udp_broadcast;
+    ops.tcp_disconnect = counting_disconnect;
+    c->platform_ops = &ops;
+    PT_SetAppID(pub, "g2");
+    pt_discovery_broadcast(c);
+    CHECK(memcmp(g_udp_last + PT_DISCOVERY_HEADER, "\0g2", 4) == 0,
+          "a new identity is announced");
+
+    for (k = 0; k < 3; k++) {
+        c->peers[k].in_use = 1;
+        c->peers[k].state = PT_PEER_CONNECTED;
+    }
+    c->peers[1].state = PT_PEER_DISCOVERED;
+    g_ctx = c;
+    forge_peer_past_the_last(0, PT_PEER_CONNECTED);
+    g_disconnect_calls = 0;
+    PT_Shutdown(pub);
+    CHECK(g_disconnect_calls == 2, "the two connected are closed, no more");
+}
+
+/* The queue and the receive buffer, to the byte. */
+static void test_queue_edges(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Context *pub = (PT_Context *)g_ctx;
+    PT_Peer_Internal *p = connected_mock();
+    PT_Peer *to = (PT_Peer *)p;
+    size_t was_send = p->tcp_send_size, was_q = p->txq_size;
+    size_t was_recv = p->tcp_recv_size;
+    int sends;
+
+    printf("[queue_edges]\n");
+    p->txq_size = 24;
+    g_tcp_window = 0;
+    PT_Send(pub, to, MSG_TYPE, counted(9), 9);      /* 13 held, 11 free */
+    CHECK(PT_Send(pub, to, MSG_TYPE, counted(8), 8) == PT_ERR_SEND_FAILED &&
+          p->txq_len == 13, "no room for the header");
+
+    p = connected_mock();
+    g_tcp_window = 0;
+    PT_Send(pub, to, MSG_TYPE, counted(8), 8);      /* 12 held, 12 free */
+    sends = g_tcp_sends;
+    CHECK(PT_Send(pub, to, MSG_TYPE, counted(8), 8) == PT_OK &&
+          g_tcp_sends == sends + 1, "what fits is queued, then pushed once");
+
+    p = connected_mock();
+    p->tcp_send_size = 12;
+    p->txq_size = 12;
+    g_tcp_window = 0;
+    CHECK(PT_Send(pub, to, MSG_TYPE, counted(8), 8) == PT_OK &&
+          p->txq_len == 12, "one frame, one short header");
+    p = connected_mock();
+    p->txq_size = 35;                /* three chunks of 4 need 36 */
+    CHECK(PT_Send(pub, to, MSG_TYPE, counted(12), 12) == PT_ERR_SEND_FAILED &&
+          p->txq_len == 0 && !p->tx_failed, "every chunk has its header");
+    p->tcp_send_size = was_send;
+    p->txq_size = was_q;
+
+    p = connected_mock();
+    p->tcp_recv_size = 16;
+    feed_bytes(p, (const unsigned char *)"\0\10\12\1\0\0\0\1abcdefgh", 16);
+    CHECK(g_messages == 1 && p->state == PT_PEER_CONNECTED,
+          "a chunk that fills the buffer");
+    p->tcp_recv_size = was_recv;
+
+    g_wire_on = 0;
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+static PT_Link g_links[2];          /* the second is past the pool's end */
+
+static PT_Link *link_at(int i) { return &g_links[i]; }
+static void link_abort(int i) { pt_link_to(&g_links[i], PT_LINK_FREE); }
+
+/* Who owns a link lasts only while it is being made or is open, a move not
+   in the table is logged, and a pool ends where it says. */
+static void test_link_table(void)
+{
+    static const int KEEPS[] = {
+        PT_LINK_DIALING, PT_LINK_ACCEPTING, PT_LINK_OPEN };
+    static const int DROPS[] = {
+        PT_LINK_FREE, PT_LINK_BROKEN, PT_LINK_LISTENING };
+    static const PT_LinkPool pool = { 1, link_at, link_abort, NULL };
+    PT_Peer_Internal *p = fresh_peer(PT_PEER_CONNECTED);
+    PT_Link link;
+    size_t i;
+
+    printf("[link_table]\n");
+    memset(&link, 0, sizeof(link));
+    g_log_want = "Bad link move";
+    g_log_hits = 0;
+    clog_set_network_sink(count_log, NULL);
+    for (i = 0; i < 3; i++) {
+        link.state = PT_LINK_FREE;
+        link.owner = p;
+        pt_link_to(&link, KEEPS[i]);
+        CHECK(link.owner == p, "owner kept");
+        pt_link_to(&link, DROPS[i]);
+        CHECK(link.owner == NULL, "owner let go");
+    }
+    CHECK(g_log_hits == 2, "two of those moves are not in the table");
+    clog_set_network_sink(NULL, NULL);
+
+    g_links[0].state = PT_LINK_OPEN;
+    g_links[1].state = PT_LINK_FREE;
+    CHECK(pt_link_take(&pool) == -1, "nothing past the pool's end");
+    reset_all_peers();
+}
+
 static void (*const g_tests[])(void) = {
     test_announces_own_name,
     test_callback_user_data,
@@ -6472,6 +6667,9 @@ static void (*const g_tests[])(void) = {
     test_fast_header,
     test_stray_chunk_ignored,
     test_heard_again_after_a_drop,
+    test_no_peer_past_the_last,
+    test_queue_edges,
+    test_link_table,
 };
 
 int main(void)
@@ -6510,6 +6708,7 @@ int main(void)
     }
     test_shutdown_log_sink(pub);
     test_shutdown_and_rename();
+    test_second_context();
     test_shutdown_inside_callback(0);
     test_shutdown_inside_callback(1);
     test_posix_failed_init();
