@@ -1643,6 +1643,106 @@ static void feed_bytes(PT_Peer_Internal *p, const unsigned char *b, size_t n)
     pt_messaging_process_tcp_data(g_ctx, p);
 }
 
+/* A chunk may arrive a few bytes at a time, and a frame the receive buffer
+   cannot hold ends the link rather than stalling it. */
+static void test_frame_bounds(void)
+{
+    static const unsigned char CHUNK[12] = {
+        0x00, 0x04, MSG_TYPE, PT_CHUNK_FLAG, 0x00, 0x00, 0x00, 0x01,
+        'A', 'B', 'C', 'D' };
+    static const unsigned char HUGE_FRAME[4] = { 0x00, 0x64, MSG_TYPE, 0 };
+    static const unsigned char HUGE_CHUNK[8] = {
+        0x00, 0x64, MSG_TYPE, PT_CHUNK_FLAG, 0x00, 0x00, 0x00, 0x01 };
+    PT_Peer_Internal *p = fresh_peer(PT_PEER_CONNECTED);
+    size_t i, size;
+
+    printf("[frame_bounds]\n");
+    reset_recorders();
+    p->tcp_recv_len = 0;
+    memset(p->tcp_recv_buf + 4, 0xFF, 8);  /* what a hasty parser would read */
+    for (i = 0; i + 1 < sizeof(CHUNK); i++) {
+        feed_bytes(p, CHUNK + i, 1);
+    }
+    CHECK(g_messages == 0 && p->tcp_recv_len == sizeof(CHUNK) - 1,
+          "part of a chunk is kept, not read");
+    feed_bytes(p, CHUNK + i, 1);
+    CHECK(g_messages == 1 && g_errors == 0 && p->tcp_recv_len == 0,
+          "delivered when complete");
+
+    size = p->tcp_recv_size;
+    p->tcp_recv_size = 64;          /* smaller than the 100 bytes declared */
+    feed_bytes(p, HUGE_FRAME, sizeof(HUGE_FRAME));
+    CHECK(p->state == PT_PEER_DISCONNECTED && g_errors == 1,
+          "a frame too large ends the link");
+    p = fresh_peer(PT_PEER_CONNECTED);
+    reset_recorders();
+    feed_bytes(p, HUGE_CHUNK, sizeof(HUGE_CHUNK));
+    CHECK(p->state == PT_PEER_DISCONNECTED && g_errors == 1,
+          "a chunk too large too");
+    p->tcp_recv_size = size;
+    reset_all_peers();
+}
+
+/* What a send is refused for, and a queue that a peer has stopped reading. */
+static void test_send_refused(void)
+{
+    static unsigned char big[PT_MAX_MESSAGE_SIZE];
+    PT_Context *pub = (PT_Context *)g_ctx;
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Peer_Internal *p;
+    PT_Status st = PT_OK;
+    size_t queued;
+    int i;
+
+    printf("[send_refused]\n");
+    reset_all_peers();
+    g_ctx->message_types[MSG_TYPE] = PT_RELIABLE;
+    p = fresh_peer(PT_PEER_DISCOVERED);
+    reset_recorders();
+    CHECK(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, "x", 1) ==
+          PT_ERR_NOT_CONNECTED && g_tcp_sends == 0 && p->txq_len == 0,
+          "nothing is sent without a link");
+    CHECK(PT_Send(pub, NULL, MSG_TYPE, "x", 1) == PT_ERR_INVALID_ARG &&
+          PT_Send(NULL, (PT_Peer *)p, MSG_TYPE, "x", 1) ==
+          PT_ERR_INVALID_ARG &&
+          PT_Broadcast(NULL, MSG_TYPE, "x", 1) == PT_ERR_INVALID_ARG &&
+          PT_Broadcast(pub, PT_MSG_TYPE_GOODBYE, "x", 1) ==
+          PT_ERR_INVALID_ARG, "no context, no peer, a reserved type");
+
+    p = fresh_peer(PT_PEER_CONNECTED);
+    g_tcp_window = 0;               /* the peer reads nothing */
+    CHECK(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, "x", 1) == PT_OK, "queued");
+    queued = p->txq_len;
+    pt_messaging_send_keepalive(g_ctx, p);
+    CHECK(p->txq_len == queued, "no keepalive behind queued data");
+    for (i = 0; i < 10000 && st == PT_OK; i++) {
+        st = PT_Send(pub, (PT_Peer *)p, MSG_TYPE, big, 512);
+    }
+    CHECK(st == PT_ERR_SEND_FAILED && p->tx_failed &&
+          p->txq_len <= p->txq_size, "a full queue fails the link");
+    g_tcp_window = -1;
+    p->txq_len = 0;
+    p->txq_head = 0;
+    g_tcp_sends = 0;
+    CHECK(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, "x", 1) ==
+          PT_ERR_SEND_FAILED && g_tcp_sends == 0, "and it stays failed");
+
+    p = fresh_peer(PT_PEER_CONNECTED);
+    p->tx_failed = 0;
+    queued = p->txq_size;
+    p->txq_size = 64;               /* smaller than the message */
+    CHECK(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, big, 128) ==
+          PT_ERR_SEND_FAILED && !p->tx_failed && p->txq_len == 0,
+          "one that can never fit leaves the link alone");
+    p->txq_size = queued;
+    p->txq_len = 0;
+    p->txq_head = 0;
+    p->tx_failed = 0;
+
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
 static void test_chunk_forged_total(void)
 {
     static const unsigned char C0[12] = {
@@ -4880,6 +4980,8 @@ static void (*const g_tests[])(void) = {
     test_refused_calls,
     test_accessors,
     test_mesh_sweep_skips,
+    test_frame_bounds,
+    test_send_refused,
 
     /* Wire protocol: TCP framing / reassembly */
     test_frame_single,
