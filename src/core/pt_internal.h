@@ -92,6 +92,10 @@ unsigned long pt_clamp_stamp(unsigned long then, unsigned long now);
 int pt_interval_due(unsigned long *next, unsigned long now,
                     unsigned long interval);
 
+/* Several steps of the core below are called from one file only and are
+   not static because the white-box tests (tests/test_seam.c) drive them:
+   an analyser that does not read the tests says they could be. */
+
 /* ------------------------------------------------------------------ */
 /* Forward declarations                                                */
 /* ------------------------------------------------------------------ */
