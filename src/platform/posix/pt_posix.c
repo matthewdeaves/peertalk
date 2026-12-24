@@ -741,7 +741,6 @@ static void accept_inbound(PT_Context_Internal *ctx)
     if (newfd >= 0 && !fd_fits_select(newfd)) newfd = -1;
     if (newfd >= 0) {
         PT_PlatformPeer ppeer;
-        const PT_Peer_Internal *accepted;
 
         make_nonblocking(newfd);
         set_nosigpipe(newfd);
@@ -750,13 +749,10 @@ static void accept_inbound(PT_Context_Internal *ctx)
         memset(&ppeer, 0, sizeof(ppeer));
         ppeer.tcp_fd = newfd;
 
-        accepted = pt_handle_incoming_connection(
-            ctx, from.sin_addr.s_addr, &ppeer);
+        pt_handle_incoming_connection(ctx, from.sin_addr.s_addr, &ppeer);
 
-        /* Verify the fd was adopted by a peer; if not, close it
-           to avoid fd leak when connection is rejected (T069). */
-        if ((!accepted || accepted->platform_peer.tcp_fd != newfd) &&
-            !fd_held_by_peer(ctx, newfd)) {
+        /* A caller no peer took is hung up on, or its fd would leak. */
+        if (!fd_held_by_peer(ctx, newfd)) {
             close(newfd);
         }
     }

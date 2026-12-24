@@ -49,6 +49,21 @@ CC=clang cmake -S . -B fuzz -DPT_FUZZ=ON && cmake --build fuzz --target test_fuz
 A case that breaks something goes into `tests/sim/corpus/`; `ctest` then runs
 it every time.
 
+### Mutation testing
+
+```bash
+cmake --build build --target mutants   # needs Mull and clang; 45 minutes
+```
+
+It changes the core and the three backends one operator at a time and fails
+if fewer than 80 % of the changes make a test fail. Every change that
+survives in the core carries a `mull-ignore` comment with its reason, or has
+a test. The backends keep survivors of these kinds, where no test could tell
+the two apart or a stand-in would only repeat the code: a descriptor compared
+with 0 as `<` or `<=` (0 is never one of ours), whether a `close` or a socket
+option call is made, initial values the system overwrites, and one slot more
+in a loop over slots that are all free.
+
 ## Several peers on one Linux host
 
 PeerTalk needs ports 7353-7355 to itself, so run one instance per network

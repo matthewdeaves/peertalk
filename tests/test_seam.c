@@ -6470,6 +6470,7 @@ static PT_Link g_links[2];          /* the second is past the pool's end */
 
 static PT_Link *link_at(int i) { return &g_links[i]; }
 static void link_abort(int i) { pt_link_to(&g_links[i], PT_LINK_FREE); }
+static void link_step(int i) { (void)i; }
 
 /* Who owns a link lasts only while it is being made or is open, a move not
    in the table is logged, and a pool ends where it says. */
@@ -6479,7 +6480,7 @@ static void test_link_table(void)
         PT_LINK_DIALING, PT_LINK_ACCEPTING, PT_LINK_OPEN };
     static const int DROPS[] = {
         PT_LINK_FREE, PT_LINK_BROKEN, PT_LINK_LISTENING };
-    static const PT_LinkPool pool = { 1, link_at, link_abort, NULL };
+    static const PT_LinkPool pool = { 1, link_at, link_abort, link_step };
     PT_Peer_Internal *p = fresh_peer(PT_PEER_CONNECTED);
     PT_Link link;
     size_t i;
@@ -6503,10 +6504,11 @@ static void test_link_table(void)
     g_links[0].state = PT_LINK_OPEN;
     g_links[1].state = PT_LINK_FREE;
     CHECK(pt_link_take(&pool) == -1, "nothing past the pool's end");
-    g_links[0].state = PT_LINK_FREE;
+    g_links[0].state = PT_LINK_OPEN;
     g_links[1].state = PT_LINK_PARTING;
     g_links[1].parting.peer = p;
-    pt_link_close(&pool, 0, p, 0);
+    pt_link_close(&pool, 0, p, 1);
+    CHECK(g_links[0].state == PT_LINK_PARTING, "a healthy one parts");
     CHECK(g_links[1].state == PT_LINK_PARTING, "nor closed past it");
     reset_all_peers();
 }

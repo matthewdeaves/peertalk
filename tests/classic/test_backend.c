@@ -624,6 +624,25 @@ static void t_closing_drains_bounded(void)
     CHECK(fake_unread(c) == sizeof(junk) - 8 * 256, "eight reads of 256");
 }
 
+/* A peer that closes its side still gets what was queued for it, and our
+   side is closed after it. */
+static void t_data_outlives_their_close(void)
+{
+    static unsigned char got[512];
+    int c, frames;
+    start();
+    c = accept_one(PEER_IP);
+    fake_set_window(c, 0);
+    PT_Send(ctx, g_peer, MSG_R, "late", 4);
+    fake_close(c, 1);
+    poll_n(2);
+    fake_set_window(c, -1);
+    poll_n(5);
+    CHECK(wire_payload(c, got, &frames) == 4 && !memcmp(got, "late", 4),
+          "sent after their close");
+    CHECK(fake_closed_orderly(c) && !fake_aborted(c), "then ours");
+}
+
 /* Both callers' bytes are delivered by one poll, and a last message and the
    close behind it by one. */
 static int g_rounds;
@@ -2812,6 +2831,7 @@ static const Test tests[] = {
     {"read_bounded", t_read_bounded},
     {"closing_drains_bounded", t_closing_drains_bounded},
     {"one_round", t_one_round},
+    {"data_outlives_their_close", t_data_outlives_their_close},
     {"data_with_connect", t_data_with_connect},
     {"udp_burst", t_udp_burst},
 #ifndef PT_PLATFORM_OT

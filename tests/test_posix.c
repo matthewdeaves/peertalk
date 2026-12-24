@@ -570,7 +570,7 @@ static void test_descriptor_zero(void)
 
 static void test_shutdown_closes_all(void)
 {
-    int sv[2], sw[2], fds[3];
+    int sv[2], sw[2], so[2], sc[2], fds[3];
 
     start();
     fds[0] = g_posix.discovery_fd;
@@ -578,7 +578,12 @@ static void test_shutdown_closes_all(void)
     fds[2] = g_posix.udp_msg_fd;
     tcp_pair(sv);
     tcp_pair(sw);
+    tcp_pair(so);
+    tcp_pair(sc);
+    peer_in(0, so[0], PT_PEER_CONNECTED);   /* the first slots too */
     peer_in(1, sv[0], PT_PEER_CONNECTED);
+    g_posix.closing[0].fd = sc[0];
+    g_posix.closing[0].out.peer = &g_ctx->peers[2];
     g_posix.closing[PT_DEFAULT_MAX_PEERS - 1].fd = sw[0];
     g_posix.closing[PT_DEFAULT_MAX_PEERS - 1].out.peer = &g_ctx->peers[2];
     t_reset();
@@ -586,14 +591,18 @@ static void test_shutdown_closes_all(void)
     CHECK(!is_open(fds[0]) && !is_open(fds[1]) && !is_open(fds[2]),
           "the three sockets");
     CHECK(!is_open(sv[0]) && !is_open(sw[0]), "links, open or closing");
+    CHECK(!is_open(so[0]) && !is_open(sc[0]), "in the first slot as well");
     CHECK(g_ctx->peers[1].platform_peer.tcp_fd == -1, "forgotten");
-    CHECK(no_socket_left() && t.closes == 5, "each once");
+    CHECK(no_socket_left() && t.closes == 7, "each once");
     t_reset();
     posix_shutdown(g_ctx);
     CHECK(t.closes == 0, "a second time there is nothing left");
+    peer_out(&g_ctx->peers[0]);
     peer_out(&g_ctx->peers[1]);
     close(sv[1]);
     close(sw[1]);
+    close(so[1]);
+    close(sc[1]);
     stop();
 }
 
@@ -905,6 +914,7 @@ static void test_accept_guards(void)
     accept_inbound(g_ctx);
     CHECK(t.calls[S_ACCEPT] == 0, "not before listening");
     posix_tcp_listen(g_ctx);
+    g_ctx->discovery_listening = 1;     /* core would take a caller */
     FD_ZERO(&g_posix.ev_readfds);
     accept_inbound(g_ctx);
     CHECK(t.calls[S_ACCEPT] == 0, "not unless someone calls");
@@ -960,6 +970,9 @@ static void test_fd_held(void)
     g_ctx->peers[g_ctx->max_peers - 1].in_use = 0;
     CHECK(!fd_held_by_peer(g_ctx, 77), "not a free slot's");
     peer_out(&g_ctx->peers[g_ctx->max_peers - 1]);
+    peer_in(0, 77, PT_PEER_CONNECTED);
+    CHECK(fd_held_by_peer(g_ctx, 77), "the first peer's");
+    peer_out(&g_ctx->peers[0]);
     stop();
 }
 
@@ -1285,6 +1298,19 @@ static void test_dial_events(void)
           "or was refused");
     event(&e);
     peer_out(p);
+
+    tcp_pair(sv);                       /* two get through at once */
+    tcp_pair(sw);
+    peer_in(0, sv[0], PT_PEER_DISCOVERED)->connect_start = 1;
+    peer_in(1, sw[0], PT_PEER_DISCOVERED)->connect_start = 1;
+    CHECK(event(&e) == 1 && e.peer == &g_ctx->peers[0], "one");
+    CHECK(event(&e) == 1 && e.peer == &g_ctx->peers[1],
+          "and the other in the same round");
+    event(&e);
+    close(sv[0]);
+    close(sw[0]);
+    peer_out(&g_ctx->peers[0]);
+    peer_out(&g_ctx->peers[1]);
     stop();
     close(sv[1]);
     close(sw[1]);
