@@ -1345,7 +1345,12 @@ static void note_endings(void)
     }
 }
 
-/* What a poll does once, before the streams are looked at. */
+/* What a poll does once, before the streams are looked at.  Kept out of line:
+   folded into mactcp_next_event it costs every empty poll 80 us on a Mac SE
+   (tools/sebench), the compiler then keeping the loop's pointer in memory. */
+#ifdef __GNUC__
+__attribute__((noinline))
+#endif
 static void begin_round(PT_Context_Internal *ctx)
 {
     /* (asked here: a call is dear on a 68000) */

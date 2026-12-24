@@ -59,7 +59,7 @@ quarter more. Times are at 7.83 MHz.
 | `PT_Poll` with one reliable message of 32 bytes in | 5,438 | 0.69 |
 
 MacTCP's share of an empty poll (looking at its blocks and streams) is measured
-on an emulated Mac SE at its own speed: 0.69 ms with nobody there, 0.78 ms with
+on an emulated Mac SE at its own speed: 0.69 ms with nobody there, 0.8 ms with
 discovery on, so about 1.1 ms on a real one. `tools/sebench/run.sh` measures it
 and fails above 0.9 ms emulated.
 
