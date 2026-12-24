@@ -437,7 +437,9 @@ void pt_messaging_process_tcp_data(PT_Context_Internal *ctx,
             ((unsigned short)peer->tcp_recv_buf[0] << 8) |
             (unsigned short)peer->tcp_recv_buf[1]);
 
-        if (peer->tcp_recv_buf[3] & PT_CHUNK_FLAG) {
+        if (payload_len > PT_MAX_MESSAGE_SIZE) {
+            next = PT_FRAME_OVERSIZE;   /* even where the buffer is larger */
+        } else if (peer->tcp_recv_buf[3] & PT_CHUNK_FLAG) {
             next = process_chunk(ctx, peer, payload_len, &frame_size);
         } else {
             next = process_frame(ctx, peer, payload_len, &frame_size);
@@ -445,7 +447,8 @@ void pt_messaging_process_tcp_data(PT_Context_Internal *ctx,
 
         if (next == PT_FRAME_STOP) return;
         if (next == PT_FRAME_OVERSIZE) {
-            /* the stream would stall here for ever */
+            /* no sender of ours does this, and on a small buffer the
+               stream would stall here for ever */
             CLOG_WARN("Oversize frame from %s", peer->name);
             pt_fire_error(ctx, peer, PT_ERR_NO_ROOM,
                           "Incoming frame too large");

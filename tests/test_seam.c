@@ -1247,6 +1247,39 @@ static void test_message_size_limit(void)
     reset_all_peers();
 }
 
+/* A plain frame over the limit is refused even where the receive buffer
+   would hold it, as on a Mac whose buffer would not. */
+static void test_incoming_size_limit(void)
+{
+    static unsigned char frame[PT_TCP_HEADER_SIZE + PT_MAX_MESSAGE_SIZE + 1];
+    PT_Peer_Internal *p;
+    size_t over;
+
+    printf("[incoming_size_limit]\n");
+    for (over = 0; over < 2; over++) {
+        size_t n = PT_MAX_MESSAGE_SIZE + over;
+        reset_all_peers();
+        p = fresh_peer(PT_PEER_CONNECTED);
+        g_ctx->peer_count = 1;
+        reset_recorders();
+        frame[0] = (unsigned char)(n >> 8);
+        frame[1] = (unsigned char)(n & 0xFF);
+        frame[2] = MSG_TYPE;
+        stage_bytes(p, frame, PT_TCP_HEADER_SIZE + n);
+        CHECK(p->tcp_recv_size > PT_TCP_HEADER_SIZE + n, "it would fit");
+        pt_messaging_process_tcp_data(g_ctx, p);
+        if (!over) {
+            CHECK(g_messages == 1 && p->state == PT_PEER_CONNECTED,
+                  "4096 bytes are delivered");
+        } else {
+            CHECK(g_messages == 0 && g_last_error == PT_ERR_NO_ROOM &&
+                  p->state == PT_PEER_DISCONNECTED,
+                  "4097 bytes are refused and the link dropped");
+        }
+    }
+    reset_all_peers();
+}
+
 static void test_fast_size_limit(void)
 {
     static unsigned char big[PT_UDP_MTU_SAFE + 1];
@@ -3828,6 +3861,7 @@ int main(void)
     test_chunk_total_one();
     test_chunk_oversize_rejected();
     test_message_size_limit();
+    test_incoming_size_limit();
     test_fast_size_limit();
     test_broadcast_results();
     test_chunk_forged_total();
