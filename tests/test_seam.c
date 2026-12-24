@@ -3219,6 +3219,11 @@ static void test_app_id_peers(void)
     hear("g2", PT_DISCOVERY_FLAG_ANNOUNCE, a);
     CHECK(g_ctx->peer_count == 0 && g_lost == 1, "another program: gone");
     CHECK(!pt_handle_incoming_connection(g_ctx, a, &link), "and refused");
+    hear("g2", PT_DISCOVERY_FLAG_ANNOUNCE, b + 3);
+    hear("g2", PT_DISCOVERY_FLAG_LEAVE, b + 3);
+    CHECK(pt_handle_incoming_connection(g_ctx, b + 3, &link) != NULL,
+          "another program has left: its address is taken again");
+    reset_all_peers();
     hear("g1", PT_DISCOVERY_FLAG_ANNOUNCE, a);
     CHECK(pt_handle_incoming_connection(g_ctx, a, &link) != NULL,
           "ours again: taken");

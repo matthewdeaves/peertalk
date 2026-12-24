@@ -120,9 +120,9 @@ typedef void (*PT_ErrorCallback)(
 /* The name is what other machines show: at most 31 bytes, copied; an empty
    one (here or in PT_SetName) is replaced with "peer". One context per
    application, one application using PeerTalk per machine. All memory is
-   taken here. A call that fails sets *ctx to NULL. PeerTalk logs through the logging library it is built with;
-   initialise that first to see why a call failed (see
-   docs/troubleshooting.md). */
+   taken here. A call that fails sets *ctx to NULL. PeerTalk logs through the
+   logging library it is built with; initialise that first to see why a call
+   failed (see docs/troubleshooting.md). */
 /* On MacTCP and Open Transport, call PT_Shutdown on every way out of the
    application once PT_Init has succeeded, ExitToShell included: streams and
    endpoints left open keep calling into memory that is gone. There is no
@@ -306,7 +306,7 @@ void PT_OnMessage(PT_Context *ctx, unsigned char type,
      PT_ERR_SEND_FAILED  a dial failed (peer set): "Connection refused",
                          "Peer unreachable", "Connection timed out", or
                          "Connection failed" when the system gives no reason
-     PT_ERR_NO_ROOM      "No free connection" for a dial (peer set); an
+     PT_ERR_NO_ROOM      "No free connection" for a dial (peer set);
                          "Incoming ... too large" (peer set); or no room for
                          another peer or caller (peer NULL, at most once a
                          minute)

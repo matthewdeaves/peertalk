@@ -277,7 +277,11 @@ void pt_discovery_receive(PT_Context_Internal *ctx,
     }
 
     if (strcmp(app, ctx->app_id) != 0) {
-        note_other_app(ctx, source_ip);
+        if (pkt[5] == PT_DISCOVERY_FLAG_LEAVE) {
+            forget_other_app(ctx, source_ip);   /* its address is free again */
+        } else {
+            note_other_app(ctx, source_ip);
+        }
         return;
     }
     forget_other_app(ctx, source_ip);
