@@ -92,6 +92,8 @@ PeerTalk sends keepalive frames (type `PT_MSG_TYPE_KEEPALIVE` = 254) every `PT_K
 - **`PT_Disconnect` / `PT_DisconnectAll`** (mid-run) send a goodbye first → the partner buffers it → **`PT_QUIT`**.
 - **`PT_Shutdown`** sends **no** goodbye (a send could not be completed, and waiting for one to a dead peer would hold up quitting) and closes abruptly on every backend. It first broadcasts the **UDP leave** (`PT_DISCOVERY_FLAG_LEAVE`). Every backend reads UDP before the connections, so the partner hears it first: it reports **`PT_QUIT`**, fires **`on_peer_lost`** and releases the connection, discarding TCP data it has not read. The leave is one datagram; if it is lost the partner sees **`PT_DISCONNECT_ERROR`** and loses the peer later by timeout. An app whose last messages must arrive calls `PT_DisconnectAll` and keeps polling before `PT_Shutdown`.
 
+A disconnect holds under auto-mesh: `PT_Disconnect`, `PT_DisconnectAll` and a received goodbye mark the peer `held`, and the sweep skips it until the app calls `PT_Connect` or `PT_EnableAutoMesh(ctx, 1)`, the other side connects, or the peer is lost and found again.
+
 ### Debug Broadcast Channel
 
 PeerTalk provides a general-purpose UDP debug broadcast channel (no clog coupling — Principle VII). Apps wire clog or any other output into it if desired.
