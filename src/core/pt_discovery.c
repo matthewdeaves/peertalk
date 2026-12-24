@@ -50,9 +50,13 @@ void pt_discovery_broadcast(PT_Context_Internal *ctx)
     unsigned long before = ctx->local_ip;
     int i;
 
-    ctx->platform_ops->udp_broadcast(ctx, PT_DISCOVERY_PORT,
-                                     ctx->discovery_pkt,
-                                     ctx->discovery_pkt_len);
+    /* offline is not fatal: the next one is sent as usual */
+    if (ctx->platform_ops->udp_broadcast(ctx, PT_DISCOVERY_PORT,
+                                         ctx->discovery_pkt,
+                                         ctx->discovery_pkt_len) != PT_OK &&
+        pt_warn_due(ctx, &ctx->announce_warned)) {
+        CLOG_WARN("Could not announce: no network yet?");
+    }
 
     if (ctx->local_ip != before && ctx->debug_port != 0) {
         PT_EnableDebugBroadcast((PT_Context *)ctx, ctx->debug_port);
@@ -113,10 +117,7 @@ static void warn_wire_version(PT_Context_Internal *ctx, unsigned char version,
 {
     char addr[16];
 
-    if (ctx->version_warned != 0 &&
-        PT_ELAPSED(ctx->current_time, ctx->version_warned) <
-            PT_VERSION_WARN_INTERVAL) return;
-    ctx->version_warned = ctx->current_time;
+    if (!pt_warn_due(ctx, &ctx->version_warned)) return;
     pt_format_ip(source_ip, addr);
     CLOG_WARN("Ignoring %s: its wire version is %d, ours is %d; "
               "build every peer with the same PeerTalk release",
@@ -156,8 +157,10 @@ static void add_peer(PT_Context_Internal *ctx, unsigned long source_ip,
 {
     PT_Peer_Internal *peer = pt_alloc_peer(ctx);
     if (!peer) {
-        pt_fire_error(ctx, NULL, PT_ERR_NO_ROOM,
-                      "No peer slots for discovered peer");
+        if (pt_warn_due(ctx, &ctx->slots_warned)) {
+            pt_fire_error(ctx, NULL, PT_ERR_NO_ROOM,
+                          "No peer slots for discovered peer");
+        }
         return;
     }
 
@@ -183,6 +186,10 @@ void pt_discovery_receive(PT_Context_Internal *ctx,
     size_t namelen;
     int parsed;
     PT_Peer_Internal *peer;
+
+    /* Nobody is reported before PT_StartDiscovery.  Open Transport has its
+       endpoints bound from PT_Init, so packets do arrive by then. */
+    if (!ctx->discovery_listening) return;
 
     parsed = parse_discovery(pkt, len, &name, &namelen);
     if (!parsed) return;

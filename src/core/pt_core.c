@@ -81,11 +81,21 @@ void pt_fire_error(PT_Context_Internal *ctx,
                    PT_Peer_Internal *peer,
                    PT_Status err, const char *desc)
 {
-    CLOG_WARN("Error %d: %s", (int)err, desc ? desc : "");
+    CLOG_WARN("Error %d: %s %s", (int)err, desc ? desc : "",
+              peer ? peer->addr_str : "");
     if (ctx->callbacks.on_error) {
         ctx->callbacks.on_error((PT_Peer *)peer, err, desc,
                                 ctx->callbacks.on_error_data);
     }
+}
+
+int pt_warn_due(const PT_Context_Internal *ctx, unsigned long *last)
+{
+    *last = pt_clamp_stamp(*last, ctx->current_time);
+    if (*last != 0 &&
+        PT_ELAPSED(ctx->current_time, *last) < PT_WARN_INTERVAL) return 0;
+    *last = ctx->current_time;
+    return 1;
 }
 
 /* ------------------------------------------------------------------ */
@@ -164,43 +174,55 @@ PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx)
     return NULL;
 }
 
+/* T020: peer already connected.  Two cases replace the link, and both
+   report it: whatever was queued on the old one is lost. Returns 0 if the
+   old link stays. */
+static int pt_drop_for_incoming(PT_Context_Internal *ctx,
+                                PT_Peer_Internal *peer,
+                                unsigned long peer_ip)
+{
+    /* Deterministic simultaneous-connect rule: the connection dialed
+       BY THE LOWER-IP PEER wins.  The connect_start tiebreaker below
+       only fires while OUR outbound is still pending; if our own
+       outbound completed before this incoming arrived we land here
+       instead.  If our live connection is that outbound and the
+       remote has a lower IP, the remote keeps its outbound and drops
+       ours -- so blindly rejecting here leaves each side holding a
+       DIFFERENT connection and BOTH abort (~200ms later, reason 2),
+       looping forever on slow links.  Adopt the incoming instead. */
+    if (!peer->inbound &&
+        pt_ip_cmp(pt_local_ip_for(ctx, peer_ip), peer_ip) > 0) {
+        CLOG_INFO("Tiebreaker: replacing our outbound with incoming "
+                  "(lower IP wins)");
+    } else if (peer->last_tcp_activity > 0 &&
+               PT_ELAPSED(ctx->current_time, peer->last_tcp_activity) >
+               PT_KEEPALIVE_INTERVAL + 1) {
+        /* A live peer sends at least a keepalive per interval: this one
+           restarted and the old connection is a corpse. */
+        CLOG_INFO("%s reconnected, dropping the old link", peer->name);
+    } else {
+        CLOG_INFO("Rejecting duplicate incoming from %s "
+                  "(already connected)", peer->name);
+        return 0;
+    }
+    pt_handle_peer_disconnect(ctx, peer, PT_DISCONNECT_ERROR);
+    return 1;
+}
+
 PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
                                                 unsigned long peer_ip,
                                                 const PT_PlatformPeer *ppeer)
 {
     PT_Peer_Internal *peer;
 
+    /* not before PT_StartDiscovery: Open Transport listens from PT_Init */
+    if (!ctx->discovery_listening) return NULL;
+
     peer = pt_find_peer_by_ip(ctx, peer_ip);
 
-    /* T020: peer already connected.  Two cases replace the link, and both
-       report it: whatever was queued on the old one is lost. */
-    if (peer && peer->state == PT_PEER_CONNECTED) {
-        /* Deterministic simultaneous-connect rule: the connection dialed
-           BY THE LOWER-IP PEER wins.  The connect_start tiebreaker below
-           only fires while OUR outbound is still pending; if our own
-           outbound completed before this incoming arrived we land here
-           instead.  If our live connection is that outbound and the
-           remote has a lower IP, the remote keeps its outbound and drops
-           ours -- so blindly rejecting here leaves each side holding a
-           DIFFERENT connection and BOTH abort (~200ms later, reason 2),
-           looping forever on slow links.  Adopt the incoming instead. */
-        if (!peer->inbound &&
-            pt_ip_cmp(pt_local_ip_for(ctx, peer_ip), peer_ip) > 0) {
-            CLOG_INFO("Tiebreaker: replacing our outbound with incoming "
-                      "(lower IP wins)");
-        } else if (peer->last_tcp_activity > 0 &&
-                   PT_ELAPSED(ctx->current_time, peer->last_tcp_activity) >
-                   PT_KEEPALIVE_INTERVAL + 1) {
-            /* A live peer sends at least a keepalive per interval: this one
-               restarted and the old connection is a corpse. */
-            CLOG_INFO("%s reconnected, dropping the old link", peer->name);
-        } else {
-            CLOG_INFO("Rejecting duplicate incoming from %s "
-                      "(already connected)", peer->name);
-            return NULL;
-        }
-        pt_handle_peer_disconnect(ctx, peer, PT_DISCONNECT_ERROR);
-    }
+    if (peer && peer->state == PT_PEER_CONNECTED &&
+        !pt_drop_for_incoming(ctx, peer, peer_ip))
+        return NULL;
 
     /* T021/T022: IP tiebreaker -- our outbound still in progress */
     if (peer && peer->connect_start > 0) {
@@ -238,8 +260,10 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
                Core must NOT close here: a core-side POSIX close() would be
                a second close of the same fd (double-close / fd-reuse
                hazard) and would reach across the platform seam. */
-            pt_fire_error(ctx, NULL, PT_ERR_NO_ROOM,
-                          "No peer slots for incoming connection");
+            if (pt_warn_due(ctx, &ctx->slots_warned)) {
+                pt_fire_error(ctx, NULL, PT_ERR_NO_ROOM,
+                              "No peer slots for incoming connection");
+            }
             return NULL;
         }
         peer->ip_addr = peer_ip;
@@ -627,10 +651,7 @@ PT_Status PT_Connect(PT_Context *pub_ctx, PT_Peer *pub_peer)
 
     if (!ctx || !peer || !peer->in_use) return PT_ERR_INVALID_ARG;
 
-    if (peer->state != PT_PEER_DISCOVERED &&
-        peer->state != PT_PEER_DISCONNECTED) {
-        return PT_ERR_NOT_CONNECTED;
-    }
+    if (peer->state == PT_PEER_CONNECTED) return PT_OK;
 
     if (peer->connect_start > 0 || peer->dial_held) {
         return PT_OK;   /* already dialling */
@@ -794,6 +815,16 @@ static int pt_mesh_waited(PT_Context_Internal *ctx, PT_Peer_Internal *p)
     return PT_ELAPSED(ctx->current_time, p->mesh_wait) >= PT_MESH_FALLBACK;
 }
 
+/* Nobody else sees the result of an automatic dial: report a failure. */
+static void pt_mesh_dial(PT_Context_Internal *ctx, PT_Peer_Internal *p)
+{
+    PT_Status status = PT_Connect((PT_Context *)ctx, (PT_Peer *)p);
+
+    if (status != PT_OK && pt_warn_due(ctx, &ctx->mesh_warned)) {
+        pt_fire_error(ctx, p, status, "Connection failed");
+    }
+}
+
 /* Auto-mesh dial sweep.  When enabled, keep a connection open to every
    discovered peer.  Gated on a retry timer so a peer whose dial fails
    instantly (connection refused) is not re-dialed every poll --
@@ -821,7 +852,7 @@ void pt_mesh_dial_sweep(PT_Context_Internal *ctx)
         if (!PT_ShouldInitiate((const PT_Context *)ctx, (const PT_Peer *)p) &&
             !pt_mesh_waited(ctx, p)) continue;
         p->mesh_wait = 0;
-        PT_Connect((PT_Context *)ctx, (PT_Peer *)p);
+        pt_mesh_dial(ctx, p);
     }
 }
 

@@ -40,6 +40,14 @@ static void on_msg(PT_Peer *p, const void *d, size_t n, void *u)
 static void on_err(PT_Peer *p, PT_Status e, const char *d, void *u)
 { (void)p; (void)e; (void)d; (void)u; g_errs++; }
 
+/* The create that makes the pool's first one (OT opens its listener
+   before it). */
+#ifdef PT_PLATFORM_OT
+#define FIRST_POOL_CREATE 2
+#else
+#define FIRST_POOL_CREATE 1
+#endif
+
 static void poll_n(int n)
 {
     while (n-- > 0) {
@@ -48,7 +56,7 @@ static void poll_n(int n)
     }
 }
 
-static void start(void)
+static void setup(void)
 {
     if (PT_Init(&ctx, "me") != PT_OK) {
         printf("  FAIL  PT_Init\n");
@@ -61,6 +69,11 @@ static void start(void)
     PT_OnMessage(ctx, MSG_R, on_msg, NULL);
     PT_OnMessage(ctx, MSG_F, on_msg, NULL);
     PT_OnError(ctx, on_err, NULL);
+}
+
+static void start(void)
+{
+    setup();
     PT_StartDiscovery(ctx);
     poll_n(1);
 }
@@ -180,6 +193,162 @@ static void t_overflow(void)
     CHECK(g_disc == 1 && g_reason == PT_DISCONNECT_ERROR,
           "and the peer is reported disconnected");
 }
+
+/* Nobody is reported before PT_StartDiscovery.  After PT_StopDiscovery we
+   still listen, and a peer no longer heard is still lost. */
+static void t_before_start(void)
+{
+    static const unsigned char d[] = {'P','T','L','K',2,0,'h','i',0};
+    setup();
+    fake_udp(7353, d, sizeof(d), OTHER_IP);
+    accept_one(PEER_IP);
+    poll_n(3);
+    CHECK(PT_GetPeerCount(ctx) == 0 && g_conn == 0, "nothing before the start");
+    PT_StartDiscovery(ctx);
+    poll_n(2);
+    disc_pkt(OTHER_IP);
+    poll_n(3);
+    CHECK(PT_GetPeerCount(ctx) >= 1, "heard once started");
+    PT_StopDiscovery(ctx);
+    disc_pkt(PEER_IP + 20UL);
+    poll_n(3);
+    CHECK(PT_GetPeer(ctx, PT_GetPeerCount(ctx) - 1) != NULL &&
+          PT_GetPeerCount(ctx) >= 2, "still listening after the stop");
+    fake_ticks += 16 * 60;
+    poll_n(3);
+    CHECK(PT_GetPeerCount(ctx) <= 1, "and silent peers are still lost");
+}
+
+/* Closes that cannot finish must not use up the streams or endpoints. */
+static void t_many_closes(void)
+{
+    int i, c;
+    fake_fail_create = FIRST_POOL_CREATE + 2;       /* two in the pool */
+    start();
+    for (i = 0; i < 2; i++) {
+        c = accept_one(PEER_IP + (unsigned long)i);
+        fake_set_window(c, 0);
+        PT_Send(ctx, g_peer, MSG_R, "x", 1);
+        PT_Disconnect(ctx, g_peer);
+        poll_n(2);
+    }
+    CHECK(g_conn == 2, "two connections, neither closed");
+    accept_one(OTHER_IP);
+    CHECK(g_conn == 3, "and a third caller is still accepted");
+}
+
+/* A backlog larger than the receive buffer is read over several polls
+   without the transport announcing it again. */
+static size_t backlog(int c)
+{
+    static unsigned char wire[16000], body[500];
+    size_t n = 0;
+    int i;
+    for (i = 0; i < 30; i++) {
+        fill(body, sizeof(body), i);
+        n += frame(wire + n, MSG_R, body, sizeof(body));
+    }
+    fake_feed(c, wire, n);
+    return n;
+}
+
+static void t_backlog(void)
+{
+    int c;
+    start();
+    c = accept_one(PEER_IP);
+    backlog(c);
+    poll_n(20);
+    CHECK(g_msgs == 30, "all of it is read");
+}
+
+/* ... and all of it is delivered when the peer has closed behind it. */
+static void t_backlog_then_close(void)
+{
+    int c;
+    start();
+    c = accept_one(PEER_IP);
+    backlog(c);
+#ifdef PT_PLATFORM_OT
+    fake_close(c, 1);
+#else
+    fake_close(c, 0);   /* MacTCP reports an orderly close only once read */
+#endif
+    poll_n(20);
+    CHECK(g_msgs == 30, "all of it is delivered first");
+    CHECK(g_disc == 1, "then the disconnect");
+}
+
+#ifdef PT_PLATFORM_OT
+/* A datagram longer than the read buffer is dropped whole: neither its
+   start nor its remainder is taken for a packet. */
+static void t_oversize_datagram(void)
+{
+    static const unsigned char d[] = {'P','T','L','K',2,0,'h','i',0};
+    static unsigned char big[3009];
+    memset(big, 'x', sizeof(big));
+    memcpy(big, d, sizeof(d));
+    memcpy(big + 1500, d, sizeof(d));   /* in a middle piece */
+    memcpy(big + 3000, d, sizeof(d));   /* the last piece */
+    start();
+    fake_udp(7353, big, sizeof(big), OTHER_IP);
+    poll_n(3);
+    CHECK(PT_GetPeerCount(ctx) == 0, "no peer from any piece of it");
+    disc_pkt(PEER_IP);
+    poll_n(3);
+    CHECK(PT_GetPeerCount(ctx) == 1, "the next one is read");
+}
+
+/* A caller that gave up does not hold back the next one. */
+static void t_listen_abort(void)
+{
+    start();
+    fake_listener_abort(0);
+    fake_incoming(PEER_IP);
+    poll_n(1);
+    CHECK(fake_listener_queued() == 0, "answered in the same round");
+    poll_n(1);
+    CHECK(g_conn == 1, "and accepted");
+}
+
+static void t_listen_abort_alone(void)
+{
+    start();
+    fake_listener_abort(1);
+    poll_n(2);
+    CHECK(!fake_listener_pending(), "the listener's disconnect is taken");
+}
+
+/* With no endpoint left a caller is refused, and the app told once. */
+static void t_no_endpoint(void)
+{
+    fake_fail_create = 3;           /* the listener and one more */
+    start();
+    accept_one(PEER_IP);
+    accept_one(OTHER_IP);
+    accept_one(OTHER_IP + 1UL);
+    CHECK(g_conn == 1, "one connection");
+    CHECK(fake_refusals() == 2, "the others are refused");
+    CHECK(g_errs == 1, "and reported once a minute");
+}
+#else
+/* With every stream in use a dial takes the listener's. */
+static void t_dial_takes_listener(void)
+{
+    PT_Peer *p = NULL;
+    int i;
+    fake_fail_create = 3;           /* two streams */
+    start();
+    accept_one(PEER_IP);
+    disc_pkt(OTHER_IP);
+    poll_n(2);
+    for (i = 0; i < PT_GetPeerCount(ctx); i++) {
+        if (PT_GetPeer(ctx, i) != g_peer) p = PT_GetPeer(ctx, i);
+    }
+    CHECK(p && PT_Connect(ctx, p) == PT_OK, "the dial starts");
+    CHECK(fake_dialed(OTHER_IP) >= 0, "on a stream");
+}
+#endif
 
 /* Item 2: everything that arrived is read, not one segment per event. */
 static void t_read_all(void)
@@ -482,6 +651,8 @@ static void t_redial_while_closing(void)
     poll_n(5);
     CHECK(c2 >= 0 && g_conn == 2 && wire_payload(c2, got, &frames) == 3 &&
           memcmp(got, "new", 3) == 0, "new connection carries only new data");
+    CHECK(fake_aborted(c) == 1, "the old close is given up, not sent from "
+          "a reused buffer");
 }
 
 /* Dialling a peer again while the old link still drains waits for it, so the
@@ -844,6 +1015,48 @@ static void t_send_on_accept(void)
     CHECK(c >= 0 && wire_payload(c, got, &frames) == 5, "greeting arrives");
 }
 
+static int g_old_conn, g_old_aborted;
+
+static void on_conn_redial(PT_Peer *p, void *u)
+{
+    on_conn_send(p, u);
+    g_old_aborted = fake_aborted(g_old_conn);
+}
+
+/* The new link's first send takes the buffer an old close may still be
+   sending from: that close is stopped first, not at the next poll. */
+static void t_send_on_redial(void)
+{
+    static unsigned char msg[3000];
+    fake_free_mem = 1500000L;
+    start();
+    g_old_conn = accept_one(PEER_IP);
+    fill(msg, sizeof(msg), 5);
+    fake_set_window(g_old_conn, 100);
+    PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg));
+    PT_Disconnect(ctx, g_peer);
+    PT_OnConnected(ctx, on_conn_redial, NULL);
+    accept_one(PEER_IP);
+#ifndef PT_PLATFORM_OT  /* Open Transport copies what it is given */
+    CHECK(g_old_aborted == 1, "stopped before the new data is queued");
+#endif
+    PT_Shutdown(ctx);
+}
+
+/* Only one close per peer lingers: the next one gives the first up. */
+static void t_closed_twice(void)
+{
+    int c;
+    start();
+    c = accept_one(PEER_IP);
+    PT_Disconnect(ctx, g_peer);
+    poll_n(2);
+    CHECK(!fake_aborted(c), "the first close still waits for the peer");
+    accept_one(PEER_IP);
+    PT_Disconnect(ctx, g_peer);
+    CHECK(fake_aborted(c) == 1, "given up for the second");
+}
+
 static void on_conn_leave(PT_Peer *p, void *u)
 {
     (void)u;
@@ -1018,7 +1231,6 @@ static void t_accept_refused_sync(void)
     accept_one(OTHER_IP);
     CHECK(g_conn == 1, "the next one is not held back");
 }
-#define FIRST_POOL_CREATE 2     /* the listener is opened first */
 
 /* Aborting connections must not cost endpoints. */
 static void t_abort_keeps_pool(void)
@@ -1035,8 +1247,6 @@ static void t_abort_keeps_pool(void)
     CHECK(g_conn == 20, "twenty connections in turn");
     CHECK(fake_open_handles() >= 10, "no endpoint was closed");
 }
-#else
-#define FIRST_POOL_CREATE 1
 #endif
 
 static void t_no_streams(void)
@@ -1264,6 +1474,18 @@ int main(int argc, char **argv)
 {
     static const Test tests[] = {
         {"send_buffer", t_send_buffer},
+        {"before_start", t_before_start},
+        {"many_closes", t_many_closes},
+        {"backlog", t_backlog},
+        {"backlog_then_close", t_backlog_then_close},
+#ifdef PT_PLATFORM_OT
+        {"oversize_datagram", t_oversize_datagram},
+        {"listen_abort", t_listen_abort},
+        {"listen_abort_alone", t_listen_abort_alone},
+        {"no_endpoint", t_no_endpoint},
+#else
+        {"dial_takes_listener", t_dial_takes_listener},
+#endif
         {"partial_send", t_partial_send},
         {"overflow", t_overflow},
         {"read_all", t_read_all},
@@ -1307,6 +1529,8 @@ int main(int argc, char **argv)
         {"failed_init", t_failed_init},
         {"memory", t_memory},
         {"send_on_accept", t_send_on_accept},
+        {"send_on_redial", t_send_on_redial},
+        {"closed_twice", t_closed_twice},
         {"disconnect_on_accept", t_disconnect_on_accept},
         {"no_streams", t_no_streams},
         {"short_pool", t_short_pool},

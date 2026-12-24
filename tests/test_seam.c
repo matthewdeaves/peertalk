@@ -237,6 +237,29 @@ static const unsigned char GOODBYE[4] = { 0x00, 0x00, PT_MSG_TYPE_GOODBYE, 0x00 
 /* MSG_TYPE frame, 2-byte payload "hi" */
 static const unsigned char MSG_HI[6] = { 0x00, 0x02, MSG_TYPE, 0x00, 'h', 'i' };
 
+/* A packet or a call as it arrives once discovery has started.  Most tests
+   keep it unstarted, so that nothing times out under them. */
+static void heard(const void *data, size_t len, unsigned long ip)
+{
+    int was = g_ctx->discovery_listening;
+
+    g_ctx->discovery_listening = 1;
+    pt_discovery_receive(g_ctx, data, len, ip);
+    g_ctx->discovery_listening = was;
+}
+
+static PT_Peer_Internal *incoming_from(unsigned long ip,
+                                       const PT_PlatformPeer *ppeer)
+{
+    int was = g_ctx->discovery_listening;
+    PT_Peer_Internal *peer;
+
+    g_ctx->discovery_listening = 1;
+    peer = pt_handle_incoming_connection(g_ctx, ip, ppeer);
+    g_ctx->discovery_listening = was;
+    return peer;
+}
+
 /* ------------------------------------------------------------------ */
 /* Direct transition tests (no PT_Poll)                                */
 /* ------------------------------------------------------------------ */
@@ -393,6 +416,15 @@ static void mock_tcp_disconnect(PT_Context_Internal *c, PT_Peer_Internal *pe)
 static PT_Status mock_tcp_connect(PT_Context_Internal *c, PT_Peer_Internal *pe)
 { (void)c; pe->platform_peer.tcp_fd = 78; g_connect_calls++; return PT_OK; }
 
+static PT_Status mock_udp_broadcast_fails(PT_Context_Internal *c,
+                                          unsigned short p,
+                                          const void *d, size_t l)
+{ (void)c; (void)p; (void)d; (void)l; return PT_ERR_SEND_FAILED; }
+
+static PT_Status mock_tcp_connect_fails(PT_Context_Internal *c,
+                                        PT_Peer_Internal *pe)
+{ (void)c; (void)pe; return PT_ERR_SEND_FAILED; }
+
 /* Install a fully-wired mock backend (all no-ops) and return the ops that
    were in place, so the caller can restore them. */
 static PT_PlatformOps g_mock_ops;
@@ -497,7 +529,7 @@ static void test_tiebreak_swap_outbound_for_incoming(void)
     saved = install_mock_ops();
     memset(&incoming, 0, sizeof(incoming));
     incoming.tcp_fd = 42;               /* accepted incoming socket */
-    pt_handle_incoming_connection(g_ctx, p->ip_addr, &incoming);
+    incoming_from(p->ip_addr, &incoming);
     g_ctx->platform_ops = saved;
 
     CHECK(g_disconnect_calls == 1, "old outbound transport closed");
@@ -532,7 +564,7 @@ static void test_tiebreak_lower_keeps_outbound(void)
     saved = install_mock_ops();
     memset(&incoming, 0, sizeof(incoming));
     incoming.tcp_fd = 42;
-    pt_handle_incoming_connection(g_ctx, p->ip_addr, &incoming);
+    incoming_from(p->ip_addr, &incoming);
     g_ctx->platform_ops = saved;
 
     CHECK(g_disconnect_calls == 0, "our outbound left intact");
@@ -563,7 +595,7 @@ static void test_tiebreak_true_duplicate_rejected(void)
     saved = install_mock_ops();
     memset(&incoming, 0, sizeof(incoming));
     incoming.tcp_fd = 42;
-    pt_handle_incoming_connection(g_ctx, p->ip_addr, &incoming);
+    incoming_from(p->ip_addr, &incoming);
     g_ctx->platform_ops = saved;
 
     CHECK(g_disconnect_calls == 0, "agreed connection left intact");
@@ -613,7 +645,7 @@ static void test_incoming_adoption(void)
     /* unknown peer, room available: a fresh slot adopts */
     reset_all_peers();
     reset_recorders();
-    r = pt_handle_incoming_connection(g_ctx, 0x0A000009UL, &incoming);
+    r = incoming_from(0x0A000009UL, &incoming);
     p = adopter_of_fd(42);
     CHECK(p != NULL && p->ip_addr == 0x0A000009UL, "new peer: slot adopts fd");
     CHECK(r == p, "new peer: returns the adopting slot");
@@ -625,7 +657,7 @@ static void test_incoming_adoption(void)
     p = fresh_peer(PT_PEER_DISCOVERED);
     p->ip_addr = 0x0A000001UL;
     p->platform_peer.tcp_fd = 7;
-    r = pt_handle_incoming_connection(g_ctx, p->ip_addr, &incoming);
+    r = incoming_from(p->ip_addr, &incoming);
     CHECK(adopter_of_fd(42) == p, "pending outbound, higher IP: incoming adopted");
     CHECK(r == p, "pending outbound, higher IP: returns the slot");
     p->platform_peer.tcp_fd = -1; p->state = PT_PEER_DISCONNECTED;
@@ -637,7 +669,7 @@ static void test_incoming_adoption(void)
     p = fresh_peer(PT_PEER_DISCOVERED);
     p->ip_addr = 0x0A000002UL;
     p->platform_peer.tcp_fd = 7;
-    r = pt_handle_incoming_connection(g_ctx, p->ip_addr, &incoming);
+    r = incoming_from(p->ip_addr, &incoming);
     CHECK(adopter_of_fd(42) == NULL, "pending outbound, lower IP: not adopted");
     CHECK(r == NULL, "pending outbound, lower IP: returns NULL");
     p->platform_peer.tcp_fd = -1; p->state = PT_PEER_DISCONNECTED;
@@ -651,7 +683,7 @@ static void test_incoming_adoption(void)
     p->ip_addr = 0x0A000001UL;
     p->inbound = 1;
     p->platform_peer.tcp_fd = 7;
-    r = pt_handle_incoming_connection(g_ctx, p->ip_addr, &incoming);
+    r = incoming_from(p->ip_addr, &incoming);
     CHECK(adopter_of_fd(42) == NULL, "duplicate: not adopted");
     CHECK(r == NULL, "duplicate: returns NULL");
     p->platform_peer.tcp_fd = -1; p->state = PT_PEER_DISCONNECTED;
@@ -664,7 +696,7 @@ static void test_incoming_adoption(void)
     p->ip_addr = 0x0A000001UL;
     p->inbound = 0;
     p->platform_peer.tcp_fd = 7;
-    r = pt_handle_incoming_connection(g_ctx, p->ip_addr, &incoming);
+    r = incoming_from(p->ip_addr, &incoming);
     CHECK(adopter_of_fd(42) == p, "swap: existing slot adopts incoming");
     CHECK(r == p, "swap: returns the existing slot");
     p->platform_peer.tcp_fd = -1; p->state = PT_PEER_DISCONNECTED;
@@ -676,7 +708,7 @@ static void test_incoming_adoption(void)
         g_ctx->peers[i].in_use = 1;
         g_ctx->peers[i].ip_addr = 0;
     }
-    r = pt_handle_incoming_connection(g_ctx, 0x0A0000FEUL, &incoming);
+    r = incoming_from(0x0A0000FEUL, &incoming);
     CHECK(adopter_of_fd(42) == NULL, "no room: not adopted");
     CHECK(r == NULL, "no room: returns NULL");
     for (i = 0; i < g_ctx->max_peers; i++) {
@@ -723,7 +755,7 @@ static void test_incoming_reentrant_dial(void)
     incoming.tcp_fd = 42;
 
     PT_OnConnected((PT_Context *)g_ctx, on_conn_reentrant, NULL);
-    r = pt_handle_incoming_connection(g_ctx, g_reent_a->ip_addr, &incoming);
+    r = incoming_from(g_reent_a->ip_addr, &incoming);
     PT_OnConnected((PT_Context *)g_ctx, on_conn, NULL);
 
     CHECK(r == g_reent_a, "reentrant: returns the adopting slot");
@@ -748,9 +780,11 @@ static void test_posix_accept_fd_reuse(void)
     printf("[posix_accept_fd_reuse]\n");
     reset_all_peers();
     reset_recorders();
+    g_ctx->discovery_listening = 1;   /* callers are accepted */
     g_ctx->local_ip = htonl(0x0A000001UL);
     if (g_ctx->platform_ops->tcp_listen(g_ctx) != PT_OK) {
         CHECK(0, "tcp_listen for fd-reuse test");
+        g_ctx->discovery_listening = 0;
         return;
     }
     a->in_use = 1; a->state = PT_PEER_DISCOVERED;
@@ -781,6 +815,7 @@ static void test_posix_accept_fd_reuse(void)
     if (b->platform_peer.tcp_fd >= 0) close(b->platform_peer.tcp_fd);
     close(client);
     reset_all_peers();
+    g_ctx->discovery_listening = 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -822,7 +857,7 @@ static void test_no_room_leaves_fd_to_platform(void)
     memset(&incoming, 0, sizeof(incoming));
     incoming.tcp_fd = realfd;
     /* 0x0A0000FE matches no slot (all ip_addr == 0) -> unknown peer path. */
-    pt_handle_incoming_connection(g_ctx, 0x0A0000FEUL, &incoming);
+    incoming_from(0x0A0000FEUL, &incoming);
     g_ctx->platform_ops = saved;
 
     CHECK(g_errors == 1, "PT_ERR_NO_ROOM error fired");
@@ -961,10 +996,10 @@ static void test_auto_mesh_fallback(void)
     p->ip_addr = 0x0A000002UL;
     p->connect_start = 200;
     g_ctx->current_time = 200 + PT_DIAL_STUCK - 1;
-    CHECK(pt_handle_incoming_connection(g_ctx, p->ip_addr, &incoming) == NULL,
+    CHECK(incoming_from(p->ip_addr, &incoming) == NULL,
           "a young dial still wins the tie");
     g_ctx->current_time = 200 + PT_DIAL_STUCK;
-    CHECK(pt_handle_incoming_connection(g_ctx, p->ip_addr, &incoming) == p &&
+    CHECK(incoming_from(p->ip_addr, &incoming) == p &&
           p->state == PT_PEER_CONNECTED && p->connect_start == 0,
           "a stuck dial gives way to theirs");
 
@@ -1225,7 +1260,7 @@ static void test_fast_size_limit(void)
     g_ctx->message_types[MSG_TYPE] = PT_FAST;
 
     CHECK(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, big,
-                  PT_UDP_MTU_SAFE + 1) == PT_ERR_SEND_FAILED,
+                  PT_UDP_MTU_SAFE + 1) == PT_ERR_NO_ROOM,
           "fast: one byte too many is refused");
     CHECK(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, big,
                   PT_UDP_MTU_SAFE) == PT_OK, "fast: the limit itself is sent");
@@ -1252,6 +1287,10 @@ static void test_broadcast_results(void)
 
     CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2) == PT_OK,
           "nobody connected: PT_OK");
+    g_ctx->message_types[MSG_TYPE] = PT_FAST;
+    CHECK(PT_Broadcast(pub, MSG_TYPE, big, PT_UDP_MTU_SAFE + 1) ==
+          PT_ERR_NO_ROOM, "oversize fast, nobody connected: PT_ERR_NO_ROOM");
+    g_ctx->message_types[MSG_TYPE] = PT_RELIABLE;
     CHECK(PT_Broadcast(pub, MSG_TYPE, big, sizeof(big)) == PT_ERR_NO_ROOM,
           "oversize, nobody connected: PT_ERR_NO_ROOM");
 
@@ -1459,7 +1498,7 @@ static void test_discovery_announce(void)
                           PT_DISCOVERY_FLAG_ANNOUNCE, "Bob");
     reset_recorders();
 
-    pt_discovery_receive(g_ctx, pkt, len, 0x0A000009UL);
+    heard(pkt, len, 0x0A000009UL);
 
     CHECK(g_discovered == 1, "on_peer_discovered fired once");
     found = pt_find_peer_by_ip(g_ctx, 0x0A000009UL);
@@ -1486,14 +1525,14 @@ static void test_discovery_rejects(void)
                           PT_DISCOVERY_FLAG_ANNOUNCE, "Bob");
     pkt[0] = 0xFF;
     reset_recorders();
-    pt_discovery_receive(g_ctx, pkt, len, 0x0A000009UL);
+    heard(pkt, len, 0x0A000009UL);
     CHECK(g_discovered == 0 && g_ctx->peer_count == 0, "bad magic dropped");
 
     /* Wrong wire version */
     len = build_discovery(pkt, PT_WIRE_VERSION + 1,
                           PT_DISCOVERY_FLAG_ANNOUNCE, "Bob");
     reset_recorders();
-    pt_discovery_receive(g_ctx, pkt, len, 0x0A000009UL);
+    heard(pkt, len, 0x0A000009UL);
     CHECK(g_discovered == 0 && g_ctx->peer_count == 0, "wrong version dropped");
 
     /* A name one longer than a peer slot holds */
@@ -1505,7 +1544,7 @@ static void test_discovery_rejects(void)
         len = build_discovery(big, PT_WIRE_VERSION,
                               PT_DISCOVERY_FLAG_ANNOUNCE, name);
         reset_recorders();
-        pt_discovery_receive(g_ctx, big, len, 0x0A000009UL);
+        heard(big, len, 0x0A000009UL);
         CHECK(g_discovered == 0 && g_ctx->peer_count == 0,
               "over-long name dropped");
     }
@@ -1514,14 +1553,14 @@ static void test_discovery_rejects(void)
     len = build_discovery(pkt, PT_WIRE_VERSION,
                           PT_DISCOVERY_FLAG_ANNOUNCE, "Bob");
     reset_recorders();
-    pt_discovery_receive(g_ctx, pkt, PT_DISCOVERY_HEADER, 0x0A000009UL);
+    heard(pkt, PT_DISCOVERY_HEADER, 0x0A000009UL);
     CHECK(g_discovered == 0 && g_ctx->peer_count == 0, "short packet dropped");
 
     /* Name with no NUL terminator inside the received region */
     len = build_discovery(pkt, PT_WIRE_VERSION,
                           PT_DISCOVERY_FLAG_ANNOUNCE, "Bob");
     reset_recorders();
-    pt_discovery_receive(g_ctx, pkt, len - 1, 0x0A000009UL); /* chop the NUL */
+    heard(pkt, len - 1, 0x0A000009UL); /* chop the NUL */
     CHECK(g_discovered == 0 && g_ctx->peer_count == 0,
           "unterminated name dropped");
 
@@ -1529,7 +1568,7 @@ static void test_discovery_rejects(void)
     len = build_discovery(pkt, PT_WIRE_VERSION,
                           PT_DISCOVERY_FLAG_ANNOUNCE, "Me");
     reset_recorders();
-    pt_discovery_receive(g_ctx, pkt, len, g_ctx->local_ip);
+    heard(pkt, len, g_ctx->local_ip);
     CHECK(g_discovered == 0 && g_ctx->peer_count == 0, "own IP filtered");
 
     reset_all_peers();
@@ -1560,16 +1599,16 @@ static void test_discovery_version_warning(void)
                           PT_DISCOVERY_FLAG_ANNOUNCE, "Old");
     clog_set_network_sink(count_version_warnings, NULL);
 
-    pt_discovery_receive(g_ctx, pkt, len, 0x0A000001UL);
+    heard(pkt, len, 0x0A000001UL);
     CHECK(g_version_warnings == 0, "our own packet is not reported");
-    pt_discovery_receive(g_ctx, pkt, len, 0x0A000009UL);
+    heard(pkt, len, 0x0A000009UL);
     CHECK(g_version_warnings == 1, "another wire version is logged");
-    g_ctx->current_time += PT_VERSION_WARN_INTERVAL - 1;
-    pt_discovery_receive(g_ctx, pkt, len, 0x0A000009UL);
-    pt_discovery_receive(g_ctx, pkt, len, 0x0A000008UL);
+    g_ctx->current_time += PT_WARN_INTERVAL - 1;
+    heard(pkt, len, 0x0A000009UL);
+    heard(pkt, len, 0x0A000008UL);
     CHECK(g_version_warnings == 1, "not again within the interval");
     g_ctx->current_time += 1;
-    pt_discovery_receive(g_ctx, pkt, len, 0x0A000009UL);
+    heard(pkt, len, 0x0A000009UL);
     CHECK(g_version_warnings == 2, "again after it");
 
     clog_set_network_sink(NULL, NULL);
@@ -1592,14 +1631,14 @@ static void test_discovery_leave(void)
     len = build_discovery(pkt, PT_WIRE_VERSION,
                           PT_DISCOVERY_FLAG_ANNOUNCE, "Bob");
     reset_recorders();
-    pt_discovery_receive(g_ctx, pkt, len, 0x0A000009UL);
+    heard(pkt, len, 0x0A000009UL);
     CHECK(g_discovered == 1 && g_ctx->peer_count == 1, "peer present");
 
     /* Now the leave broadcast. */
     len = build_discovery(pkt, PT_WIRE_VERSION,
                           PT_DISCOVERY_FLAG_LEAVE, "Bob");
     reset_recorders();
-    pt_discovery_receive(g_ctx, pkt, len, 0x0A000009UL);
+    heard(pkt, len, 0x0A000009UL);
     CHECK(g_lost == 1, "on_peer_lost fired on leave");
     CHECK(pt_find_peer_by_ip(g_ctx, 0x0A000009UL) == NULL, "peer slot freed");
     CHECK(g_ctx->peer_count == 0, "peer_count decremented");
@@ -1630,7 +1669,7 @@ static void test_discovery_leave_connected(void)
 
     len = build_discovery(pkt, PT_WIRE_VERSION, PT_DISCOVERY_FLAG_LEAVE, "Bob");
     reset_recorders();
-    pt_discovery_receive(g_ctx, pkt, len, 0x0A000009UL);
+    heard(pkt, len, 0x0A000009UL);
     CHECK(g_disconnect_calls == 1, "transport released on leave");
     CHECK(g_disconnected == 1, "on_disconnected fired");
     CHECK(g_last_reason == PT_QUIT, "reason is QUIT: it said it was leaving");
@@ -1648,7 +1687,7 @@ static void test_discovery_leave_connected(void)
     strcpy(p->name, "Bob");
     g_ctx->peer_count = 1;
     reset_recorders();
-    pt_discovery_receive(g_ctx, pkt, len, 0x0A000009UL);
+    heard(pkt, len, 0x0A000009UL);
     CHECK(g_disconnect_calls == 1, "in-flight dial released on leave");
     CHECK(g_disconnected == 0, "no on_disconnected for an unconnected dial");
     CHECK(g_lost == 1 && p->in_use == 0, "peer lost, slot freed");
@@ -1719,7 +1758,7 @@ static void test_removal_callback_reconnect(void)
             pt_discovery_check_timeouts(g_ctx);
             g_ctx->discovery_listening = 0;
         } else {
-            pt_discovery_receive(g_ctx, pkt, len, 0x0A000009UL);
+            heard(pkt, len, 0x0A000009UL);
         }
         CHECK(g_connect_calls == 1, "callback's PT_Connect ran");
         CHECK(p->in_use == 0 && g_ctx->peer_count == 0, "slot freed");
@@ -1758,7 +1797,7 @@ static void test_dial_at_time_zero(void)
     CHECK(p->connect_start != 0, "dial in flight is never stamped 0");
 
     len = build_discovery(pkt, PT_WIRE_VERSION, PT_DISCOVERY_FLAG_LEAVE, "Bob");
-    pt_discovery_receive(g_ctx, pkt, len, 0x0A000009UL);
+    heard(pkt, len, 0x0A000009UL);
     CHECK(g_disconnect_calls == 1, "dial begun at time 0 is aborted on leave");
 
     g_ctx->platform_ops = saved;
@@ -1878,7 +1917,7 @@ static void ip_view(unsigned long local, unsigned long remote, int *init,
     saved = install_mock_ops();
     memset(&incoming, 0, sizeof(incoming));
     incoming.tcp_fd = 42;
-    pt_handle_incoming_connection(g_ctx, remote, &incoming);
+    incoming_from(remote, &incoming);
     g_ctx->platform_ops = saved;
     *swap = (g_disconnect_calls == 1);
 
@@ -1888,7 +1927,7 @@ static void ip_view(unsigned long local, unsigned long remote, int *init,
     p->inbound = 0;
     reset_recorders();
     saved = install_mock_ops();
-    pt_handle_incoming_connection(g_ctx, remote, &incoming);
+    incoming_from(remote, &incoming);
     g_ctx->platform_ops = saved;
     *cancel = (g_disconnect_calls == 1);
 
@@ -2602,7 +2641,7 @@ static void test_multi_homed(void)
     pkt[5] = 0;
     memcpy(pkt + 6, "me", 3);
     len = 9;
-    pt_discovery_receive(g_ctx, pkt, (size_t)len, second);
+    heard(pkt, (size_t)len, second);
     CHECK(PT_GetPeerCount((PT_Context *)g_ctx) == 0,
           "own second address ignored");
 
@@ -2638,7 +2677,7 @@ static void test_restarted_peer(void)
     saved = install_mock_ops();
     memset(&incoming, 0, sizeof(incoming));
     incoming.tcp_fd = 42;
-    CHECK(pt_handle_incoming_connection(g_ctx, p->ip_addr, &incoming) == p,
+    CHECK(incoming_from(p->ip_addr, &incoming) == p,
           "new connection adopted");
     g_ctx->platform_ops = saved;
     CHECK(g_disconnected == 1 && g_disconnect_calls == 1,
@@ -3006,7 +3045,7 @@ static void test_posix_parting_queue_reused(void)
     fill_socket(sw[0]);
     memset(&incoming, 0, sizeof(incoming));
     incoming.tcp_fd = sw[0];
-    pt_handle_incoming_connection(g_ctx, p->ip_addr, &incoming);
+    incoming_from(p->ip_addr, &incoming);
     PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, fresh, sizeof(fresh));
     p->tx_failed = 1;
     bye(p);
@@ -3097,8 +3136,10 @@ static void test_posix_leave_on_accept(void)
     printf("[posix_leave_on_accept]\n");
     reset_all_peers();
     reset_recorders();
+    g_ctx->discovery_listening = 1;   /* callers are accepted */
     if (g_ctx->platform_ops->tcp_listen(g_ctx) != PT_OK) {
         CHECK(0, "tcp_listen");
+        g_ctx->discovery_listening = 0;
         return;
     }
     client = socket(AF_INET, SOCK_STREAM, 0);
@@ -3125,6 +3166,7 @@ static void test_posix_leave_on_accept(void)
           "it gets the goodbye and an orderly end");
     close(client);
     reset_all_peers();
+    g_ctx->discovery_listening = 0;
 }
 
 /* A peer's leave and its link's end arrive together: it quit. */
@@ -3276,7 +3318,7 @@ static void test_unannounced_times_out(void)
     g_ctx->discovery_listening = 1;
     memset(&incoming, 0, sizeof(incoming));
     incoming.tcp_fd = -1;
-    p = pt_handle_incoming_connection(g_ctx, inet_addr("10.0.0.77"),
+    p = incoming_from(inet_addr("10.0.0.77"),
                                       &incoming);
     CHECK(p != NULL, "accepted");
     if (p) {
@@ -3475,6 +3517,165 @@ static void pick_ports(void)
     for (i = 0; i < 3; i++) close(fd[i]);
 }
 
+/* ------------------------------------------------------------------ */
+/* What is reported, when, and how often                               */
+/* ------------------------------------------------------------------ */
+
+static int g_log_hits;
+static const char *g_log_want;
+
+static void count_log(const char *msg, int len, void *ud)
+{
+    (void)len; (void)ud;
+    if (strstr(msg, g_log_want)) g_log_hits++;
+}
+
+/* Nothing that arrives before PT_StartDiscovery is reported. */
+static void test_nothing_before_start(void)
+{
+    unsigned char pkt[PT_DISCOVERY_MAX];
+    PT_PlatformPeer in;
+    size_t len = build_discovery(pkt, PT_WIRE_VERSION,
+                                 PT_DISCOVERY_FLAG_ANNOUNCE, "Early");
+
+    printf("[nothing_before_start]\n");
+    reset_all_peers();
+    reset_recorders();
+    memset(&in, 0, sizeof(in));
+    in.tcp_fd = -1;
+    g_ctx->discovery_listening = 0;
+    pt_discovery_receive(g_ctx, pkt, len, 0x0A000009UL);
+    CHECK(g_ctx->peer_count == 0 && g_discovered == 0, "no peer is reported");
+    CHECK(pt_handle_incoming_connection(g_ctx, 0x0A000009UL, &in) == NULL &&
+          g_connected == 0, "no caller is taken");
+}
+
+/* A fast datagram longer than the receive buffer is not copied into it. */
+static void test_fast_oversize_incoming(void)
+{
+    static unsigned char pkt[3 + PT_UDP_MTU_SAFE + 1];
+    PT_Peer_Internal *p;
+
+    printf("[fast_oversize_incoming]\n");
+    reset_all_peers();
+    reset_recorders();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    p->ip_addr = 0x0A000005UL;
+    pkt[0] = (unsigned char)((PT_UDP_MTU_SAFE + 1) >> 8);
+    pkt[1] = (unsigned char)((PT_UDP_MTU_SAFE + 1) & 0xFF);
+    pkt[2] = MSG_TYPE;
+    pt_messaging_process_udp_data(g_ctx, pkt, sizeof(pkt), 0x0A000005UL);
+    CHECK(g_messages == 0, "one byte over the limit is dropped");
+    pkt[0] = (unsigned char)(PT_UDP_MTU_SAFE >> 8);
+    pkt[1] = (unsigned char)(PT_UDP_MTU_SAFE & 0xFF);
+    pt_messaging_process_udp_data(g_ctx, pkt, sizeof(pkt) - 1, 0x0A000005UL);
+    CHECK(g_messages == 1, "the limit itself is delivered");
+    reset_all_peers();
+}
+
+/* Faults that come back with every announcement are told once a minute. */
+static void test_repeated_faults(void)
+{
+    unsigned char pkt[PT_DISCOVERY_MAX];
+    PT_PlatformOps *saved;
+    unsigned long saved_time = g_ctx->current_time;
+    size_t len = build_discovery(pkt, PT_WIRE_VERSION,
+                                 PT_DISCOVERY_FLAG_ANNOUNCE, "Extra");
+    int i;
+
+    printf("[repeated_faults]\n");
+    saved = install_mock_ops();
+    reset_all_peers();
+    reset_recorders();
+    g_ctx->current_time = 5000;
+    g_ctx->slots_warned = 0;
+    for (i = 0; i < g_ctx->max_peers; i++) {
+        g_ctx->peers[i].in_use = 1;
+        g_ctx->peers[i].ip_addr = 0x0B000001UL + (unsigned long)i;
+    }
+    heard(pkt, len, 0x0A000009UL);
+    heard(pkt, len, 0x0A000009UL);
+    CHECK(g_errors == 1 && g_last_error == PT_ERR_NO_ROOM,
+          "no peer slot: told once");
+    g_ctx->current_time += PT_WARN_INTERVAL;
+    heard(pkt, len, 0x0A000009UL);
+    CHECK(g_errors == 2, "and again a minute later");
+    reset_all_peers();
+
+    g_mock_ops.udp_broadcast = mock_udp_broadcast_fails;
+    g_ctx->announce_warned = 0;
+    g_log_want = "Could not announce";
+    g_log_hits = 0;
+    clog_set_network_sink(count_log, NULL);
+    pt_discovery_broadcast(g_ctx);
+    pt_discovery_broadcast(g_ctx);
+    CHECK(g_log_hits == 1, "a failed announcement is logged once");
+    clog_set_network_sink(NULL, NULL);
+
+    g_ctx->platform_ops = saved;
+    g_ctx->current_time = saved_time;
+    g_ctx->announce_warned = g_ctx->slots_warned = 0;
+}
+
+/* An automatic dial that fails is reported; so is one held behind a close. */
+static void test_failed_dials_reported(void)
+{
+    PT_PlatformOps *saved;
+    PT_Peer_Internal *p;
+
+    printf("[failed_dials_reported]\n");
+    saved = install_mock_ops();
+    g_mock_ops.tcp_connect = mock_tcp_connect_fails;
+    reset_all_peers();
+    reset_recorders();
+    p = fresh_peer(PT_PEER_DISCOVERED);
+    p->connect_start = 0;
+    p->ip_addr = 0x0A000003UL;
+    g_ctx->local_ip = 0x0A000002UL;
+    g_ctx->peer_count = 1;
+    g_ctx->current_time = 100;
+    g_ctx->auto_mesh = 1;
+    g_ctx->mesh_dial_timer = 0;
+    g_ctx->mesh_warned = 0;
+    pt_mesh_dial_sweep(g_ctx);
+    CHECK(g_errors == 1 && g_last_error == PT_ERR_SEND_FAILED,
+          "auto-mesh: the failure reaches PT_OnError");
+    g_ctx->current_time += PT_MESH_RETRY_INTERVAL;
+    pt_mesh_dial_sweep(g_ctx);
+    CHECK(g_errors == 1, "auto-mesh: not at every retry");
+    g_ctx->auto_mesh = 0;
+
+    reset_recorders();
+    p->dial_held = 1;
+    PT_Poll((PT_Context *)g_ctx);
+    CHECK(g_errors == 1 && p->state == PT_PEER_DISCONNECTED && !p->dial_held,
+          "held dial: the failure is reported");
+
+    p->state = PT_PEER_CONNECTED;
+    CHECK(PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p) == PT_OK &&
+          p->connect_start == 0, "PT_Connect on a connected peer: PT_OK");
+
+    g_ctx->mesh_warned = 0;
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+/* A dial the system refuses at once fails in PT_Connect itself. */
+static void test_posix_dial_refused_at_once(void)
+{
+    PT_Peer_Internal *p;
+
+    printf("[posix_dial_refused_at_once]\n");
+    reset_all_peers();
+    p = fresh_peer(PT_PEER_DISCOVERED);
+    p->connect_start = 0;
+    p->ip_addr = htonl(0xFFFFFFFFUL);   /* no TCP to the broadcast address */
+    CHECK(posix_get_ops()->tcp_connect(g_ctx, p) == PT_ERR_SEND_FAILED,
+          "it says so");
+    CHECK(p->platform_peer.tcp_fd == -1, "and keeps no socket");
+    reset_all_peers();
+}
+
 int main(void)
 {
     PT_Context *pub;
@@ -3594,6 +3795,12 @@ int main(void)
 
     /* TCP send error paths */
     test_send_error_paths();
+
+    test_nothing_before_start();
+    test_fast_oversize_incoming();
+    test_repeated_faults();
+    test_failed_dials_reported();
+    test_posix_dial_refused_at_once();
 
     test_shutdown_log_sink(pub);
     test_shutdown_inside_callback(0);

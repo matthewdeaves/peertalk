@@ -14,7 +14,8 @@
 #include <ConditionalMacros.h>   /* TARGET_API_MAC_CARBON */
 
 /*
- * Carbon (OS X / CarbonLib) OT: with OTCARBONAPPLICATION the header keeps
+ * Carbon (CarbonLib on Mac OS 8.1 to 9, not Mac OS X) OT: with
+ * OTCARBONAPPLICATION the header keeps
  * the *InContext macros but supplies the client context for us, so the
  * call sites below stay identical to the classic ones and we do NOT undo
  * the redirects.  Must be defined before including <OpenTransport.h>.
@@ -641,7 +642,6 @@ static PT_Status ot_init(PT_Context_Internal *ctx)
 
     if (!open_udp_endpoints()) goto fail;
 
-    ctx->platform_state = &g_ot;
 
     CLOG_INFO("Open Transport initialized (IP: %lu.%lu.%lu.%lu)",
               (ctx->local_ip >> 24) & 0xFF,
@@ -666,7 +666,6 @@ static void ot_shutdown(PT_Context_Internal *ctx)
         }
     }
     release_all();
-    ctx->platform_state = NULL;
 }
 
 /* Returns 1 if a pending unit data error was consumed. */
@@ -861,6 +860,7 @@ static void poll_udp(PT_Context_Internal *ctx, OTUDPSlot *us,
         OTFlags flags;
         OTResult res;
 
+        memset(&src, 0, sizeof(src));
         memset(&udata, 0, sizeof(udata));
         udata.addr.maxlen = sizeof(src);
         udata.addr.buf = (unsigned char *)&src;
@@ -873,6 +873,13 @@ static void poll_udp(PT_Context_Internal *ctx, OTUDPSlot *us,
         res = OTRcvUData(us->ep, &udata, &flags);
         if (clear_uderr(us->ep, res)) continue;
         if (res != kOTNoError) break;
+
+        /* Longer than anything we send: drop all of it.  The rest comes in
+           further reads, each flagged T_MORE or, the last, with no sender
+           address. */
+        if ((flags & T_MORE) ||
+            udata.addr.len < offsetof(InetAddress, fHost) + sizeof(src.fHost))
+            continue;
 
         if (is_discovery) {
             pt_discovery_receive(ctx, buf, udata.udata.len,
@@ -1026,8 +1033,10 @@ static void accept_listening(PT_Context_Internal *ctx)
         if (idx < 0) {
             /* No room -- reject */
             OTSndDisconnect(g_ot.listener_ep, &call);
-            pt_fire_error(ctx, NULL, PT_ERR_NO_ROOM,
-                          "No endpoint slots for incoming");
+            if (pt_warn_due(ctx, &ctx->slots_warned)) {
+                pt_fire_error(ctx, NULL, PT_ERR_NO_ROOM,
+                              "No endpoint slots for incoming");
+            }
             continue;
         }
 

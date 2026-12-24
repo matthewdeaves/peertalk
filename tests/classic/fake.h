@@ -68,6 +68,12 @@ void   fake_fail_bind(void);                 /* the next OTBind fails */
 int    fake_opens(void);                     /* endpoints ever opened */
 int    fake_unbound(void);                   /* open ones left unbound */
 void   fake_udp_error(int port);             /* ICMP error: T_UDERR */
+/* A queued caller gave up: T_DISCONNECT on the listener, which OTListen
+   refuses until it is taken.  noticed: the notifier has run. */
+void   fake_listener_abort(int noticed);
+int    fake_listener_pending(void);
+int    fake_listener_queued(void);           /* calls not yet taken */
+int    fake_refusals(void);                  /* callers turned away */
 void   fake_godata_during_flow_err(int c);   /* T_GODATA before OTSnd returns */
 
 #endif

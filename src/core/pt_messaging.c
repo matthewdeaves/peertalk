@@ -203,7 +203,7 @@ PT_Status PT_Send(PT_Context *pub_ctx, PT_Peer *pub_peer,
          * overflow on Mac SE with ~8KB application stack) */
         unsigned char *buf = ctx->udp_send_buf;
 
-        if (len > PT_UDP_MTU_SAFE) return PT_ERR_SEND_FAILED;
+        if (len > PT_UDP_MTU_SAFE) return PT_ERR_NO_ROOM;
 
         buf[0] = (unsigned char)((len >> 8) & 0xFF);
         buf[1] = (unsigned char)(len & 0xFF);
@@ -237,7 +237,8 @@ PT_Status PT_Broadcast(PT_Context *pub_ctx, unsigned char type,
         return PT_ERR_INVALID_ARG;
     }
     /* said here too, or it is PT_OK with nobody connected */
-    if (len > PT_MAX_MESSAGE_SIZE && ctx->message_types[type] == PT_RELIABLE) {
+    if (len > (size_t)(ctx->message_types[type] == PT_RELIABLE ?
+                       PT_MAX_MESSAGE_SIZE : PT_UDP_MTU_SAFE)) {
         return PT_ERR_NO_ROOM;
     }
 

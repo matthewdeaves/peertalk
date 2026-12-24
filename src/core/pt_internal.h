@@ -49,7 +49,7 @@
 #define PT_DISCOVERY_INTERVAL   2   /* seconds between broadcasts */
 #define PT_DEFAULT_NAME      "peer"  /* used for an empty name */
 #define PT_DISCOVERY_TIMEOUT    15  /* seconds before peer lost */
-#define PT_VERSION_WARN_INTERVAL 60  /* seconds */
+#define PT_WARN_INTERVAL        60  /* seconds between repeats of a warning */
 #define PT_TCP_TIMEOUT          8  /* seconds of TCP inactivity */
 #define PT_TCP_STALLED          20 /* the same, while UDP still arrives */
 #define PT_KEEPALIVE_INTERVAL   2  /* seconds between TCP keepalives */
@@ -249,7 +249,6 @@ typedef struct PT_Context_Internal {
 
     /* Platform abstraction */
     PT_PlatformOps *platform_ops;
-    void           *platform_state;
 
     /* Peer management */
     PT_Peer_Internal *peers;
@@ -282,6 +281,9 @@ typedef struct PT_Context_Internal {
     /* Time tracking */
     unsigned long current_time;        /* updated each PT_Poll */
     unsigned long version_warned;      /* last "wrong wire version" log */
+    unsigned long announce_warned;     /* ... "announcement not sent" */
+    unsigned long slots_warned;        /* ... "no peer slots" */
+    unsigned long mesh_warned;         /* ... auto-mesh dial failed */
 
     /* UDP send buffer (R48: moved from PT_Send stack to avoid
        68k stack overflow on Mac SE with ~8KB stack) */
@@ -374,6 +376,10 @@ int       pt_ip_cmp(unsigned long a, unsigned long b);
 /* The local address a peer at peer_ip sees us as. */
 unsigned long pt_local_ip_for(const PT_Context_Internal *ctx,
                               unsigned long peer_ip);
+/* 1 at most once per PT_WARN_INTERVAL: a fault that repeats with every
+   announcement must not be logged (a file write) every time. */
+int       pt_warn_due(const PT_Context_Internal *ctx, unsigned long *last);
+
 void      pt_fire_error(PT_Context_Internal *ctx,
                         PT_Peer_Internal *peer,
                         PT_Status err, const char *desc);

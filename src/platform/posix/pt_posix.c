@@ -172,7 +172,19 @@ static int fd_fits_select(int fd)
 {
     if (fd < FD_SETSIZE) return 1;
     close(fd);
+    errno = EMFILE;
     return 0;
+}
+
+/* Say which port could not be opened and why.  Call straight after the
+   failure, while errno still tells. */
+static void log_port_failure(const char *kind, unsigned short port)
+{
+    int err = errno;
+
+    CLOG_ERR("Cannot open %s port %u: %s%s", kind, (unsigned)port,
+             strerror(err), err == EADDRINUSE ?
+             " (is another PeerTalk program running?)" : "");
 }
 
 static int create_udp_socket(unsigned short port, int broadcast)
@@ -196,7 +208,9 @@ static int create_udp_socket(unsigned short port, int broadcast)
     addr.sin_addr.s_addr = htonl(INADDR_ANY);
 
     if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+        int err = errno;
         close(fd);
+        errno = err;
         return -1;
     }
 
@@ -222,7 +236,9 @@ static int create_tcp_listener(unsigned short port)
     addr.sin_addr.s_addr = htonl(INADDR_ANY);
 
     if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+        int err = errno;
         close(fd);
+        errno = err;
         return -1;
     }
 
@@ -357,14 +373,14 @@ static PT_Status posix_init(PT_Context_Internal *ctx)
     /* Discovery UDP socket (port 7353) */
     g_posix.discovery_fd = create_udp_socket(PT_DISCOVERY_PORT, 1);
     if (g_posix.discovery_fd < 0) {
-        CLOG_ERR("Failed to create discovery socket");
+        log_port_failure("UDP", PT_DISCOVERY_PORT);
         return PT_ERR_INIT;
     }
 
     /* TCP listener socket (port 7354) */
     g_posix.tcp_listen_fd = create_tcp_listener(PT_TCP_PORT);
     if (g_posix.tcp_listen_fd < 0) {
-        CLOG_ERR("Failed to create TCP listener socket");
+        log_port_failure("TCP", PT_TCP_PORT);
         close(g_posix.discovery_fd);
         return PT_ERR_INIT;
     }
@@ -374,14 +390,13 @@ static PT_Status posix_init(PT_Context_Internal *ctx)
      * this socket for non-discovery ports (e.g. clog on port 7356). */
     g_posix.udp_msg_fd = create_udp_socket(PT_UDP_MSG_PORT, 1);
     if (g_posix.udp_msg_fd < 0) {
-        CLOG_ERR("Failed to create UDP message socket");
+        log_port_failure("UDP", PT_UDP_MSG_PORT);
         close(g_posix.discovery_fd);
         close(g_posix.tcp_listen_fd);
         return PT_ERR_INIT;
     }
 
     scan_interfaces(ctx);
-    ctx->platform_state = &g_posix;
 
     {
         /* Assign s_addr rather than type-punning unsigned long* -> in_addr*
@@ -489,7 +504,6 @@ static void posix_shutdown(PT_Context_Internal *ctx)
         g_posix.udp_msg_fd = -1;
     }
 
-    ctx->platform_state = NULL;
     (void)ctx;
 }
 
@@ -557,7 +571,7 @@ static PT_Status posix_tcp_listen(PT_Context_Internal *ctx)
     if (g_posix.listening) return PT_OK;
 
     if (listen(g_posix.tcp_listen_fd, 8) < 0) {
-        CLOG_ERR("listen() failed: %s", strerror(errno));
+        log_port_failure("TCP", PT_TCP_PORT);
         return PT_ERR_INIT;
     }
 

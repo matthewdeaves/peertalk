@@ -29,7 +29,7 @@ void pt_platform_prepare(void)
 {
 #if !TARGET_API_MAC_CARBON
     /* Extend the heap before any allocation (R17): without this it stays at
-       the SIZE resource minimum.  Carbon (OS X) has no such heap model. */
+       the SIZE resource minimum.  Carbon has no MaxApplZone. */
     MaxApplZone();
     MoreMasters();
     MoreMasters();

@@ -52,15 +52,14 @@ typedef enum {
     PT_OK = 0,
     PT_ERR_INIT,          /* no memory or no network at start-up, or a port
                              is taken; the log says which */
-    PT_ERR_NOT_CONNECTED, /* PT_Send: no connection to this peer.
-                             PT_Connect: the peer is already connected */
+    PT_ERR_NOT_CONNECTED, /* PT_Send: no connection to this peer */
     PT_ERR_SEND_FAILED,   /* the network would not take it: the link is
-                             broken or not keeping up, or a fast message is
-                             over 1400 bytes */
+                             broken or not keeping up */
     PT_ERR_INVALID_ARG,   /* NULL, a name over 31 bytes, a reserved message
                              type, or PT_Connect to a lost peer */
-    PT_ERR_NO_ROOM        /* reliable message over PT_MAX_MESSAGE_SIZE, or
-                             (PT_OnError) no free peer slot */
+    PT_ERR_NO_ROOM        /* message too long (PT_MAX_MESSAGE_SIZE reliable,
+                             1400 bytes fast), no free connection for a
+                             dial, or (PT_OnError) no free peer slot */
 } PT_Status;
 
 typedef enum {
@@ -112,7 +111,7 @@ typedef void (*PT_ErrorCallback)(
 );
 
 /* ------------------------------------------------------------------ */
-/* Lifecycle (2)                                                       */
+/* Lifecycle                                                           */
 /* ------------------------------------------------------------------ */
 
 /* The name is what other machines show: at most 31 bytes, copied; an empty
@@ -130,19 +129,25 @@ PT_Status PT_Init(PT_Context **ctx, const char *name);
 void      PT_Shutdown(PT_Context *ctx);
 
 /* ------------------------------------------------------------------ */
-/* Discovery (2)                                                       */
+/* Discovery                                                           */
 /* ------------------------------------------------------------------ */
 
 /* Announces this machine every 2 s and listens for others on the local
    subnet, and accepts their connections. A peer that is not connected is
    lost after 15 s without an announcement, or at once when it shuts down.
    PT_StopDiscovery only stops announcing: it still listens, and others will
-   drop this machine after 15 s unless connected to it. */
+   drop this machine after 15 s unless connected to it. Nothing is reported,
+   and no connection accepted, before PT_StartDiscovery.
+
+   PT_OK means the ports are open and announcing has begun. It does not mean
+   the network is up: an announcement that cannot be sent is logged (at most
+   once a minute) and the next one goes out as usual, so peers appear when
+   the network does. */
 PT_Status PT_StartDiscovery(PT_Context *ctx);
 void      PT_StopDiscovery(PT_Context *ctx);
 
 /* ------------------------------------------------------------------ */
-/* Connections (5)                                                     */
+/* Connections                                                         */
 /* ------------------------------------------------------------------ */
 
 /* PT_Disconnect and PT_DisconnectAll do not block. What is queued, then a
@@ -152,12 +157,18 @@ void      PT_StopDiscovery(PT_Context *ctx);
    PT_OnDisconnected fires with PT_QUIT before PT_Disconnect returns.
 
    PT_Connect only starts the dial: PT_OnConnected reports success,
-   PT_OnError failure (after 15 s at the latest). PT_OK also means a dial is
-   already under way. On a connected peer it does nothing and returns
-   PT_ERR_NOT_CONNECTED. */
+   PT_OnError failure. A dial is given up after 15 s; one asked for while
+   the last link to that peer is still closing waits for that first (up to
+   8 s more). PT_OK also means a dial is already under way, or the peer is
+   already connected (then nothing is done and nothing fires). Any other
+   status means no dial was started. */
 PT_Status PT_Connect(PT_Context *ctx, PT_Peer *peer);
 void      PT_Disconnect(PT_Context *ctx, PT_Peer *peer);
 void      PT_DisconnectAll(PT_Context *ctx);
+
+/* ------------------------------------------------------------------ */
+/* Who dials whom                                                      */
+/* ------------------------------------------------------------------ */
 
 /* Deterministic mesh-connect direction. Returns 1 if THIS node is the one that
    should PT_Connect to `peer` (this node has the lower IP), or 0 if it should
@@ -185,18 +196,18 @@ int       PT_ShouldInitiate(const PT_Context *ctx, const PT_Peer *peer);
    topology (e.g. a star/host model) simply leaves it off and calls PT_Connect
    itself. Enable once after PT_Init; PT_StartDiscovery still gates which peers
    become known. enable=0 turns it off (existing connections are left intact;
-   use PT_Disconnect/PT_DisconnectAll to tear them down). */
+   use PT_Disconnect/PT_DisconnectAll to tear them down). A dial that fails
+   is reported to PT_OnError, at most once a minute, and tried again. */
 void      PT_EnableAutoMesh(PT_Context *ctx, int enable);
 
 /* ------------------------------------------------------------------ */
-/* Messaging (3)                                                       */
+/* Messaging                                                           */
 /* ------------------------------------------------------------------ */
 
 /* The largest reliable message, the same between any two peers: a 4 MB
    Mac has to be able to receive it. PT_Send and PT_Broadcast refuse a
    longer one with PT_ERR_NO_ROOM and queue nothing. Fast messages are
-   limited to 1400 bytes; a longer one is refused with
-   PT_ERR_SEND_FAILED. */
+   limited to 1400 bytes, refused the same way. */
 #define PT_MAX_MESSAGE_SIZE 4096
 
 /* type is yours to choose, 0 to 253. 254 and 255 are PeerTalk's own:
@@ -210,18 +221,21 @@ void      PT_RegisterMessage(PT_Context *ctx, unsigned char type,
 
 /* To one connected peer. data is copied or sent before the call returns. If
    the peer stops keeping up and the send queue fills, the link is dropped
-   rather than a reliable message lost. */
+   rather than a reliable message lost. PT_OK is not delivery: when
+   PT_OnDisconnected fires, take anything sent lately as perhaps not
+   arrived. peer must still be good: drop kept pointers in PT_OnPeerLost. */
 PT_Status PT_Send(PT_Context *ctx, PT_Peer *peer,
                   unsigned char type, const void *data, size_t len);
 
 /* PT_Send to every connected peer (not to peers only discovered). PT_OK if
    at least one took it, or if none is connected; PT_ERR_SEND_FAILED if none
-   took it. Not the same as PT_SendUDPBroadcast or PT_DebugSend below. */
+   took it. A message that is too long is PT_ERR_NO_ROOM either way. Not the
+   same as PT_SendUDPBroadcast or PT_DebugSend below. */
 PT_Status PT_Broadcast(PT_Context *ctx, unsigned char type,
                        const void *data, size_t len);
 
 /* ------------------------------------------------------------------ */
-/* Event loop (1)                                                      */
+/* Event loop                                                          */
 /* ------------------------------------------------------------------ */
 
 /* Does all the work and runs all the callbacks. Call it on every pass of
@@ -230,36 +244,62 @@ PT_Status PT_Broadcast(PT_Context *ctx, unsigned char type,
 void PT_Poll(PT_Context *ctx);
 
 /* ------------------------------------------------------------------ */
-/* Callback registration (6)                                           */
+/* Callback registration                                               */
 /* ------------------------------------------------------------------ */
 
+/* Callbacks run inside PT_Poll, except where noted. One of each kind (one
+   per type for messages): registering again replaces it, NULL removes it.
+   Register before PT_StartDiscovery. */
+
+/* A machine has announced itself for the first time, or again after its
+   connection ended: it is then reported again without having been lost.
+   A machine that connects to us before we hear it gets PT_OnConnected
+   first, with an empty name, and may never be reported here. */
 void PT_OnPeerDiscovered(PT_Context *ctx, PT_PeerCallback cb,
                          void *user_data);
 
+/* The peer is gone: it quit, or was not connected and not heard for 15 s. A
+   connected peer gets PT_OnDisconnected first. A dial still under way is
+   dropped without PT_OnError. peer is good until this returns: drop every
+   copy you kept. Not called by PT_Shutdown. */
 void PT_OnPeerLost(PT_Context *ctx, PT_PeerCallback cb,
                    void *user_data);
 
+/* A connection is up, whether you dialled or they did. PT_Send works from
+   now until PT_OnDisconnected. */
 void PT_OnConnected(PT_Context *ctx, PT_PeerCallback cb,
                     void *user_data);
 
+/* Only after PT_OnConnected, once. The peer stays known and may be dialled
+   again; PT_OnPeerDiscovered or PT_OnPeerLost follows later. A link that is
+   replaced is reported here and then in PT_OnConnected. Also runs inside
+   PT_Disconnect and PT_DisconnectAll, before they return. */
 void PT_OnDisconnected(PT_Context *ctx, PT_DisconnectCallback cb,
                        void *user_data);
 
+/* From a connected peer only: after PT_OnConnected, never after
+   PT_OnDisconnected. Reliable messages arrive in the order sent. */
 void PT_OnMessage(PT_Context *ctx, unsigned char type,
                   PT_MessageCallback cb, void *user_data);
 
+/* A dial failed (peer set), there was no room for another peer (peer NULL,
+   at most once a minute), or a message too large for us arrived (peer
+   set). Failed sends are not reported here: PT_Send returns them. */
 void PT_OnError(PT_Context *ctx, PT_ErrorCallback cb,
                 void *user_data);
 
 /* ------------------------------------------------------------------ */
-/* Configuration (1)                                                   */
+/* This machine                                                        */
 /* ------------------------------------------------------------------ */
 
 /* As for PT_Init. Others see the new name at the next announcement. */
 PT_Status PT_SetName(PT_Context *ctx, const char *name);
 
+/* One static buffer, overwritten by the next call. */
+const char      *PT_LocalAddress(const PT_Context *ctx);
+
 /* ------------------------------------------------------------------ */
-/* Peer info (7)                                                       */
+/* Peers                                                               */
 /* ------------------------------------------------------------------ */
 
 /* Every peer known, connected or not: at most 32 on Mac OS X and POSIX, 7
@@ -269,19 +309,11 @@ PT_Status PT_SetName(PT_Context *ctx, const char *name);
 int              PT_GetPeerCount(const PT_Context *ctx);
 PT_Peer         *PT_GetPeer(PT_Context *ctx, int index);
 
-/* PT_PeerName and PT_PeerAddress return the peer's own strings: they last
-   as long as the peer, and the name may change when it is announced again.
-   The name is "" for a peer that connected before being discovered.
-   PT_LocalAddress uses one static buffer, overwritten by the next call. */
+/* The peer's own strings: they last as long as the peer, and the name may
+   change when it is announced again. The name is "" for a peer that
+   connected before being discovered. */
 const char      *PT_PeerName(const PT_Peer *peer);
 const char      *PT_PeerAddress(const PT_Peer *peer);
-const char      *PT_LocalAddress(const PT_Context *ctx);
-
-/* Your own datagram, as it is, to every machine on the subnet. It is not a
-   PeerTalk message: PT_OnMessage never sees it and you read it with your own
-   socket. Do not use ports 7353 to 7355. */
-PT_Status        PT_SendUDPBroadcast(PT_Context *ctx, unsigned short port,
-                                     const void *data, size_t len);
 
 PT_PeerState     PT_GetPeerState(const PT_Peer *peer);
 
@@ -292,7 +324,19 @@ int              PT_GetPeerRank(const PT_Context *ctx,
                                 const PT_Peer *peer);
 
 /* ------------------------------------------------------------------ */
-/* Debug broadcast (3)                                                 */
+/* Your own datagrams                                                  */
+/* ------------------------------------------------------------------ */
+
+/* No part of PeerTalk's messaging: the bytes go as they are to every machine
+   on the subnet, PT_OnMessage never sees them, and you read them with your
+   own socket. It saves an application that wants to announce something of
+   its own (a log or status line) from writing MacTCP or Open Transport
+   code. Do not use ports 7353 to 7355, and keep it under 1400 bytes. */
+PT_Status        PT_SendUDPBroadcast(PT_Context *ctx, unsigned short port,
+                                     const void *data, size_t len);
+
+/* ------------------------------------------------------------------ */
+/* Debug broadcast                                                     */
 /* ------------------------------------------------------------------ */
 
 /* Log lines broadcast on the subnet for another machine to read (port 0

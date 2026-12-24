@@ -27,6 +27,7 @@ typedef OTNotifyProcPtr OTNotifyUPP;
 #define kOTInvalidEndpointRef  ((EndpointRef)0)
 #define kDefaultInetInterface  (-1L)
 
+#define T_MORE        0x0001     /* an OTFlags bit, not an event */
 #define T_LISTEN      0x0001
 #define T_CONNECT     0x0002
 #define T_DATA        0x0004

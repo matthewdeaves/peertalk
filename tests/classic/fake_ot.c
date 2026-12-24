@@ -36,7 +36,13 @@ struct FakeEP {
     int           uderr, unbound;
 };
 
-typedef struct { int port; size_t len; InetHost ip; unsigned char d[1600]; } Dgram;
+/* off: how much of it earlier reads have taken */
+typedef struct {
+    int port;
+    size_t len, off;
+    InetHost ip;
+    unsigned char d[4096];
+} Dgram;
 
 static struct FakeEP s_ep[NEP];
 static Dgram         s_q[NUDP];
@@ -212,6 +218,7 @@ static int s_nnames;
 OSStatus OTListen(EndpointRef ep, TCall *call)
 {
     InetAddress *a = (InetAddress *)(void *)call->addr.buf;
+    if (ep->pend & T_DISCONNECT) return kOTLookErr;
     if (s_stuck || !ep->nlisten) return kOTNoDataErr;
     OTInitInetAddress(a, 4000, ep->listen_ip[0]);
     call->sequence = (long)ep->listen_ip[0];
@@ -299,9 +306,13 @@ OTResult OTRcv(EndpointRef ep, void *buf, OTByteCount n, OTFlags *flags)
     return (OTResult)take;
 }
 
+static int s_refusals;
+int fake_refusals(void) { return s_refusals; }
+
 OSStatus OTSndDisconnect(EndpointRef ep, TCall *call)
 {
     if (ep->listener_qlen) {
+        s_refusals++;
         if (call && s_stuck && call->sequence == s_stuck) {
             s_stuck = 0;
             if (ep->nlisten) notify(ep, T_LISTEN);
@@ -353,11 +364,25 @@ OSStatus OTRcvUData(EndpointRef ep, TUnitData *u, OTFlags *flags)
     *flags = 0;
     if (ep->uderr) return kOTLookErr;
     for (i = 0; i < s_nq; i++) {
+        size_t n;
         if (s_q[i].port != ep->port) continue;
-        a = (InetAddress *)(void *)u->addr.buf;
-        OTInitInetAddress(a, 4000, s_q[i].ip);
-        memcpy(u->udata.buf, s_q[i].d, s_q[i].len);
-        u->udata.len = (OTByteCount)s_q[i].len;
+        /* As XTI: the sender comes with the first piece only, and T_MORE
+           says there is more of this datagram to read. */
+        u->addr.len = 0;
+        if (s_q[i].off == 0) {
+            a = (InetAddress *)(void *)u->addr.buf;
+            OTInitInetAddress(a, 4000, s_q[i].ip);
+            u->addr.len = sizeof(*a);
+        }
+        n = s_q[i].len - s_q[i].off;
+        if (n > u->udata.maxlen) n = u->udata.maxlen;
+        memcpy(u->udata.buf, s_q[i].d + s_q[i].off, n);
+        u->udata.len = (OTByteCount)n;
+        s_q[i].off += n;
+        if (s_q[i].off < s_q[i].len) {
+            *flags = T_MORE;
+            return kOTNoError;
+        }
         memmove(s_q + i, s_q + i + 1, sizeof(Dgram) * (size_t)(s_nq - i - 1));
         s_nq--;
         return kOTNoError;
@@ -612,8 +637,9 @@ void fake_udp(int port, const void *data, size_t len, unsigned long ip)
 {
     EndpointRef ep = udp_on(port);
     Dgram *d;
-    if (s_nq >= NUDP) return;
+    if (s_nq >= NUDP || len > sizeof(d->d)) return;
     d = &s_q[s_nq++];
+    d->off = 0;
     d->port = port;
     d->len = len;
     d->ip = (InetHost)ip;
@@ -630,6 +656,16 @@ int fake_udp_pending(int port)
     for (i = 0; i < s_nq; i++) n += (s_q[i].port == port);
     return n;
 }
+
+void fake_listener_abort(int noticed)
+{
+    EndpointRef l = listener();
+    l->pend |= T_DISCONNECT;
+    if (noticed) notify(l, T_DISCONNECT);
+}
+
+int fake_listener_pending(void) { return (listener()->pend != 0); }
+int fake_listener_queued(void) { return listener()->nlisten; }
 
 void fake_udp_error(int port)
 {

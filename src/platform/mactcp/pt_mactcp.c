@@ -644,7 +644,6 @@ static PT_Status mactcp_init(PT_Context_Internal *ctx)
     if (!open_udp(&g_mactcp.discovery_udp, 0, PT_DISCOVERY_PORT) ||
         !open_udp(&g_mactcp.message_udp, 1, PT_UDP_MSG_PORT)) goto fail;
 
-    ctx->platform_state = &g_mactcp;
 
     CLOG_INFO("MacTCP initialized (IP: %lu.%lu.%lu.%lu)",
               (ctx->local_ip >> 24) & 0xFF,
@@ -732,7 +731,6 @@ static void heal_tcp_pool(void)
 static void mactcp_shutdown(PT_Context_Internal *ctx)
 {
     release_all();
-    ctx->platform_state = NULL;
 }
 
 /* Queue a datagram without waiting.  With every block still in flight it is
