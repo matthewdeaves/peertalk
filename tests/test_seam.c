@@ -983,7 +983,6 @@ static void test_auto_mesh_sweep(void)
     g_ctx->platform_ops = saved;
     reset_all_peers();
     g_ctx->auto_mesh = 0;
-    g_ctx->local_ip = 0;
 }
 
 /* The higher IP accepts but cannot be dialled (its firewall): after a
@@ -1205,11 +1204,11 @@ static void test_accessors(void)
           "a peer's address as a number, first part highest");
     now_local = g_ctx->local_ip;
     g_ctx->local_ip = htonl(0xC0000207UL);
-    CHECK(PT_LocalIP(pub) == 0xC0000207UL &&
+    p->in_use = q->in_use = 0;
+    CHECK(PT_LocalIP(pub, NULL) == 0xC0000207UL &&
           strcmp(PT_LocalAddress(pub), "192.0.2.7") == 0, "and this one's");
-    g_ctx->local_ip = 0;
-    CHECK(PT_LocalIP(pub) == 0 && PT_LocalIP(NULL) == 0 &&
-          PT_PeerIP(NULL) == 0, "0 when there is none");
+    CHECK(PT_PeerIP(NULL) == 0, "no peer, no address");
+    p->in_use = q->in_use = 1;
     g_ctx->local_ip = now_local;
 
     /* only links count towards a rank */
@@ -1324,7 +1323,6 @@ static void test_auto_mesh_fallback(void)
 
     g_ctx->platform_ops = saved;
     reset_all_peers();
-    g_ctx->local_ip = 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -3288,14 +3286,27 @@ static void test_debug_prefix_follows_address(void)
     g_ctx->debug_prefix_len = 0;
 }
 
-/* An interface list and a record of where datagrams went, in place of the
-   system's while g_fake_net is set. */
+/* An interface list, a default route and a record of where datagrams went,
+   in place of the system's while g_fake_net is set. */
+typedef struct {
+    const char *ip;
+    unsigned int flags;
+} FakeIf;
+
+#define LAN_IF (IFF_UP | IFF_RUNNING | IFF_BROADCAST)
+#define VPN_IF (IFF_UP | IFF_RUNNING | IFF_POINTOPOINT)
+
+static const FakeIf TWO_SUBNETS[] = {
+    {"192.0.2.10", LAN_IF}, {"192.0.2.11", LAN_IF}, {"198.51.100.5", LAN_IF}};
+
 static int g_fake_net, g_sent_to_count;
 static unsigned long g_sent_to[16];
+static const FakeIf *g_ifs = TWO_SUBNETS;
+static int g_if_count = 3;
+static const char *g_route;         /* default route's address; NULL none */
 
 int getifaddrs(struct ifaddrs **list)
 {
-    static const char *ips[3] = {"192.0.2.10", "192.0.2.11", "198.51.100.5"};
     static struct ifaddrs ifa[3];
     static struct sockaddr_in addr[3], mask;
     static char name[] = "fake0";
@@ -3308,16 +3319,16 @@ int getifaddrs(struct ifaddrs **list)
     }
     mask.sin_family = AF_INET;
     mask.sin_addr.s_addr = inet_addr("255.255.255.0");
-    for (i = 0; i < 3; i++) {
+    for (i = 0; i < g_if_count; i++) {
         addr[i].sin_family = AF_INET;
-        addr[i].sin_addr.s_addr = inet_addr(ips[i]);
-        ifa[i].ifa_next = i < 2 ? &ifa[i + 1] : NULL;
+        addr[i].sin_addr.s_addr = inet_addr(g_ifs[i].ip);
+        ifa[i].ifa_next = i + 1 < g_if_count ? &ifa[i + 1] : NULL;
         ifa[i].ifa_name = name;
-        ifa[i].ifa_flags = IFF_UP | IFF_BROADCAST;
+        ifa[i].ifa_flags = g_ifs[i].flags;
         ifa[i].ifa_addr = (struct sockaddr *)&addr[i];
         ifa[i].ifa_netmask = (struct sockaddr *)&mask;
     }
-    *list = ifa;
+    *list = g_if_count ? ifa : NULL;
     return 0;
 }
 
@@ -3347,6 +3358,51 @@ ssize_t sendto(int fd, const void *data, size_t len, int flags,
     return real(fd, data, len, flags, to, tolen);
 }
 
+/* The POSIX backend finds the default route with connect and getsockname. */
+int connect(int fd, const struct sockaddr *to, socklen_t tolen)
+{
+    int (*real)(int, const struct sockaddr *, socklen_t);
+
+    if (g_fake_net) {
+        if (g_route) return 0;
+        errno = ENETUNREACH;
+        return -1;
+    }
+    *(void **)&real = dlsym(RTLD_NEXT, "connect");
+    return real(fd, to, tolen);
+}
+
+int getsockname(int fd, struct sockaddr *name, socklen_t *len)
+{
+    int (*real)(int, struct sockaddr *, socklen_t *);
+
+    if (g_fake_net) {
+        struct sockaddr_in in;
+        memset(&in, 0, sizeof(in));
+        in.sin_family = AF_INET;
+        in.sin_addr.s_addr = inet_addr(g_route);
+        memcpy(name, &in, sizeof(in));
+        return 0;
+    }
+    *(void **)&real = dlsym(RTLD_NEXT, "getsockname");
+    return real(fd, name, len);
+}
+
+/* One discovery broadcast on a host with these interfaces. */
+static void broadcast_on(const FakeIf *ifs, int count, const char *route)
+{
+    g_ifs = ifs;
+    g_if_count = count;
+    g_route = route;
+    g_sent_to_count = 0;
+    g_fake_net = 1;
+    pt_discovery_broadcast(g_ctx);
+    g_fake_net = 0;
+    g_ifs = TWO_SUBNETS;
+    g_if_count = 3;
+    g_route = NULL;
+}
+
 static int sends_to(const char *ip)
 {
     int i, n = 0;
@@ -3359,18 +3415,57 @@ static int sends_to(const char *ip)
 /* Two interfaces on one subnet: one broadcast there, not two. */
 static void test_one_broadcast_per_subnet(void)
 {
-    unsigned long saved = g_ctx->local_ip;
-
     printf("[one_broadcast_per_subnet]\n");
     reset_all_peers();
-    g_sent_to_count = 0;
-    g_fake_net = 1;
-    pt_discovery_broadcast(g_ctx);
-    g_fake_net = 0;
+    broadcast_on(TWO_SUBNETS, 3, NULL);
     CHECK(sends_to("192.0.2.255") == 1, "the shared subnet once");
     CHECK(sends_to("198.51.100.255") == 1, "the other one too");
     pt_discovery_broadcast(g_ctx);      /* back to the real addresses */
-    g_ctx->local_ip = saved;
+}
+
+/* Who am I: what the peers see, whatever the default route says, and nothing
+   at all with no network. */
+static void test_local_address(void)
+{
+    static const FakeIf vpn[] = {{"100.64.0.9", VPN_IF}, {"10.0.0.2", LAN_IF}};
+    static const FakeIf only_vpn[] = {{"100.64.0.9", VPN_IF}};
+    static const FakeIf two[] = {{"10.0.0.2", LAN_IF}, {"198.51.100.5", LAN_IF}};
+    PT_Context *pub = (PT_Context *)g_ctx;
+    PT_Peer_Internal *far, *near;
+
+    printf("[local_address]\n");
+    reset_all_peers();
+    broadcast_on(vpn, 2, "100.64.0.9");
+    CHECK(PT_LocalIP(pub, NULL) == 0x0A000002UL &&
+          strcmp(PT_LocalAddress(pub), "10.0.0.2") == 0,
+          "the LAN's, not the VPN's");
+    broadcast_on(only_vpn, 1, "100.64.0.9");
+    CHECK(PT_LocalIP(pub, NULL) == 0x64400009UL, "a VPN alone will do");
+    broadcast_on(two, 0, NULL);
+    CHECK(PT_LocalIP(pub, NULL) == 0 && PT_LocalIP(NULL, NULL) == 0 &&
+          PT_LocalAddress(pub)[0] == '\0', "0 and \"\" with no network");
+
+    far = fresh_peer(PT_PEER_DISCOVERED);
+    far->ip_addr = htonl(0x7F000002UL);
+    CHECK(PT_LocalIP(pub, (PT_Peer *)far) == 0x7F000001UL &&
+          PT_ShouldInitiate(pub, (PT_Peer *)far) == 1,
+          "loopback for a peer that is there");
+    reset_all_peers();
+
+    broadcast_on(two, 2, "10.0.0.2");
+    far = fresh_peer(PT_PEER_DISCOVERED);
+    far->ip_addr = htonl(0xC6336407UL);             /* 198.51.100.7 */
+    CHECK(PT_LocalIP(pub, NULL) == 0xC6336405UL &&
+          PT_LocalIP(pub, (PT_Peer *)far) == 0xC6336405UL,
+          "as a known peer sees us");
+    near = pt_alloc_peer(g_ctx);
+    near->ip_addr = htonl(0x0A000007UL);
+    near->state = PT_PEER_CONNECTED;
+    CHECK(PT_LocalIP(pub, NULL) == 0x0A000002UL &&
+          PT_LocalIP(pub, (PT_Peer *)far) == 0xC6336405UL,
+          "a connected one comes first");
+    reset_all_peers();
+    pt_discovery_broadcast(g_ctx);      /* back to the real addresses */
 }
 
 /* A chunk that does not continue the message drops it, so that a good last
@@ -5360,6 +5455,7 @@ static void (*const g_tests[])(void) = {
     test_peer_changes_name,
     test_debug_prefix_follows_address,
     test_one_broadcast_per_subnet,
+    test_local_address,
     test_chunk_changes,
     test_self_slot_removed,
     test_wall_clock_jump,
@@ -5431,7 +5527,12 @@ int main(void)
     PT_OnPeerDiscovered(pub, on_disc_found, NULL);
     PT_OnPeerLost(pub, on_lost, NULL);
 
-    for (i = 0; i < sizeof(g_tests) / sizeof(g_tests[0]); i++) g_tests[i]();
+    for (i = 0; i < sizeof(g_tests) / sizeof(g_tests[0]); i++) {
+        unsigned long local = g_ctx->local_ip;  /* several set their own */
+
+        g_tests[i]();
+        g_ctx->local_ip = local;
+    }
     test_shutdown_log_sink(pub);
     test_shutdown_inside_callback(0);
     test_shutdown_inside_callback(1);

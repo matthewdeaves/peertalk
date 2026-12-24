@@ -50,11 +50,15 @@ New:
 
 - `PT_SetAppID`. A program that does not call it behaves as before.
 - `PT_PeerIP` and `PT_LocalIP`, the addresses as numbers.
+  `PT_LocalIP(ctx, peer)` is this machine's address as that peer sees it.
 - `PT_StartDebugBroadcast` and `PT_StopDebugBroadcast`. The old names,
   `PT_EnableDebugBroadcast` and `PT_DisableDebugBroadcast`, still work.
 
 Results that differ:
 
+- With no network, `PT_LocalAddress` is "" (POSIX gave "127.0.0.1").
+- `PT_LocalAddress` is the address the peers see, which is not the default
+  route's when that leads through a VPN.
 - `PT_Connect` on a connected peer returns `PT_OK` (was
   `PT_ERR_NOT_CONNECTED`).
 - A fast message over 1400 bytes is refused with `PT_ERR_NO_ROOM` (was

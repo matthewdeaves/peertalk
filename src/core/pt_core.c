@@ -35,10 +35,24 @@ int pt_ip_cmp(unsigned long a, unsigned long b)
     return 0;
 }
 
+/* 127.0.0.1, in network byte order like every address here. */
+static unsigned long pt_loopback_ip(void)
+{
+    unsigned long ip = 0;
+    unsigned char *b = (unsigned char *)&ip;
+
+    b[0] = 127;
+    b[3] = 1;
+    return ip;
+}
+
 unsigned long pt_local_ip_for(const PT_Context_Internal *ctx,
                               unsigned long peer_ip)
 {
     int i;
+
+    /* only a peer on loopback (the tests) sees us there */
+    if (*(const unsigned char *)&peer_ip == 127) return pt_loopback_ip();
     for (i = 0; i < ctx->own_count; i++) {
         if (ctx->own_mask[i] != 0 &&
             ((ctx->own_ip[i] ^ peer_ip) & ctx->own_mask[i]) == 0) {
@@ -46,6 +60,25 @@ unsigned long pt_local_ip_for(const PT_Context_Internal *ctx,
         }
     }
     return ctx->local_ip;
+}
+
+/* The address the peers see: of a connected one, else of any known one,
+   else the one announcements leave from (0 with no network). */
+static unsigned long pt_self_ip(const PT_Context_Internal *ctx)
+{
+    const PT_Peer_Internal *any = NULL;
+    int i;
+
+    for (i = 0; i < ctx->max_peers; i++) {
+        const PT_Peer_Internal *p = &ctx->peers[i];
+
+        if (!p->in_use) continue;
+        if (p->state == PT_PEER_CONNECTED) {
+            return pt_local_ip_for(ctx, p->ip_addr);
+        }
+        if (!any) any = p;
+    }
+    return any ? pt_local_ip_for(ctx, any->ip_addr) : ctx->local_ip;
 }
 
 void pt_format_ip(unsigned long ip, char *buf)
@@ -1169,10 +1202,14 @@ unsigned long PT_PeerIP(const PT_Peer *pub_peer)
     return peer ? pt_ip_number(peer->ip_addr) : 0;
 }
 
-unsigned long PT_LocalIP(const PT_Context *pub_ctx)
+unsigned long PT_LocalIP(const PT_Context *pub_ctx, const PT_Peer *pub_peer)
 {
     const PT_Context_Internal *ctx = (const PT_Context_Internal *)pub_ctx;
-    return ctx ? pt_ip_number(ctx->local_ip) : 0;
+    const PT_Peer_Internal *peer = (const PT_Peer_Internal *)pub_peer;
+
+    if (!ctx) return 0;
+    return pt_ip_number(peer ? pt_local_ip_for(ctx, peer->ip_addr)
+                             : pt_self_ip(ctx));
 }
 
 const char *PT_PeerAddress(const PT_Peer *pub_peer)
@@ -1186,8 +1223,10 @@ const char *PT_LocalAddress(const PT_Context *pub_ctx)
 {
     static char local_addr_str[16];
     const PT_Context_Internal *ctx = (const PT_Context_Internal *)pub_ctx;
-    if (!ctx || ctx->local_ip == 0) return "";
-    pt_format_ip(ctx->local_ip, local_addr_str);
+    unsigned long ip = ctx ? pt_self_ip(ctx) : 0;
+
+    if (ip == 0) return "";
+    pt_format_ip(ip, local_addr_str);
     return local_addr_str;
 }
 
@@ -1267,15 +1306,7 @@ int PT_GetPeerRank(const PT_Context *pub_ctx, const PT_Peer *pub_peer)
 
     if (!ctx) return -1;
 
-    /* The address the others know us by: the one on their subnet. */
-    self_ip = ctx->local_ip;
-    for (i = 0; i < ctx->max_peers; i++) {
-        if (ctx->peers[i].in_use &&
-            ctx->peers[i].state == PT_PEER_CONNECTED) {
-            self_ip = pt_local_ip_for(ctx, ctx->peers[i].ip_addr);
-            break;
-        }
-    }
+    self_ip = pt_self_ip(ctx);
 
     if (peer) {
         if (peer->state != PT_PEER_CONNECTED) return -1;

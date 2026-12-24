@@ -345,13 +345,19 @@ void PT_OnError(PT_Context *ctx, PT_ErrorCallback cb,
 /* As for PT_Init. Others see the new name at the next announcement. */
 PT_Status PT_SetName(PT_Context *ctx, const char *name);
 
-/* One static buffer, overwritten by the next call. */
-const char      *PT_LocalAddress(const PT_Context *ctx);
+/* This machine's IPv4 address as peer sees it, as a number with the first
+   part highest (10.0.0.2 is 0x0A000002) on every machine, so it can be
+   compared, sent or used as a key. With peer NULL it is the address the
+   peers see: that of a connected one, else of a known one, else the one
+   announcements leave from. Ask when you need it, not once at start-up: a
+   machine with a VPN or a second network has several addresses, and only a
+   peer settles which is meant. 0 without a context or a network; a loopback
+   address only for a peer on loopback. */
+unsigned long    PT_LocalIP(const PT_Context *ctx, const PT_Peer *peer);
 
-/* The same address as a number, the first part highest (10.0.0.2 is
-   0x0A000002) on every machine, so it can be compared, sent or used as a
-   key. 0 without a context or a network. */
-unsigned long    PT_LocalIP(const PT_Context *ctx);
+/* PT_LocalIP(ctx, NULL) as text, "" for 0. One static buffer, overwritten by
+   the next call. */
+const char      *PT_LocalAddress(const PT_Context *ctx);
 
 /* ------------------------------------------------------------------ */
 /* Peers                                                               */

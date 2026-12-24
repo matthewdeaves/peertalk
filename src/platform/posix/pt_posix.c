@@ -288,6 +288,10 @@ static void add_iface(PT_Context_Internal *ctx, const struct ifaddrs *ifa,
     ctx->own_count++;
 
     if (!(ifa->ifa_flags & IFF_BROADCAST)) return;
+    /* announcements leave from the first of these that is connected */
+    if (ctx->local_ip == 0 && (ifa->ifa_flags & IFF_RUNNING)) {
+        ctx->local_ip = (unsigned long)ip;
+    }
     for (i = 0; i < g_posix.bcast_count; i++) {
         if (net[i] == (ip & mask)) return;
     }
@@ -297,8 +301,9 @@ static void add_iface(PT_Context_Internal *ctx, const struct ifaddrs *ifa,
 }
 
 /* Record every address this host has and one broadcast address per subnet,
-   the default route's first.  Without a default route the first interface
-   supplies the local IP. */
+   the default route's first.  local_ip is the address peers can see: the
+   default route's only if it broadcasts (a VPN's does not), and 0, never
+   loopback, with no network. */
 static void scan_interfaces(PT_Context_Internal *ctx)
 {
     struct ifaddrs *list = NULL;
@@ -308,6 +313,7 @@ static void scan_interfaces(PT_Context_Internal *ctx)
     int pass;
 
     ctx->own_count = 0;
+    ctx->local_ip = 0;
     g_posix.bcast_count = 0;
     g_posix.bcast_primary = 0;
 
@@ -330,12 +336,9 @@ static void scan_interfaces(PT_Context_Internal *ctx)
     }
     if (list) freeifaddrs(list);
 
-    if (primary != 0) {
-        ctx->local_ip = primary;
-    } else if (ctx->own_count > 0) {
-        ctx->local_ip = ctx->own_ip[0];
-    } else {
-        ctx->local_ip = htonl(INADDR_LOOPBACK);
+    if (ctx->local_ip == 0) {
+        ctx->local_ip = primary != 0 || ctx->own_count == 0 ?
+                        primary : ctx->own_ip[0];
     }
 }
 

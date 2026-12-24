@@ -713,10 +713,8 @@ static PT_Status ot_udp_broadcast(PT_Context_Internal *ctx,
     /* TCP/IP may have had no address at init, or have been given a new one */
     if (port == PT_DISCOVERY_PORT) {
         InetInterfaceInfo info;
-        if (OTInetGetInterfaceInfo(&info, kDefaultInetInterface) ==
-                kOTNoError && info.fAddress != 0) {
-            ctx->local_ip = (unsigned long)info.fAddress;
-        }
+        ctx->local_ip = OTInetGetInterfaceInfo(&info, kDefaultInetInterface)
+                        == kOTNoError ? (unsigned long)info.fAddress : 0;
     }
 
     return send_datagram(us->ep, 0xFFFFFFFF, port, data, len);
