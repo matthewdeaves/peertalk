@@ -33,6 +33,8 @@ void pt_txq_flush(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
         peer->txq_len -= (size_t)took;
         if ((size_t)took < run) break;
     }
+    /* so the next message is in one piece: one send, not two */
+    if (peer->txq_len == 0) peer->txq_head = 0;
 }
 
 void pt_parting_begin(PT_Parting *p, PT_Peer_Internal *peer)
@@ -81,7 +83,9 @@ static void txq_put(PT_Peer_Internal *peer, const void *data, size_t len)
     if (tail >= peer->txq_size) tail -= peer->txq_size;   /* mull-ignore: cxx_ge_to_gt, at the end the first copy is empty */
     run = pt_at_most(len, peer->txq_size - tail);
     memcpy(peer->txq + tail, data, run);
-    memcpy(peer->txq, (const unsigned char *)data + run, len - run);
+    if (len > run) {    /* mull-ignore: cxx_gt_to_ge, copying nothing */
+        memcpy(peer->txq, (const unsigned char *)data + run, len - run);
+    }
     peer->txq_len += len;
 }
 

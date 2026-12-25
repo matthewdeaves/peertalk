@@ -73,10 +73,10 @@ quarter more. Times are at 7.83 MHz.
 | `PT_Poll` with nothing to do, no peers | 992 | 0.13 |
 | `PT_Poll` with nothing to do, one peer | 1,304 | 0.17 |
 | `PT_Poll` with nothing to do | 3,460 | 0.44 |
-| `PT_Poll` that sends eight keep-alives (every 2 s when idle) | 51,608 | 6.6 |
+| `PT_Poll` that sends eight keep-alives (every 2 s when idle) | 48,088 | 6.1 |
 | `PT_Poll` with one keep-alive in | 5,538 | 0.71 |
 | `PT_Send`, fast, 32 bytes | 2,740 | 0.35 |
-| `PT_Send`, reliable, 32 bytes | 5,578 | 0.71 |
+| `PT_Send`, reliable, 32 bytes | 5,124 | 0.65 |
 | `PT_Broadcast`, fast, 32 bytes to eight | 22,682 | 2.9 |
 | a fast message in, 32 bytes, to the end of its callback | 2,098 | 0.27 |
 | `PT_Poll` with one reliable message of 32 bytes in | 5,900 | 0.75 |

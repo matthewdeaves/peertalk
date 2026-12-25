@@ -1486,6 +1486,34 @@ static void test_frame_batch(void)
           "the unfinished one is kept, at the front");
 }
 
+/* A frame in two pieces is two sends, and MacTCP takes the second only when
+   the first is done: a queue with nothing in it starts again at its front. */
+static void test_empty_queue_starts_at_front(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Peer_Internal *p = fresh_peer(PT_PEER_CONNECTED);
+    static const unsigned char body[100];
+    size_t i, n;
+    int whole = 1;
+
+    printf("[empty_queue_starts_at_front]\n");
+    reset_recorders();
+    p->txq_head = p->txq_len = 0;
+    n = p->txq_size / sizeof(body) + 2;     /* past the end of the ring */
+    for (i = 0; i < n; i++) {
+        int before = g_tcp_sends;
+
+        PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, body,
+                sizeof(body));
+        if (g_tcp_sends != before + 1 ||
+            g_tcp_last_frame_len != sizeof(body) + PT_TCP_HEADER_SIZE) {
+            whole = 0;
+        }
+    }
+    CHECK(whole, "every message handed over in one piece");
+    g_ctx->platform_ops = saved;
+}
+
 /* A keepalive (type 254, zero payload) has no callback and must be
    consumed silently -- and consuming exactly 4 bytes is what lets the
    real frame right behind it still parse. */
@@ -6749,8 +6777,7 @@ static void test_queue_wraps(void)
         CHECK(p->txq_len == 0 && g_wire_len == 12 && g_wire[1] == 8 &&
               g_wire[2] == MSG_TYPE &&
               memcmp(g_wire + 4, counted(8), 8) == 0, "sent in order");
-        CHECK(p->txq_head == (at > 12 ? p->txq_size - at + 12 : 12 - at),
-              "the head is inside the ring");
+        CHECK(p->txq_head == 0, "an empty queue starts at the front");
     }
     g_wire_on = 0;
     g_ctx->platform_ops = saved;
@@ -7165,6 +7192,7 @@ static void (*const g_tests[])(void) = {
     test_frame_partial_then_rest,
     test_frame_two_back_to_back,
     test_frame_batch,
+    test_empty_queue_starts_at_front,
     test_frame_keepalive_consumed,
     test_chunked_reassembly,
     test_chunked_many,
