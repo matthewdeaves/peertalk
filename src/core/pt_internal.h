@@ -309,7 +309,7 @@ typedef struct PT_Context_Internal {
     int               peer_count;
 
     /* Message type registry */
-    PT_Transport  message_types[256];
+    unsigned char message_types[256];    /* a PT_Transport each */
 
     /* Callbacks */
     PT_Callbacks  callbacks;

@@ -1285,8 +1285,8 @@ static void test_refused_calls(void)
     PT_Context *pub = (PT_Context *)g_ctx;
     PT_PlatformOps *saved = install_mock_ops();
     PT_Peer_Internal *p;
-    PT_Transport goodbye = g_ctx->message_types[PT_MSG_TYPE_GOODBYE];
-    PT_Transport keepalive = g_ctx->message_types[PT_MSG_TYPE_KEEPALIVE];
+    unsigned char goodbye = g_ctx->message_types[PT_MSG_TYPE_GOODBYE];
+    unsigned char keepalive = g_ctx->message_types[PT_MSG_TYPE_KEEPALIVE];
     int listening = g_ctx->discovery_listening;
 
     printf("[refused_calls]\n");

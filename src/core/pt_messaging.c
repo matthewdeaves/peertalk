@@ -239,7 +239,7 @@ PT_Status PT_Send(PT_Context *pub_ctx, PT_Peer *pub_peer,
     }
     if (peer->state != PT_PEER_CONNECTED) return PT_ERR_NOT_CONNECTED;
 
-    transport = ctx->message_types[type];
+    transport = (PT_Transport)ctx->message_types[type];
 
     if (transport == PT_RELIABLE) {
         return send_reliable(ctx, peer, type, data, len);

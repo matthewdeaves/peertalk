@@ -609,12 +609,7 @@ PT_Status PT_Init(PT_Context **out_ctx, const char *name)
     pt_discovery_build_packet(ctx);
 
     /* Default all message types to PT_RELIABLE */
-    {
-        int i;
-        for (i = 0; i < 256; i++) {
-            ctx->message_types[i] = PT_RELIABLE;
-        }
-    }
+    memset(ctx->message_types, PT_RELIABLE, sizeof(ctx->message_types));
 
     /* The platform may size these from the memory it has. */
     if (pt_memory_allocate(ctx) != 0) {
