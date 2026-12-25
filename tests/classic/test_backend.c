@@ -1700,11 +1700,11 @@ static void t_memory(void)
     printf("  allocated %ld bytes\n", fake_allocated);
     CHECK(fake_allocated < 250000L, "under 250 KB");
     CHECK(buffers_inside_the_block(), "the peers' buffers are all inside it");
-    for (i = 0; i < 10; i++) {
+    for (i = 0; i < PT_MAC_MAX_PEERS + 2; i++) {
         accept_one(PEER_IP + 10UL + (unsigned long)i);
     }
     accepted = g_conn;
-    CHECK(accepted == 8, "eight links: eight players and a server");
+    CHECK(accepted == PT_MAC_MAX_PEERS, "as many links as the build allows");
 #ifndef PT_PLATFORM_OT
     accepted = fake_tcp_aborts();
     accept_one(PEER_IP + 30UL);
@@ -1802,7 +1802,7 @@ static void t_lent_while_sending(void)
     c = accept_one(PEER_IP);
     first = g_peer;
     for (i = 1; i < 3; i++) accept_one(PEER_IP + 10UL + (unsigned long)i);
-    for (i = 30; i < 35; i++) {     /* known and not linked: now every */
+    for (i = 30; i < 27 + PT_MAC_MAX_PEERS; i++) {  /* not linked: every */
         disc_pkt(PEER_IP + (unsigned long)i);   /* record with buffers */
         poll_n(1);                              /* is taken */
     }
@@ -1820,7 +1820,7 @@ static void t_lent_while_sending(void)
     late = accept_one(OTHER_IP);
     CHECK(late >= 0 && g_conn == 5 && g_peer != first &&
           ((PT_Peer_Internal *)first)->tcp_send_buf == NULL,
-          "a ninth record borrows its buffers");
+          "a record more borrows its buffers");
     CHECK(fake_sends_pending(c) > 0, "the old send still under way");
     PT_Send(ctx, g_peer, MSG_R, "new", 3);
     CHECK(fake_sends_pending(c) == 0, "stopped before its buffer is written");
@@ -2357,7 +2357,7 @@ static void t_accept_bounded(void)
     CHECK(taken > 0 && taken <= 4, "one poll takes a few callers");
     poll_n(10);
     CHECK(fake_listener_queued() == 0, "the others follow");
-    CHECK(g_conn == 8, "and every link is taken");
+    CHECK(g_conn == PT_MAC_MAX_PEERS, "and every link is taken");
 }
 
 /* OTAccept itself failing: the call is refused so the next one is not held
@@ -2461,12 +2461,12 @@ static void t_known_peers(void)
     hear_many(18);
     CHECK(PT_GetPeerCount(ctx) == 15, "fifteen are known");
     accept_one(MANY_IP(14));
-    for (i = 13; i >= 7; i--) {
+    for (i = 13; i > 14 - PT_MAC_MAX_PEERS; i--) {
         ok = ok && PT_Connect(ctx, peer_at(MANY_IP(i))) == PT_OK;
     }
-    CHECK(ok && g_conn == 1, "any eight of them are linked");
+    CHECK(ok && g_conn == 1, "as many of them as there are links");
     CHECK(PT_Connect(ctx, peer_at(MANY_IP(0))) == PT_ERR_NO_ROOM,
-          "and a ninth is told there is no room");
+          "and one more is told there is no room");
     CHECK(buffers_inside_the_block(), "the buffers moved stay in the block");
     PT_Disconnect(ctx, peer_at(MANY_IP(14)));
     CHECK(PT_Connect(ctx, peer_at(MANY_IP(0))) == PT_OK,
@@ -2493,16 +2493,20 @@ static void t_stranger_refused(void)
     int i;
     fake_free_mem = 2500000L;
     start();
-    for (i = 0; i < 9; i++) accept_one(MANY_IP(i));
-    CHECK(g_conn == 8 && PT_GetPeerCount(ctx) == 8, "eight, and no record");
+    for (i = 0; i <= PT_MAC_MAX_PEERS; i++) accept_one(MANY_IP(i));
+    CHECK(g_conn == PT_MAC_MAX_PEERS &&
+          PT_GetPeerCount(ctx) == PT_MAC_MAX_PEERS, "all links, no record");
 }
 
 static void t_short_pool(void)
 {
+    char said[24];
+
+    sprintf(said, "Only 2 of %d", PT_MAC_MAX_PEERS + 1);
     fake_fail_create = FIRST_POOL_CREATE + 2;
     keep_log();
     start();
-    CHECK(log_lines_with("Only 2 of 9") == 1, "a short pool is said");
+    CHECK(log_lines_with(said) == 1, "a short pool is said");
     accept_one(PEER_IP);
     accept_one(PEER_IP + 10UL);
     accept_one(PEER_IP + 11UL);
