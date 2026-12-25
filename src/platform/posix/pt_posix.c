@@ -128,24 +128,6 @@ unsigned long pt_platform_time(void)
 #endif
 }
 
-unsigned long pt_platform_ms(void)
-{
-#ifdef __APPLE__
-    mach_timebase_info_data_t tb;
-    mach_timebase_info(&tb);
-    return (unsigned long)(unsigned long long)
-        ((double)mach_absolute_time() * tb.numer / tb.denom / 1e6);
-#else
-    static unsigned long last;
-    struct timespec ts;
-    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
-        last = (unsigned long)ts.tv_sec * 1000UL +
-               (unsigned long)(ts.tv_nsec / 1000000L);
-    }
-    return last;
-#endif
-}
-
 void pt_platform_log_info(void)
 {
     struct utsname u;

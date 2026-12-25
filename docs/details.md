@@ -70,8 +70,8 @@ before it for the first program to use it), `PT_StartDiscovery` 33 ms,
 60 ms, so make those two calls behind a still screen.
 
 On the wire a 32-byte message is a 35-byte datagram or 36 bytes of the stream.
-A keep-alive is 10 bytes each way (6 of them for
-`PT_PeerDelay`'s round trip time, which an older peer skips), every 2 s on a
+A keep-alive is 10 bytes each way (6 of them say the sender is 2.0, and an
+older peer skips them), every 2 s on a
 link with nothing else to send, and every 5 s while fast messages go to a
 2.0 peer: seven links of a game that sends fast messages all the time cost 1.4
 keep-alives a second each way, not 3.5. Each machine also sends one
@@ -99,6 +99,10 @@ all the same.
 
 `PT_SendUDPBroadcast` is removed. A program that used it can send through a socket of its
 own, or with `PT_Broadcast` to reach the other players.
+
+Every call that reads something is now named `PT_Get...`. `PT_PeerName`,
+`PT_PeerAddress` and `PT_LocalAddress` still compile: the header turns them into
+`PT_GetPeerName` and so on.
 
 ### Moving from 1.x: the message callback
 

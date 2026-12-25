@@ -164,9 +164,7 @@ void pt_peer_reset_rx(PT_Peer_Internal *peer)
     peer->txq_len = 0;
     peer->tx_failed = 0;
     peer->last_fast = 0;
-    peer->echo_stamp = 0;
-    peer->delay = 0;
-    peer->stamps = 0;
+    peer->v2 = 0;
 }
 
 /* Cancel a dial in flight: release the half-open transport and clear the
@@ -230,7 +228,6 @@ PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx)
             ctx->peers[i].linked = 0;
             ctx->peers[i].auto_dial = 0;
             ctx->peers[i].held = 0;
-            ctx->peers[i].wanted = 0;
             ctx->peers[i].dial_why = PT_WHY_UNKNOWN;
             ctx->peers[i].dial_warned = 0;
             ctx->peers[i].in_use = 1;
@@ -269,7 +266,7 @@ static void pt_read_old_link(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
 static int pt_link_quiet(const PT_Context_Internal *ctx,
                          const PT_Peer_Internal *peer)
 {
-    if (peer->stamps && peer->last_udp != 0 &&
+    if (peer->v2 && peer->last_udp != 0 &&
         PT_ELAPSED(ctx->current_time, peer->last_udp) <=
             PT_KEEPALIVE_INTERVAL + 1) return 0;
     return PT_ELAPSED(ctx->current_time, peer->last_tcp_activity) >
@@ -963,7 +960,7 @@ static int pt_link_dead(const PT_Context_Internal *ctx,
 static unsigned long pt_keepalive_due(const PT_Context_Internal *ctx,
                                       PT_Peer_Internal *peer)
 {
-    if (peer->stamps && peer->last_fast != 0 &&
+    if (peer->v2 && peer->last_fast != 0 &&
         pt_age(&peer->last_fast, ctx->current_time) <
             PT_KEEPALIVE_INTERVAL) return PT_KEEPALIVE_SPARSE;
     return PT_KEEPALIVE_INTERVAL;
@@ -1058,9 +1055,7 @@ void pt_mesh_dial_sweep(PT_Context_Internal *ctx)
 
     for (i = 0; i < ctx->peer_top; i++) {
         PT_Peer_Internal *p = &ctx->peers[i];
-        if (!p->in_use || p->held || !(ctx->auto_mesh || p->wanted)) {
-            continue;
-        }
+        if (!p->in_use || p->held || !ctx->auto_mesh) continue;
         /* Only idle, dialable peers.  connect_start == 0 means no dial is
            in flight; a held one is the app's and still to be made. */
         if (p->connect_start != 0 || p->dial_held ||
@@ -1159,8 +1154,7 @@ void PT_Poll(PT_Context *pub_ctx)
     }
     pt_dial_held(ctx);
 
-    /* Maintain the full mesh (no-op unless PT_EnableAutoMesh or
-       PT_WantPeer).  Its timer is set to 0 for "now"; a call to find that
+    /* Maintain the full mesh (no-op unless PT_EnableAutoMesh).  Its timer is set to 0 for "now"; a call to find that
        it is not yet due costs a 68000 5 % of an empty poll, hence this
        test.  Unsigned: true at or past the timer, and for one more than an
        interval ahead, armed before the clock wrapped. */
@@ -1324,12 +1318,6 @@ const char *PT_GetLocalAddress(const PT_Context *pub_ctx)
     return local_addr_str;
 }
 
-unsigned long PT_PeerDelay(const PT_Peer *pub_peer)
-{
-    const PT_Peer_Internal *peer = (const PT_Peer_Internal *)pub_peer;
-    return peer ? peer->delay : 0;
-}
-
 PT_PeerState PT_GetPeerState(const PT_Peer *pub_peer)
 {
     const PT_Peer_Internal *peer = (const PT_Peer_Internal *)pub_peer;
@@ -1382,19 +1370,6 @@ void PT_EnableAutoMesh(PT_Context *pub_ctx, int enable)
     /* Dial ASAP on the next poll rather than after a full retry interval. */
     ctx->mesh_dial_timer = 0;   /* mull-ignore: cxx_assign_const, as above */
     CLOG_INFO("Auto-mesh %s", enable ? "enabled" : "disabled");
-}
-
-void PT_WantPeer(PT_Context *pub_ctx, PT_Peer *pub_peer, int want)
-{
-    PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
-    PT_Peer_Internal *peer = (PT_Peer_Internal *)pub_peer;
-
-    if (!ctx || !peer || !peer->in_use) return;
-    peer->wanted = want != 0;
-    if (peer->wanted) {
-        peer->held = 0;
-        ctx->mesh_dial_timer = 0;   /* dial on the next poll; mull-ignore: cxx_assign_const */
-    }
 }
 
 int PT_GetPeerRank(const PT_Context *pub_ctx, const PT_Peer *pub_peer)

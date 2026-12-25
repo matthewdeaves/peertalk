@@ -235,7 +235,6 @@ static void reset_all_peers(void)
         p->linked = 0;
         p->auto_dial = 0;
         p->held = 0;
-        p->wanted = 0;
         p->inbound = 0;
         p->mesh_wait = 0;
         p->dial_why = PT_WHY_UNKNOWN;
@@ -2923,71 +2922,29 @@ static PT_Peer_Internal *kept_peer(void)
     return p;
 }
 
-static unsigned short sent16(int at)
-{
-    const unsigned char *b = g_tcp_last_frame + PT_TCP_HEADER_SIZE + at;
-
-    return (unsigned short)((b[0] << 8) | b[1]);
-}
-
-static void hear_keepalive(PT_Peer_Internal *p, unsigned short stamp,
-                           unsigned short echo, unsigned short held)
-{
-    unsigned char f[10] = { 0, 6, PT_MSG_TYPE_KEEPALIVE, 0 };
-
-    f[4] = (unsigned char)(stamp >> 8);
-    f[5] = (unsigned char)stamp;
-    f[6] = (unsigned char)(echo >> 8);
-    f[7] = (unsigned char)echo;
-    f[8] = (unsigned char)(held >> 8);
-    f[9] = (unsigned char)held;
-    feed_bytes(p, f, sizeof(f));
-}
-
-/* The round trip comes from the stamp we sent coming back, less the time
-   the other side held it. */
-static void test_keepalive_delay(void)
+/* Six zero bytes go with a keepalive, and whoever sends six is 2.0. */
+static void test_keepalive_payload(void)
 {
     static const unsigned char OLD[] = { 0, 0, PT_MSG_TYPE_KEEPALIVE, 0 };
+    static const unsigned char NEW[] = { 0, 6, PT_MSG_TYPE_KEEPALIVE, 0,
+                                         0, 0, 0, 0, 0, 0 };
+    static const unsigned char ZERO[PT_KEEPALIVE_SIZE] = { 0 };
     PT_PlatformOps *saved;
     PT_Peer_Internal *p;
-    const PT_Peer *pub;
-    unsigned short now;
 
-    printf("[keepalive_delay]\n");
+    printf("[keepalive_payload]\n");
     saved = install_mock_ops();
     p = kept_peer();
-    pub = (const PT_Peer *)p;
     feed_bytes(p, OLD, sizeof(OLD));
-    CHECK(!p->stamps && PT_PeerDelay(pub) == 0, "1.14: empty, no delay");
+    CHECK(!p->v2, "1.14: empty");
     pt_messaging_send_keepalive(g_ctx, p);
-    CHECK(sent16(0) != 0 && sent16(2) == 0, "a stamp, nothing to echo");
-
-    now = (unsigned short)pt_platform_ms();
-    p->echo_at = (unsigned short)(now - 1000);
-    pt_messaging_send_keepalive(g_ctx, p);
-    CHECK((unsigned short)(sent16(0) - now) <=
-          (unsigned short)((unsigned short)pt_platform_ms() - now),
-          "the stamp is this moment");
-    CHECK(sent16(4) == (unsigned short)(sent16(0) - p->echo_at),
-          "and the time held is up to it");
-
-    hear_keepalive(p, 0x1234, 0, 0);
-    CHECK(p->stamps && PT_PeerDelay(pub) == 0, "2.0, no round trip yet");
-    pt_messaging_send_keepalive(g_ctx, p);
-    CHECK(sent16(2) == 0x1234 && sent16(4) < 1000, "its stamp goes back");
-    pt_messaging_send_keepalive(g_ctx, p);
-    CHECK(sent16(2) == 0, "once");
-
-    now = (unsigned short)pt_platform_ms();
-    hear_keepalive(p, 1, (unsigned short)(now - 500), 200);
-    CHECK(PT_PeerDelay(pub) >= 300 && PT_PeerDelay(pub) < 1300,
-          "round trip less the time held");
-    hear_keepalive(p, 1, (unsigned short)(now - 5), 5000);
-    CHECK(PT_PeerDelay(pub) > 0, "never zero once measured");
+    CHECK(g_tcp_last_frame[1] == PT_KEEPALIVE_SIZE &&
+          memcmp(g_tcp_last_frame + PT_TCP_HEADER_SIZE, ZERO,
+                 sizeof(ZERO)) == 0, "ours: six zero bytes");
+    feed_bytes(p, NEW, sizeof(NEW));
+    CHECK(p->v2, "six bytes heard: 2.0");
     PT_Disconnect((PT_Context *)g_ctx, (PT_Peer *)p);
-    CHECK(PT_PeerDelay(pub) == 0 && PT_PeerDelay(NULL) == 0,
-          "gone with the link");
+    CHECK(!p->v2, "gone with the link: the next may be 1.14");
 
     g_ctx->platform_ops = saved;
     reset_all_peers();
@@ -3014,7 +2971,7 @@ static void test_keepalive_sparse(void)
     p->last_fast = 1000 + PT_KEEPALIVE_INTERVAL;
     CHECK(due_after(p, PT_KEEPALIVE_INTERVAL) == 1, "1.14: as before");
 
-    p->stamps = 1;
+    p->v2 = 1;
     CHECK(due_after(p, PT_KEEPALIVE_INTERVAL) == 0,
           "2.0 with fast messages going: not yet");
     p->last_fast = 1000 + PT_KEEPALIVE_SPARSE;
@@ -3027,7 +2984,7 @@ static void test_keepalive_sparse(void)
        quiet, and fast messages from a 2.0 peer are not quiet */
     p = kept_peer();
     p->inbound = 1;
-    p->stamps = 1;
+    p->v2 = 1;
     g_ctx->current_time = 1000 + PT_KEEPALIVE_INTERVAL + 3;
     p->last_udp = g_ctx->current_time;
     CHECK(incoming_from(p->ip_addr, &p->platform_peer) == NULL,
@@ -3035,7 +2992,7 @@ static void test_keepalive_sparse(void)
     p->last_udp = g_ctx->current_time - (PT_KEEPALIVE_INTERVAL + 1);
     CHECK(incoming_from(p->ip_addr, &p->platform_peer) == NULL,
           "heard as long ago as two keepalives may be apart");
-    p->stamps = 0;
+    p->v2 = 0;
     CHECK(incoming_from(p->ip_addr, &p->platform_peer) != NULL,
           "a 1.14 peer silent by TCP has restarted");
 
@@ -5355,7 +5312,7 @@ static void test_stamps_after_wrap(void)
 
     /* a fast message from before the wrap must not pass for a new one */
     g_ctx->current_time = 100;
-    p->stamps = 1;
+    p->v2 = 1;
     p->last_udp = p->last_fast = BEFORE_THE_WRAP;
     p->last_tcp_send = p->last_tcp_activity = 100;
     pt_check_peer_timeouts(g_ctx);
@@ -5784,7 +5741,7 @@ static void test_reused_slot_starts_clean(void)
     p->tcp_recv_len = p->reassembly_total = p->reassembly_received = 4;
     p->txq_head = p->txq_len = 5;
     p->tx_failed = 1;
-    p->delay = 7;
+    p->v2 = 1;
     p->last_fast = 7;
     p->in_use = 0;
 
@@ -5800,7 +5757,7 @@ static void test_reused_slot_starts_clean(void)
            q->held | q->dial_why | q->dial_warned) == 0, "no marks");
     CHECK((q->tcp_recv_len | q->reassembly_total | q->reassembly_received |
            q->txq_head | q->txq_len) == 0 &&
-          (q->reassembly_type | q->tx_failed | q->delay) == 0, "no bytes");
+          (q->reassembly_type | q->tx_failed | q->v2) == 0, "no bytes");
     CHECK(q->last_fast == 0, "no fast message yet");
     CHECK(q->tcp_recv_buf == was.tcp_recv_buf && q->txq == was.txq,
           "its buffers kept");
@@ -7142,7 +7099,7 @@ static void (*const g_tests[])(void) = {
     test_redial_after_quiet_discovery,
     test_discovery_timeout,
     test_peer_timeouts,
-    test_keepalive_delay,
+    test_keepalive_payload,
     test_keepalive_sparse,
     test_udp_keeps_link,
     test_memory_layout,

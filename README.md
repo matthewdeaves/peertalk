@@ -97,8 +97,7 @@ Every function and every rule for calling it is in one header,
   again when a connection ends and the peer is still there, with no loss in
   between, so do not count players by it.
 - **Connecting.** Call `PT_EnableAutoMesh(ctx, 1)` and PeerTalk connects to
-  everyone it finds. Prefer to choose? Call `PT_Connect` for one dial, or
-  `PT_WantPeer` to keep a link to that peer alone.
+  everyone it finds. Prefer to choose? Call `PT_Connect`.
 - **Sending.** Register each message type as `PT_RELIABLE` (TCP, in order, up to
   4096 bytes) or `PT_FAST` (UDP, may be lost, up to 1400 bytes). Then `PT_Send`
   to one peer or `PT_Broadcast` to all.

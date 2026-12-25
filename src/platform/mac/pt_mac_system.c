@@ -128,14 +128,6 @@ unsigned long pt_platform_time(void)
     return seconds;
 }
 
-/* Ticks of 1/60 s: 1000 / 60 is 16 and 2/3, without overflow for a year. */
-unsigned long pt_platform_ms(void)
-{
-    unsigned long t = PT_TICKS();
-
-    return (t << 4) + (t << 1) / 3;
-}
-
 void pt_platform_log_info(void)
 {
     /* Gestalt with predefined selectors is Table B-3 safe */

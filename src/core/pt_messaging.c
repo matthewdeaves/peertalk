@@ -153,42 +153,17 @@ static PT_Status send_reliable(PT_Context_Internal *ctx,
 /* Internal: TCP keepalive and goodbye (zero-payload frames)           */
 /* ------------------------------------------------------------------ */
 
+/* A 2.0 keepalive carries six bytes, so that its sender is known for 2.0
+   and can be sent to less often.  They are zero, which says nothing: a later
+   version may put something there.  1.14 sends none and skips them. */
 void pt_messaging_send_keepalive(PT_Context_Internal *ctx,
                                  PT_Peer_Internal *peer)
 {
-    unsigned char p[PT_KEEPALIVE_SIZE];
-    unsigned short now, held;
+    static const unsigned char p[PT_KEEPALIVE_SIZE] = {0};
 
     /* Queued data keeps the link alive by itself. */
     if (peer->txq_len > 0) return;
-    now = (unsigned short)pt_platform_ms();
-    if (now == 0) now = 1;   /* mull-ignore: cxx_assign_const, one millisecond in 65536 */
-    held = (unsigned short)(now - peer->echo_at);
-    p[0] = (unsigned char)(now >> 8);
-    p[1] = (unsigned char)now;
-    p[2] = (unsigned char)(peer->echo_stamp >> 8);
-    p[3] = (unsigned char)peer->echo_stamp;
-    p[4] = (unsigned char)(held >> 8);
-    p[5] = (unsigned char)held;
-    peer->echo_stamp = 0;       /* sent back once: later it would be old */
     send_reliable(ctx, peer, PT_MSG_TYPE_KEEPALIVE, p, sizeof(p));
-}
-
-void pt_messaging_keepalive_heard(PT_Peer_Internal *peer,
-                                  const unsigned char *p, size_t len)
-{
-    unsigned short now, echo, held, trip;
-
-    if (len < PT_KEEPALIVE_SIZE) return;    /* 1.14: no payload */
-    now = (unsigned short)pt_platform_ms();
-    peer->stamps = 1;
-    peer->echo_stamp = (unsigned short)((p[0] << 8) | p[1]);
-    peer->echo_at = now;
-    echo = (unsigned short)((p[2] << 8) | p[3]);
-    if (echo == 0) return;
-    held = (unsigned short)((p[4] << 8) | p[5]);
-    trip = (unsigned short)(now - echo - held);
-    peer->delay = trip ? trip : 1;
 }
 
 void pt_messaging_send_goodbye(PT_Context_Internal *ctx,
@@ -433,9 +408,7 @@ static int process_frame(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
        whole declared frame goes, so a non-zero length cannot desync the
        stream); goodbye (255) disconnects. */
     if (msg_type == PT_MSG_TYPE_KEEPALIVE) {
-        pt_messaging_keepalive_heard(peer,
-                                     peer->tcp_recv_buf + PT_TCP_HEADER_SIZE,
-                                     payload_len);
+        if (payload_len >= PT_KEEPALIVE_SIZE) peer->v2 = 1;
         return PT_FRAME_CONSUME;
     }
 
