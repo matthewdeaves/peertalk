@@ -374,6 +374,18 @@ static OSErr tcp_rcv(Stream *s, TCPiopb *pb)
     return pb->ioResult;
 }
 
+#define NPEND 16
+static struct { UDPiopb *pb; unsigned char copy[1500]; size_t len; } s_wr[NPEND];
+int fake_releases_over_writes;      /* TCPRelease with a UDPWrite pending */
+unsigned long fake_released_at;     /* fake_ticks at the last TCPRelease */
+
+static int write_pending(void)
+{
+    int i;
+    for (i = 0; i < NPEND; i++) if (s_wr[i].pb) return 1;
+    return 0;
+}
+
 static OSErr control(void *p, int async)
 {
     TCPiopb *pb = (TCPiopb *)p;
@@ -453,6 +465,8 @@ static OSErr control(void *p, int async)
         s->rxlen = 0;
         break;
     case TCPRelease:
+        if (write_pending()) fake_releases_over_writes++;
+        fake_released_at = fake_ticks;
         fail_pending(s);
         s->used = 0;
         break;
@@ -467,8 +481,6 @@ OSErr PBOpenSync(ParamBlockRec *pb)
     return noErr;
 }
 
-#define NPEND 16
-static struct { UDPiopb *pb; unsigned char copy[1500]; size_t len; } s_wr[NPEND];
 static int s_udp_stall, s_fail_write, s_writes[2];
 static unsigned long s_stall_until;
 extern void (*fake_tick_hook)(void);

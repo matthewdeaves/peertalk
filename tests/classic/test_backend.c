@@ -2532,6 +2532,26 @@ static void t_quit_waits_a_while(void)
           "three seconds, not for ever");
 }
 
+/* The goodbye datagram leaves before the links are reset, or the far end
+   sees the reset first and calls it an error. */
+static void t_quit_says_so_first(void)
+{
+    unsigned long before;
+    start();
+    accept_one(PEER_IP);
+    fake_udp_stall_for(3);
+    PT_Shutdown(ctx);
+    CHECK(fake_releases_over_writes == 0, "the leave is out before the reset");
+
+    start();
+    accept_one(PEER_IP);
+    fake_udp_stall(1);
+    before = fake_ticks;
+    PT_Shutdown(ctx);
+    CHECK(fake_released_at - before >= 6 && fake_released_at - before <= 12,
+          "a few ticks, and no more, on a driver that does not answer");
+}
+
 static void t_quit_waits_for_a_message(void)
 {
     unsigned long before;
@@ -3231,6 +3251,7 @@ static const Test tests[] = {
     {"overflow", t_overflow},
 #ifdef PT_PLATFORM_MACTCP
     {"quit_waits_a_while", t_quit_waits_a_while},
+    {"quit_says_so_first", t_quit_says_so_first},
     {"quit_waits_for_a_message", t_quit_waits_for_a_message},
     {"udp_send_limits", t_udp_send_limits},
     {"two_sends", t_two_sends},

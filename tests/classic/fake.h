@@ -84,6 +84,9 @@ void   fake_udp(int port, const void *data, size_t len, unsigned long ip);
 int    fake_udp_pending(int port);
 
 void   fake_fail_send(int c);                /* the next send fails */
+extern int fake_releases_over_writes;        /* MacTCP: TCPRelease with a
+                                                UDPWrite still pending */
+extern unsigned long fake_released_at;       /* and the tick of the last */
 size_t fake_udp_last(unsigned char *out, size_t cap); /* last datagram sent */
 
 /* MacTCP only */

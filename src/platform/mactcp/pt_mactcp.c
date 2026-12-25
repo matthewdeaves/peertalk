@@ -47,6 +47,7 @@
 /* The wait at quit for a write or a release, when the memory it touches can
    be left behind; and how long before the user is told, when it cannot. */
 #define UDP_QUIT_TICKS      180
+#define LEAVE_TICKS         6       /* for the goodbye to go before the links */
 #define UDP_NOTICE_TICKS    600
 /* System heap left to others when the receive buffer goes there too. */
 #define SYS_HEAP_SPARE      8192L
@@ -833,9 +834,22 @@ static void heal_tcp_pool(PT_Context_Internal *ctx)
     g_mactcp.pool_short = 0;
 }
 
+/* The leave is only queued when PT_Shutdown gets here.  A link reset before it
+   is sent reads at the far end as an error, not a quit.  A few ticks only:
+   close_udp has the patience for a driver that does not answer. */
+static void send_leave_first(void)
+{
+    unsigned long start = TickCount();
+
+    while (udp_writing(&g_mactcp.discovery_udp) &&
+           TickCount() - start < LEAVE_TICKS)
+        SystemTask();
+}
+
 static void mactcp_shutdown(PT_Context_Internal *ctx)
 {
     pt_mac_leave_unwatch();
+    send_leave_first();
     release_all();
 }
 
