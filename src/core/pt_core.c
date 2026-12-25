@@ -146,15 +146,15 @@ PT_Peer_Internal *pt_find_peer_by_ip(PT_Context_Internal *ctx,
     return NULL;
 }
 
-/* Drop any partly received TCP frame / chunked message.  Called wherever a
-   slot gets a new transport or loses its old one, so no bytes from one
-   connection can bleed into the next. */
 size_t pt_at_most(size_t n, size_t limit)
 {
     /* at the limit both give the same */
     return n > limit ? limit : n;   /* mull-ignore: cxx_gt_to_ge */
 }
 
+/* Drop any partly received TCP frame / chunked message.  Called wherever a
+   slot gets a new transport or loses its old one, so no bytes from one
+   connection can bleed into the next. */
 void pt_peer_reset_rx(PT_Peer_Internal *peer)
 {
     peer->tcp_recv_len = 0;

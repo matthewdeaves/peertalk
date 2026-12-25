@@ -19,8 +19,6 @@
 #include <unistd.h>
 #include <string.h>
 #include "clog.h"
-#include <sys/wait.h>
-#include <unistd.h>
 
 #define PEER_IP  0x0A000001UL
 #define OTHER_IP 0x0A000009UL
@@ -590,8 +588,7 @@ static void t_streams_start_clean(void)
 /* Item 2: everything that arrived is read, not one segment per event. */
 static void t_read_all(void)
 {
-    static unsigned char wire[20000], body[500];
-    size_t n = 0;
+    static unsigned char body[500];
     int c, i;
     start();
     c = accept_one(PEER_IP);
@@ -601,9 +598,7 @@ static void t_read_all(void)
         fill(body, sizeof(body), i);
         len = frame(one, MSG_R, body, sizeof(body));
         fake_feed(c, one, len);
-        n += len;
     }
-    (void)wire; (void)n;
     poll_n(12);
     CHECK(g_msgs == 6, "all six segments delivered");
     CHECK(fake_unread(c) == 0, "nothing left in the transport");

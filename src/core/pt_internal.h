@@ -191,7 +191,6 @@ typedef struct PT_PlatformPeer {
 #elif defined(PT_PLATFORM_OT)
     void *endpoint;       /* OTEndpointSlot, NULL if not connected */
 #endif
-    int dummy; /* ensure non-empty struct on all platforms */
 } PT_PlatformPeer;
 
 /* ------------------------------------------------------------------ */
@@ -392,8 +391,8 @@ typedef struct {
 
 void   pt_platform_prepare(void);          /* before the first allocation */
 void   pt_platform_sizes(PT_Sizes *s);     /* in: defaults */
-/* PT_Init only, and not zeroed: clearing a Mac SE's 240 KB of buffers, which
-   nothing reads before writing, held it 0.6 s. */
+/* PT_Init only.  Nothing may count on zeroes: clearing a Mac SE's 240 KB of
+   buffers held it 0.6 s, so the Macs do not (POSIX does). */
 void  *pt_sys_alloc(size_t n);
 void   pt_sys_free(void *p);
 unsigned long pt_platform_time(void);      /* seconds, never 0 or set back */

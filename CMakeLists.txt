@@ -214,7 +214,6 @@ if(PT_PLATFORM STREQUAL "POSIX")
         target_link_libraries(${TEST_APP} PRIVATE peertalk clog)
     endforeach()
 
-    # White-box tests: their own build of the library, on ports of their own.
     # An object made against 1.x headers must not link with this library.
     add_executable(mixed_versions EXCLUDE_FROM_ALL tests/mixed_versions.c)
     target_link_libraries(mixed_versions PRIVATE peertalk clog)
@@ -226,6 +225,7 @@ if(PT_PLATFORM STREQUAL "POSIX")
                          PASS_REGULAR_EXPRESSION
                              "undefined reference.*PT_Init|\"_PT_Init\", referenced from")
 
+    # White-box tests: their own build of the library, on ports of their own.
     add_executable(test_seam tests/test_seam.c ${CORE_SOURCES} ${PLATFORM_SOURCES})
     target_include_directories(test_seam PRIVATE include src/core tests)
     target_compile_definitions(test_seam PRIVATE ${PLATFORM_DEFINE})

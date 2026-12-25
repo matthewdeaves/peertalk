@@ -55,7 +55,6 @@
 #define PT_ROUND_WINDOW()   ((void)0)
 #endif
 
-/* Endpoint states */
 #define CLOSING_DRAIN_MAX   8       /* events consumed per step */
 
 /* Event flag bit indices for OTAtomicSetBit/ClearBit (0-7 per byte).

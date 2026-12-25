@@ -42,7 +42,6 @@
 #define UDP_DRAIN_MAX       32
 #define CLOSING_DRAIN_MAX   8       /* receives per closing step */
 
-/* Stream states */
 #define UDP_TX_BLOCKS       4       /* UDPWrites in flight; [0] broadcast only */
 /* Longest wait at quit for writes: short when what a stuck one touches can be
    left behind, long when it cannot. */

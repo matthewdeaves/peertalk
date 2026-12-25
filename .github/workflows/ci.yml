@@ -48,16 +48,6 @@ jobs:
       - name: Install cppcheck
         run: sudo apt-get update && sudo apt-get install -y cppcheck=2.13.0-2ubuntu3
 
-      - name: Run cppcheck
-        run: |
-          cppcheck --error-exitcode=1 \
-            --enable=warning,performance \
-            --suppress=missingIncludeSystem \
-            --inline-suppr \
-            -I include \
-            -I src/core \
-            src/
-
       - name: Install the size and clone checkers
         run: |
           python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q lizard==1.24.3
@@ -68,6 +58,10 @@ jobs:
 
       - name: Check complexity, duplication and dead code
         run: cmake -B build && cmake --build build --target health
+
+      # as the release gate runs it, with the clog the build fetched
+      - name: Run cppcheck
+        run: CLOG_DIR=build/_deps/clog-src tools/cppcheck.sh
 
   # Cross-compilation using Retro68 container (has Apple's Universal Interfaces).
   # Fat Mac OS X has no job: it needs a vintage Mac (tools/build-macosx-fat.md).
