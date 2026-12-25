@@ -13,13 +13,16 @@ may take up to 75% of that (the `PeerTalk may take up to` log line, a ceiling),
 but takes far less on any but the smallest heaps. The `Mac sizing` log line
 estimates what it took. For 8 links and 15 known peers:
 
-| Free heap at `PT_Init` | MacTCP | Open Transport |
-|---|---|---|
-| under 2.7 MB | 175 KB | 151 KB |
-| 2.7 to 10.7 MB | 323 KB | 259 KB |
-| 10.7 MB or more | 803 KB | 723 KB |
+| Free heap at `PT_Init` | MacTCP | Open Transport | of it, each link's send queue |
+|---|---|---|---|
+| under 2.7 MB | 175 KB | 151 KB | 5.5 KB |
+| 2.7 to 10.7 MB | 323 KB | 259 KB | 19 KB |
+| 10.7 MB or more | 803 KB | 723 KB | 73 KB |
 
-With under about 300 KB free it also lowers the number of links. A program
+A link's send queue holds the reliable messages the network has not taken yet;
+one it has no room for is refused (`PT_ERR_QUEUE_FULL`) and the link is kept.
+With under 240 KB free (MacTCP; Open Transport: 208 KB) PeerTalk also lowers
+the number of links. A program
 that never needs the eighth may configure with `-DPT_MAC_MAX_PEERS=7`. The stack
 takes some memory of its own on top (Open Transport per endpoint).
 
@@ -43,7 +46,7 @@ leaves the discovery stream open (its port is taken until restart) and quits.
 
 If even the first block does not fit, there is no safe way out while a write is
 pending, and `PT_Shutdown` waits for as long as MacTCP takes. The program hears
-of this beforehand: `PT_OnError` gives `PT_ERR_INIT`, "No system heap: quitting
+of this beforehand: `PT_OnError` gives `PT_ERR_SLOW_QUIT`, "No system heap: quitting
 may wait for the network", at the first `PT_Poll`. After 10 s of waiting at
 quit, PeerTalk writes the volumes' buffers to disk and posts a Notification
 Manager alert asking the user to restart the Mac.
@@ -68,28 +71,36 @@ callback copy the message and return, and act after the poll. A second copy
 lands on the first, so the old one costs no work.
 
 ```c
-struct pos { unsigned char seq, x, y; };
-static struct pos g_pos[8];         /* one for each player */
-static unsigned char g_fresh;       /* a bit for each */
+#define POS_LEN 3                   /* a number, x, y: a byte each */
+static unsigned char g_pos[8][POS_LEN];     /* one for each player */
+static unsigned char g_fresh;               /* a bit for each */
 
 static void on_pos(PT_Peer *peer, unsigned char type,
                    const void *data, size_t len, void *user_data)
 {
     int i = player_of(peer);        /* yours: PT_GetPeerData serves */
 
-    if (len != sizeof(struct pos))
+    if (len != POS_LEN)
         return;
-    memcpy(&g_pos[i], data, len);   /* data is gone after this returns */
+    memcpy(g_pos[i], data, POS_LEN); /* data is gone after this returns */
     g_fresh |= 1 << i;
 }
 
-/* in the main loop */
-PT_Poll(ctx);
-for (i = 0; i < 8; i++)
-    if (g_fresh & (1 << i))
-        move_player(i, &g_pos[i]);  /* once, however many came */
-g_fresh = 0;
+static void move_players(PT_Context *ctx)   /* once a turn of the loop */
+{
+    int i;
+
+    PT_Poll(ctx);
+    for (i = 0; i < 8; i++)
+        if (g_fresh & (1 << i))
+            move_player(i, g_pos[i]);       /* once, however many came */
+    g_fresh = 0;
+}
 ```
+
+Send bytes, not a struct: a struct of three characters is 4 bytes on a 68k
+Mac and 3 on PowerPC, and a test of its size would drop every message from
+the other.
 
 The message itself still costs what it did: about 15 ms of an SE to receive,
 of which PeerTalk's own code is 0.27 ms. To spend less than that, send fewer.
@@ -136,7 +147,8 @@ keep-alive at once), every 2 s on a
 link with nothing else to send, and every 5 s while fast messages go to a
 2.0 peer: seven links of a game that sends fast messages all the time cost 1.4
 keep-alives a second each way, not 3.5. Each machine also sends one
-announcement every 2 s.
+announcement every 2 s. The name sent on a link costs a little on a 68000: a
+keep-alive in takes 2.0 % more than before it, a fast message in 1.1 % more.
 
 On a 68000 an idle link costs PeerTalk about 1 ms every 2 s (the two rows
 above), so seven of them take under 4 ms of each second. MacTCP's share is far
@@ -147,11 +159,20 @@ talks only to a host) saves most of that: every machine leaves
 `PT_EnableAutoMesh` off, and each calls `PT_Connect` for the host alone.
 
 A game of four Macs, each sending every other one a 40-byte fast message ten
-times a second and polling every tick, costs about 37 ms of each second in
-PeerTalk's own code, and its longest poll 3.5 ms. The calls that change who is
-there hold an SE for less: a join 1.2 ms, `PT_Disconnect` 0.6 ms, the poll that
-finds a peer gone silent 6 ms, `PT_Shutdown` 1.9 ms. MacTCP's own work comes on
-top and is the larger part of a game's traffic.
+times a second and polling every tick, and the calls that change who is there,
+take PeerTalk's own code this long. MacTCP's work comes on top and is the
+larger part of a game's traffic.
+
+| In a game of four Macs, and when one comes or goes | ms |
+|---|---:|
+| a second of a game: PeerTalk's share of it | 33.0 |
+| its longest poll | 3.4 |
+| a fast message out, 40 bytes, to one | 0.35 |
+| a reliable one out | 0.66 |
+| the longest join | 1.3 |
+| `PT_Disconnect` | 0.56 |
+| the poll that finds a peer gone silent | 5.5 |
+| `PT_Shutdown` | 1.7 |
 
 To count again after a change (it needs Docker, Retro68 and GameKit's
 simulator, and fails when a figure or the code's size passes its limit):
@@ -160,9 +181,9 @@ simulator, and fails when a figure or the code's size passes its limit):
 CLOG_DIR=/path/to/clog SIM68K_DIR=/path/to/gamekit/tools/sim68k tools/cost68k/run.sh
 ```
 
-## Upgrading to the release after 1.14.1
+## Upgrading to 2.0.0
 
-It will be 2.0.0 because a call is gone, the message callback has another
+The release after 1.14.1 is 2.0.0 because a call is gone, the message callback has another
 shape and a full send queue no longer drops the link (below), not because the
 network changed: the wire format is that of 1.14. Build every machine's program with the same release
 all the same.
@@ -170,9 +191,9 @@ all the same.
 `PT_SendUDPBroadcast` is removed. A program that used it can send through a socket of its
 own, or with `PT_Broadcast` to reach the other players.
 
-Every call that reads something is now named `PT_Get...`. `PT_PeerName`,
-`PT_PeerAddress` and `PT_LocalAddress` still compile: the header turns them into
-`PT_GetPeerName` and so on.
+Every call that reads something is now named `PT_Get...`. The names 1.x had,
+`PT_PeerName`, `PT_PeerAddress` and `PT_LocalAddress`, still compile: the header
+turns them into `PT_GetPeerName` and so on.
 
 ### Moving from 1.x: the message callback
 
@@ -215,7 +236,8 @@ and `PT_GetPeerData`, in place of a table of your own searched by pointer.
 New:
 
 - `PT_SetAppID`. A program that does not call it behaves as before.
-- `PT_OnOtherApp`, for a program that serves several identities on one machine.
+- `pt_other_app.h` in `src/platform/posix`, not part of the interface: for a
+  program that serves several identities on one machine.
 - `PT_GetPeerIP` and `PT_GetLocalIP`, the addresses as numbers.
   `PT_GetLocalIP(ctx, peer)` is this machine's address as that peer sees it.
 - `PT_SetPeerData` and `PT_GetPeerData`, a pointer of the program's own on a peer.
@@ -226,8 +248,14 @@ Results that differ:
 
 - A send the queue has no room for returns `PT_ERR_QUEUE_FULL` and keeps the
   link (1.x dropped it). Look at what `PT_Send` and `PT_Broadcast` return: send
-  again after a `PT_Poll`. A fast datagram dropped on MacTCP says the same.
-
+  again after a `PT_Poll`. A fast datagram or a broadcast there is no room for
+  says the same, on every system. `PT_ERR_SEND_FAILED` now means only that the
+  link is broken or there is no network.
+- A dial that fails is `PT_ERR_DIAL_FAILED`, from `PT_Connect` and in
+  `PT_OnError` (was `PT_ERR_SEND_FAILED`).
+- On a classic Mac where `PT_Shutdown` may wait for the network, `PT_OnError`
+  says so with `PT_ERR_SLOW_QUIT` at the first `PT_Poll`.
+- A second `PT_Init` before `PT_Shutdown` returns `PT_ERR_INIT`.
 - With no network, `PT_GetLocalAddress` is "" (POSIX gave "127.0.0.1").
 - `PT_GetLocalAddress` is the address the peers see, which is not the default
   route's when that leads through a VPN.

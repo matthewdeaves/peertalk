@@ -9,7 +9,7 @@ option(PEERTALK_BUILD_TESTS "Build PeerTalk test and demo applications" ON)
 if(NOT DEFINED PT_PLATFORM)
     if(CMAKE_SYSTEM_NAME MATCHES "Retro68")
         set(PT_PLATFORM "MACTCP")
-    elseif(CMAKE_SYSTEM_NAME MATCHES "RetroPPC")
+    elseif(CMAKE_SYSTEM_NAME MATCHES "RetroPPC|RetroCarbon")
         set(PT_PLATFORM "OT")
     else()
         set(PT_PLATFORM "POSIX")
@@ -299,6 +299,20 @@ if(PT_PLATFORM STREQUAL "POSIX")
                          --target old_callback)
         set_tests_properties(old_callback_must_not_compile PROPERTIES
             PASS_REGULAR_EXPRESSION "is not a function")
+        # The code a page shows compiles and understands the wire's bytes.
+        add_custom_command(OUTPUT guide_code.h
+            COMMAND ${CMAKE_COMMAND}
+                    -DPAGE=${CMAKE_CURRENT_SOURCE_DIR}/docs/details.md
+                    -DOUT=${CMAKE_BINARY_DIR}/guide_code.h
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/guide/extract.cmake
+            DEPENDS docs/details.md tests/guide/extract.cmake)
+        add_executable(test_guide tests/guide/guide.c guide_code.h)
+        target_include_directories(test_guide PRIVATE include ${CMAKE_BINARY_DIR})
+        # a guide's callbacks leave parameters unused, as a reader's would
+        target_compile_options(test_guide PRIVATE -Wall -Wextra
+                               -Wno-unused-parameter)
+        target_link_libraries(test_guide PRIVATE peertalk clog)
+        add_test(NAME guide COMMAND test_guide)
         add_test(NAME soak COMMAND test_soak 5)
         if(NOT PT_FUZZ)
             file(GLOB FUZZ_CASES ${CMAKE_CURRENT_SOURCE_DIR}/tests/sim/corpus/*)
