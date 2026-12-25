@@ -70,9 +70,11 @@ in a loop over slots that are all free.
 SE_ROM=... SE_SYSTEM=... CLOG_DIR=... tools/sebench/run.sh
 ```
 
-It builds a 68k program that times an empty `PT_Poll`, runs it on an emulated
-Mac SE and fails above 900 us. The ROM and the system disk are Apple's and are
-not in this repository.
+It builds a 68k program that times an empty `PT_Poll` and the calls that open
+and close PeerTalk, runs it on an emulated Mac SE and fails when a poll takes
+more than 900 us, starting or stopping discovery more than 60 ms, or `PT_Init`
+or `PT_Shutdown` more than 1.4 s. The ROM and the system disk are Apple's and
+are not in this repository.
 
 ## Several peers on one Linux host
 

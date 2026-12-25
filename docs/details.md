@@ -61,7 +61,11 @@ quarter more. Times are at 7.83 MHz.
 MacTCP's share of an empty poll (looking at its blocks and streams) is measured
 on an emulated Mac SE at its own speed: 0.69 ms with nobody there, 0.8 ms with
 discovery on, so about 1.1 ms on a real one. `tools/sebench/run.sh` measures it
-and fails above 0.9 ms emulated.
+and fails above 0.9 ms emulated. It also times the calls around a game:
+`PT_Init` holds the emulated SE 1.1 s (MacTCP's own loading, 0.25 s more, comes
+before it for the first program to use it), `PT_StartDiscovery` 33 ms,
+`PT_Shutdown` 0.18 s. Nothing but `PT_Init` and `PT_Shutdown` takes a game's
+60 ms, so make those two calls behind a still screen.
 
 On the wire a 32-byte message is a 35-byte datagram or 36 bytes of the stream.
 A keep-alive is 10 bytes each way (6 of them for

@@ -1,6 +1,9 @@
 #!/bin/sh
-# What an empty PT_Poll costs on an emulated Mac SE at its own speed. Fails when
-# it costs more than LIMIT_US (900; a real SE is about 1.45 times slower).
+# What an empty PT_Poll costs on an emulated Mac SE at its own speed, and how
+# long the calls that open and close hold it. Fails when a poll costs more than
+# LIMIT_US (900; a real SE is about 1.45 times slower) or a call a game makes
+# while it runs holds longer than HOLD_MS (60). PT_Init and PT_Shutdown are
+# held to HOLD_INIT_MS (1400): PT_Init happens once, before a game.
 #   SE_ROM=... SE_SYSTEM=... CLOG_DIR=... tools/sebench/run.sh [OUT]
 # SE_ROM, SE_SYSTEM: a Mac SE ROM and a system disk, which are Apple's and are
 # not here (the disk is copied, not touched). BUILD_IMAGE: Retro68. MAC_IMAGE:
@@ -60,4 +63,12 @@ if [ -z "$worst" ] || [ "$worst" -gt "$limit" ]; then
     echo "sebench: FAILED, over $limit us a poll" >&2
     exit 1
 fi
-echo "sebench: ok, under $limit us a poll"
+# over NAME_PATTERN MS: a call of that name held longer
+over() {
+    sed -n "s/^\($1\) held \([0-9]*\) ms\$/\2 \1/p" "$out/report" |
+        awk -v most="$2" '$1 > most { print "sebench: FAILED, " $2 " holds " $1 " ms"; bad = 1 }
+                          END { exit bad || !NR }'
+}
+over 'PT_St[a-zA-Z]*' "${HOLD_MS:-60}"
+over 'PT_Init\|PT_Shutdown' "${HOLD_INIT_MS:-1400}"
+echo "sebench: ok, under $limit us a poll, no call over its limit"
