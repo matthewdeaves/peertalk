@@ -672,8 +672,6 @@ void PT_Shutdown(PT_Context *pub_ctx)
 
 static void pt_shutdown_now(PT_Context_Internal *ctx)
 {
-    int i;
-
     /* Broadcast leave on the discovery channel so lobby peers
      * remove us immediately instead of waiting for the 15s timeout.
      * Must happen before callbacks are cleared and UDP is torn down. */
@@ -686,19 +684,12 @@ static void pt_shutdown_now(PT_Context_Internal *ctx)
        send through streams the backend has released */
     ctx->debug_port = 0;
 
-    /* Disconnect all connected peers without a TCP goodbye: nothing polls
-     * after this, so a send could not be completed, and waiting for one would
-     * hang the machine.  Every backend closes abruptly (OT OTSndDisconnect,
-     * MacTCP TCPAbort, POSIX close()).  The leave broadcast above is what
-     * makes the partner report PT_QUIT; it releases the connection on hearing
-     * it and may discard TCP data it had not read. */
-    for (i = 0; i < ctx->peer_top; i++) {
-        if (ctx->peers[i].in_use &&
-            ctx->peers[i].state == PT_PEER_CONNECTED) {
-            ctx->platform_ops->tcp_disconnect(ctx, &ctx->peers[i]);
-        }
-    }
-
+    /* The links are not closed one by one: nothing polls after this, so a
+       close could not be completed, and waiting for one would hang the
+       machine.  The backend drops them all (OT OTSndDisconnect, MacTCP
+       TCPAbort, POSIX close()).  The leave broadcast above is what makes the
+       partner report PT_QUIT; it releases the connection on hearing it and
+       may discard TCP data it had not read. */
     ctx->platform_ops->shutdown(ctx);
     pt_memory_free(ctx);
 

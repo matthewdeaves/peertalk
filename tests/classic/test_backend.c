@@ -1636,6 +1636,19 @@ static int buffers_inside_the_block(void)
     return 1;
 }
 
+/* PT_Shutdown is abortive (peertalk.h): no close is begun that nothing
+   will poll to its end. */
+static void t_shutdown_begins_no_close(void)
+{
+    int c;
+
+    start();
+    c = accept_one(PEER_IP);
+    PT_Shutdown(ctx);
+    CHECK(!fake_closed_orderly(c), "no orderly close begun");
+    CHECK(fake_open_handles() == 0, "all released");
+}
+
 static void shut_on_found(PT_Peer *p, void *u)
 {
     (void)p; (void)u;
@@ -3261,6 +3274,7 @@ static const Test tests[] = {
 #endif
     {"failed_init", t_failed_init},
     {"shutdown_in_poll", t_shutdown_in_poll},
+    {"shutdown_begins_no_close", t_shutdown_begins_no_close},
     {"memory", t_memory},
     {"memory_huge", t_memory_huge},
     {"send_on_accept", t_send_on_accept},
