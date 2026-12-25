@@ -1709,6 +1709,45 @@ static void t_send_on_redial(void)
     PT_Shutdown(ctx);
 }
 
+#ifndef PT_PLATFORM_OT   /* Open Transport copies what it is given */
+/* A close whose last send is still under way, its peer back and gone again:
+   the record is idle, and a newcomer borrows its buffers.  The old send
+   is stopped before those are written. */
+static void t_lent_while_sending(void)
+{
+    PT_Peer *first;
+    int c, again, late, i;
+
+    fake_free_mem = 2500000L;
+    start();
+    c = accept_one(PEER_IP);
+    first = g_peer;
+    for (i = 1; i < 3; i++) accept_one(PEER_IP + 10UL + (unsigned long)i);
+    for (i = 30; i < 35; i++) {     /* known and not linked: now every */
+        disc_pkt(PEER_IP + (unsigned long)i);   /* record with buffers */
+        poll_n(1);                              /* is taken */
+    }
+    fake_set_window(c, 0);
+    PT_Send(ctx, first, MSG_R, "old", 3);
+    PT_Disconnect(ctx, first);
+    poll_n(2);
+    CHECK(fake_sends_pending(c) > 0 && g_conn == 3, "a send under way");
+    again = accept_one(PEER_IP);
+    CHECK(again >= 0 && g_conn == 4, "back over a new link");
+    fake_close(again, 0);
+    poll_n(3);
+    CHECK(!fake_aborted(c) && fake_sends_pending(c) > 0,
+          "a reset link does not end the older close");
+    late = accept_one(OTHER_IP);
+    CHECK(late >= 0 && g_conn == 5 && g_peer != first &&
+          ((PT_Peer_Internal *)first)->tcp_send_buf == NULL,
+          "a ninth record borrows its buffers");
+    CHECK(fake_sends_pending(c) > 0, "the old send still under way");
+    PT_Send(ctx, g_peer, MSG_R, "new", 3);
+    CHECK(fake_sends_pending(c) == 0, "stopped before its buffer is written");
+}
+#endif
+
 /* Only one close per peer lingers: the next one gives the first up. */
 static void t_closed_twice(void)
 {
@@ -3167,6 +3206,9 @@ static const Test tests[] = {
     {"memory", t_memory},
     {"send_on_accept", t_send_on_accept},
     {"send_on_redial", t_send_on_redial},
+#ifndef PT_PLATFORM_OT
+    {"lent_while_sending", t_lent_while_sending},
+#endif
     {"closed_twice", t_closed_twice},
     {"disconnect_on_accept", t_disconnect_on_accept},
     {"no_streams", t_no_streams},

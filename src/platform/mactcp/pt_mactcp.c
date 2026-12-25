@@ -88,6 +88,7 @@ typedef struct {
     unsigned char send_failed;
     unsigned char close_sent;   /* TCPClose issued, in send_pb[0] */
     unsigned char peer_closed;  /* the peer's FIN has arrived */
+    const unsigned char *send_buf;  /* what its sends in flight read */
 } TCPStreamSlot;
 
 typedef struct {
@@ -994,6 +995,7 @@ static long queue_sends(TCPStreamSlot *ts, const PT_Peer_Internal *peer,
 
     reap_sends(ts);
     if (ts->send_failed) return -1;
+    ts->send_buf = peer->tcp_send_buf;
     /* mull-ignore-next: cxx_lt_to_le, one past is the sanitizers' */
     for (i = 0; i < SEND_PBS && taken < len; i++) {
         TCPiopb *pb = &ts->send_pb[i];
@@ -1042,12 +1044,13 @@ static long mactcp_tcp_send(PT_Context_Internal *ctx,
     ts = (TCPStreamSlot *)peer->platform_peer.tcp_stream;
     if (!ts || ts->link.state != PT_LINK_OPEN) return -1;
 
-    /* A closed connection may still be sending out of this peer slot's
-       buffer; stop it before overwriting. */
+    /* A closed connection may still be sending out of this buffer: the
+       same peer's, or one it was lent from.  Stop it before overwriting. */
     for (i = 0; i < MAX_TCP_STREAMS; i++) {   /* mull-ignore: cxx_lt_to_le */
-        const TCPStreamSlot *old = &g_mactcp.tcp_streams[i];
+        TCPStreamSlot *old = &g_mactcp.tcp_streams[i];
         if (old->link.state == PT_LINK_PARTING && !old->close_sent &&
-            old->link.parting.peer == peer) {
+            (old->link.parting.peer == peer ||
+             (old->send_buf == peer->tcp_send_buf && reap_sends(old)))) {
             abort_stream(i);
         }
     }
@@ -1371,8 +1374,6 @@ static int stream_event(int i, PT_Event *out)
         ts->ev_closing = 0;
         ts->peer_closed = 1;    /* a parting close must not wait again */
     }
-    /* mull-ignore-next: cxx_assign_const, likewise */
-    if (terminated) ts->ev_terminated = 0;
 
     if (closing || terminated || failed) {
         close_event(i, closing, terminated, out);
