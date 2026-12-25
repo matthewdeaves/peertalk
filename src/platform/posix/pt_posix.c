@@ -931,11 +931,10 @@ PT_PlatformOps *posix_get_ops(void)
 
 /* ---- for a hub (pt_other_app.h) ---- */
 
-void PT_OnOtherApp(PT_Context *pub_ctx, PT_OtherAppCallback cb,
-                   void *user_data)
+void PT_OnOtherApp(PT_Context *ctx, PT_OtherAppCallback cb, void *user_data)
 {
-    PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
-    if (!ctx) return;
-    ctx->callbacks.on_other_app = cb;
-    ctx->callbacks.on_other_app_data = user_data;
+    PT_Context_Internal *in = (PT_Context_Internal *)ctx;
+    if (!in) return;
+    in->callbacks.on_other_app = cb;
+    in->callbacks.on_other_app_data = user_data;
 }
