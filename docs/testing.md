@@ -127,16 +127,18 @@ failed Open Transport accept have only been tested against the fake transport.
 Nothing changed since 1.14.1 has run on a real Mac. The Carbon build has never run on a real
 Mac; its example has run on emulated Mac OS 9.2.2.
 
-Emulated Macs with 1.14, each talking to a Linux peer:
+Emulated Macs with 2.0, each talking to a Linux peer:
 
-- **Mac SE** (System 6.0.8, MacTCP): connects, and quitting with a connection
-  open is reported as `PT_QUIT` by the other side, 3 times out of 3. A killed
-  peer was noticed within 5 s and a cut link within 8 s, with a reconnection
-  after both.
-- **Power Macintosh** (Mac OS 9.2.2, Open Transport): test_lifecycle PASS, 12 of
-  12 quick connections right after launch accepted, and the same `PT_QUIT`. A
-  killed peer was noticed within 6 s and a cut link within 9 s, with a
-  reconnection after both.
+- **Mac SE** (System 6.0.8, MacTCP): test_lifecycle PASS. The example program,
+  forced out with an `ExitToShell` trap written into its event loop with the
+  emulator's debugger, was reported as `PT_QUIT` by the other side; started
+  again, it connected again.
+- **Power Macintosh** (Mac OS 9.2.2, Open Transport): test_lifecycle PASS.
+- **Both and Linux at once**: each Mac found the two others, and quitting on the
+  Macs was reported as `PT_QUIT`.
+
+With 1.14, a killed peer was noticed within 5 s (Mac SE) and 6 s (Mac OS 9.2.2),
+and a cut link within 8 s and 9 s, with a reconnection after both.
 
 Emulators say nothing about speed on the real machines.
 
