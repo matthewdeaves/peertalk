@@ -11,6 +11,7 @@
 /* NOLINTBEGIN(cert-err33-c): a print to the user that fails has nowhere
    else to be reported. */
 
+#include <errno.h>
 #include <signal.h>
 #include <stdio.h>
 #include <sys/select.h>
@@ -84,8 +85,8 @@ static int read_keyboard(PT_Context *ctx)
     ssize_t got = read(STDIN_FILENO, buf, sizeof(buf));
     ssize_t i, start = 0;
 
-    if (got <= 0)
-        return 0;
+    if (got <= 0)   /* Ctrl-C is for on_signal(), not the end of input */
+        return got < 0 && errno == EINTR;
     for (i = 0; i < got; i++) {
         if (buf[i] == '\n') {
             say(ctx, buf + start, (size_t)(i - start));

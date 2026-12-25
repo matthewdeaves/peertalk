@@ -202,6 +202,7 @@ int main(void)
     SetRect(&bounds, 60, 60, 420, 140);
     g_window = NewWindow(NULL, &bounds, "\pPeerTalk", true, noGrowDocProc,
                          (WindowPtr)-1L, true, 0);
+    if (g_window == NULL) return 1;
 
     /* Before PT_Init, so that a failure to start says why. A classic Mac has
        no console: the log is a file. */
