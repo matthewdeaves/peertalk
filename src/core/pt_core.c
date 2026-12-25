@@ -213,7 +213,7 @@ static void pt_silent_dial(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
 {
     peer->silent_at = ctx->current_time;
     peer->backoff = (unsigned char)(peer->backoff == 0 ? 2 :
-        pt_at_most(peer->backoff * 2, PT_BACKOFF_MAX));
+        pt_at_most((size_t)peer->backoff * 2, PT_BACKOFF_MAX));
     pt_report_dial(ctx, peer, PT_ERR_DIAL_FAILED);
 }
 
