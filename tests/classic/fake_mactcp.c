@@ -158,6 +158,15 @@ static void udp_complete(UStream *u)
     }
 }
 
+static void udp_open(UStream *u, const UDPiopb *ub)
+{
+    memset(u, 0, sizeof(*u));
+    u->used = 1;
+    u->port = ub->csParam.create.localPort;
+    u->rcv = ub->csParam.create.rcvBuff;
+    u->rcv_len = ub->csParam.create.rcvBuffLen;
+}
+
 static OSErr udp_create(UDPiopb *ub)
 {
     int i;
@@ -178,11 +187,7 @@ static OSErr udp_create(UDPiopb *ub)
         return ub->ioResult = -1;
     for (i = 0; i < 4; i++) {
         if (s_udp[i].used) continue;
-        memset(&s_udp[i], 0, sizeof(s_udp[i]));
-        s_udp[i].used = 1;
-        s_udp[i].port = ub->csParam.create.localPort;
-        s_udp[i].rcv = ub->csParam.create.rcvBuff;
-        s_udp[i].rcv_len = ub->csParam.create.rcvBuffLen;
+        udp_open(&s_udp[i], ub);
         ub->udpStream = (StreamPtr)i + 1;
         return noErr;
     }
@@ -234,6 +239,18 @@ void fake_udp_hang_release_for(unsigned long ticks)
     s_release_until = fake_ticks + ticks;
 }
 
+/* A buffer comes back: only one this stream is holding may. */
+static void udp_buffer_back(UStream *u, UDPiopb *ub)
+{
+    int i;
+
+    for (i = 0; i < NREAD; i++)
+        if (u->holding[i] &&
+            ub->csParam.receive.rcvBuff == (Ptr)u->held[i].d) break;
+    if (i == NREAD) fake_udp_misuse++;
+    else u->holding[i] = 0;
+}
+
 static OSErr udp_control(UDPiopb *ub, int code)
 {
     UStream *u = ub->udpStream ? &s_udp[ub->udpStream - 1] : NULL;
@@ -241,14 +258,7 @@ static OSErr udp_control(UDPiopb *ub, int code)
 
     ub->ioResult = noErr;
     if (code == UDPCreate) return udp_create(ub);
-    if (code == UDPBfrReturn) {
-        /* only a buffer this stream is holding may come back */
-        for (i = 0; i < NREAD; i++)
-            if (u->holding[i] &&
-                ub->csParam.receive.rcvBuff == (Ptr)u->held[i].d) break;
-        if (i == NREAD) fake_udp_misuse++;
-        else u->holding[i] = 0;
-    }
+    if (code == UDPBfrReturn) udp_buffer_back(u, ub);
     if (code == UDPRelease) s_udp_releases++;
     if (code == UDPRelease && s_hang_release) {
         s_held[s_held[0] ? 1 : 0] = ub;

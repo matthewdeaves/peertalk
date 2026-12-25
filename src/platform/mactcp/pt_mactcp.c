@@ -593,7 +593,7 @@ static void quit_wait(unsigned long start)
    takes; only system heap memory can be walked away from. */
 static void wait_for_writes(void)
 {
-    UDPStreamSlot *us = &g_mactcp.discovery_udp;
+    const UDPStreamSlot *us = &g_mactcp.discovery_udp;
     unsigned long start = TickCount();
 
     while (udp_writing(us) &&

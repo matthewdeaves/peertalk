@@ -25,7 +25,7 @@ foreach(backend mactcp ot)
         $<TARGET_OBJECTS:classic_${backend}>
         ${src}/core/pt_core.c ${src}/core/pt_memory.c
         ${src}/core/pt_discovery.c ${src}/core/pt_messaging.c
-        fake_${backend}.c fake_common.c test_backend.c
+        fake_${backend}.c fake_common.c fake_toolbox.c test_backend.c
         ${clog_dir}/src/clog_posix.c)
     target_compile_definitions(test_${backend} PRIVATE CLOG_STRIP)
     target_compile_options(test_${backend} PRIVATE -Wno-overlength-strings)
