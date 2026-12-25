@@ -325,6 +325,7 @@ typedef struct PT_Context_Internal {
     int           auto_mesh;           /* dial discovered peers automatically? */
     int           api_depth;           /* PT calls running callbacks */
     int           shutdown_pending;    /* PT_Shutdown from a callback */
+    int           tx_dirty;            /* a send queue may hold bytes */
     int           adopting;            /* a caller's link is in hand */
     unsigned long mesh_dial_timer;     /* next auto-mesh dial sweep time */
     unsigned char discovery_pkt[PT_DISCOVERY_MAX]; /* pre-built packet */

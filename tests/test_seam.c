@@ -1514,6 +1514,29 @@ static void test_empty_queue_starts_at_front(void)
     g_ctx->platform_ops = saved;
 }
 
+/* What the transport would not take, the next poll offers again: with no
+   further send, and after a poll that found it still full. */
+static void test_poll_sends_what_is_queued(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Context *pub = (PT_Context *)g_ctx;
+    PT_Peer_Internal *p = fresh_peer(PT_PEER_CONNECTED);
+
+    printf("[poll_sends_what_is_queued]\n");
+    reset_recorders();
+    p->txq_head = p->txq_len = 0;
+    p->last_seen = p->last_tcp_activity = p->last_tcp_send = pt_platform_time();
+    g_tcp_window = 0;
+    PT_Send(pub, (PT_Peer *)p, MSG_TYPE, "x", 1);
+    PT_Poll(pub);
+    CHECK(p->txq_len == 1 + PT_TCP_HEADER_SIZE, "a full link: still queued");
+    g_tcp_window = -1;
+    PT_Poll(pub);
+    CHECK(p->txq_len == 0, "room again: the poll sends it");
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
 /* A keepalive (type 254, zero payload) has no callback and must be
    consumed silently -- and consuming exactly 4 bytes is what lets the
    real frame right behind it still parse. */
@@ -7193,6 +7216,7 @@ static void (*const g_tests[])(void) = {
     test_frame_two_back_to_back,
     test_frame_batch,
     test_empty_queue_starts_at_front,
+    test_poll_sends_what_is_queued,
     test_frame_keepalive_consumed,
     test_chunked_reassembly,
     test_chunked_many,

@@ -1096,6 +1096,9 @@ static void pt_dial_held(PT_Context_Internal *ctx)
 static void pt_flush_peers(PT_Context_Internal *ctx)
 {
     int i;
+    /* nothing left queued, and so no send failed: no peer to look at */
+    if (!ctx->tx_dirty) return;
+    ctx->tx_dirty = 0;                  /* pt_txq_flush sets it again */
     for (i = 0; i < ctx->peer_top; i++) {
         PT_Peer_Internal *p = &ctx->peers[i];
         if (!p->in_use || p->state != PT_PEER_CONNECTED) continue;

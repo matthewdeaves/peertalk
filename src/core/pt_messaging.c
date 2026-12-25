@@ -35,6 +35,7 @@ void pt_txq_flush(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
     }
     /* so the next message is in one piece: one send, not two */
     if (peer->txq_len == 0) peer->txq_head = 0;
+    else ctx->tx_dirty = 1;             /* PT_Poll has something to do */
 }
 
 void pt_parting_begin(PT_Parting *p, PT_Peer_Internal *peer)
