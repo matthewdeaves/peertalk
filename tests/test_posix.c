@@ -1163,6 +1163,11 @@ static void test_closing_send(void)
     send_leaves_it(c, EINTR, 1);
     send_leaves_it(c, EPIPE, 0);
     t_reset();
+    t.send_returns = 0;         /* nothing taken: later, not for ever */
+    alarm(5);
+    CHECK(closing_send(c) == 1 && c->out.left == 4, "took nothing: later");
+    alarm(0);
+    t_reset();
     CHECK(closing_send(c) == 1 && c->out.left == 0, "all taken");
     CHECK(c->shut == 1 && t.calls[S_SHUTDOWN] == 1, "then our end");
     CHECK(c->out.peer->txq_holder == NULL, "the queue is free");

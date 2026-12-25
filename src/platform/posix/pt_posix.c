@@ -426,6 +426,7 @@ static int closing_send(PosixClosing *c)
             return errno == EAGAIN || errno == EWOULDBLOCK ||
                    errno == ENOBUFS || errno == EINTR;
         }
+        if (sent == 0) return 1;    /* nothing taken: the next poll */
         pt_parting_took(&c->out, (size_t)sent);
     }
     if (!c->shut) {
