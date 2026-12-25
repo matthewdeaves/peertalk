@@ -6598,7 +6598,7 @@ static void test_shutdown_and_rename(void)
     c->peers[0].in_use = c->peers[1].in_use = 1;
     c->peers[0].state = PT_PEER_CONNECTED;
     c->peers[1].state = PT_PEER_DISCOVERED;
-    c->peer_count = 2;
+    c->peer_count = c->peer_top = 2;
     c->discovery_listening = 1;
     g_tcp_closes = 0;
     g_udp_last_len = 0;

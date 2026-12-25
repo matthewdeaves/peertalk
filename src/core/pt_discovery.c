@@ -105,7 +105,7 @@ void pt_discovery_broadcast(PT_Context_Internal *ctx)
     }
 
     /* A slot created before we knew an address was ours is ourselves. */
-    for (i = 0; i < ctx->max_peers; i++) {
+    for (i = 0; i < ctx->peer_top; i++) {
         if (ctx->peers[i].in_use &&
             pt_is_own_ip(ctx, ctx->peers[i].ip_addr)) {
             pt_remove_peer(ctx, &ctx->peers[i]);

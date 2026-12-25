@@ -265,7 +265,7 @@ PT_Status PT_Broadcast(PT_Context *pub_ctx, unsigned char type,
         return PT_ERR_NO_ROOM;
     }
 
-    for (i = 0; i < ctx->max_peers; i++) {
+    for (i = 0; i < ctx->peer_top; i++) {
         if (ctx->peers[i].in_use &&
             ctx->peers[i].state == PT_PEER_CONNECTED) {
             PT_Status st = PT_Send(pub_ctx,

@@ -63,7 +63,7 @@ static unsigned long pt_self_ip(const PT_Context_Internal *ctx)
     const PT_Peer_Internal *any = NULL;
     int i;
 
-    for (i = 0; i < ctx->max_peers; i++) {
+    for (i = 0; i < ctx->peer_top; i++) {
         const PT_Peer_Internal *p = &ctx->peers[i];
 
         if (!p->in_use) continue;
@@ -138,7 +138,7 @@ PT_Peer_Internal *pt_find_peer_by_ip(PT_Context_Internal *ctx,
                                      unsigned long ip)
 {
     int i;
-    for (i = 0; i < ctx->max_peers; i++) {
+    for (i = 0; i < ctx->peer_top; i++) {
         if (ctx->peers[i].in_use && ctx->peers[i].ip_addr == ip) {
             return &ctx->peers[i];
         }
@@ -695,7 +695,7 @@ static void pt_shutdown_now(PT_Context_Internal *ctx)
      * MacTCP TCPAbort, POSIX close()).  The leave broadcast above is what
      * makes the partner report PT_QUIT; it releases the connection on hearing
      * it and may discard TCP data it had not read. */
-    for (i = 0; i < ctx->max_peers; i++) {
+    for (i = 0; i < ctx->peer_top; i++) {
         if (ctx->peers[i].in_use &&
             ctx->peers[i].state == PT_PEER_CONNECTED) {
             ctx->platform_ops->tcp_disconnect(ctx, &ctx->peers[i]);
@@ -720,7 +720,7 @@ static int pt_has_live_transport(const PT_Context_Internal *ctx)
 {
     int i;
     if (ctx->adopting) return 1;
-    for (i = 0; i < ctx->max_peers; i++) {
+    for (i = 0; i < ctx->peer_top; i++) {
         if (ctx->peers[i].in_use &&
             (ctx->peers[i].state == PT_PEER_CONNECTED ||
              ctx->peers[i].connect_start > 0)) {
@@ -886,7 +886,7 @@ void PT_DisconnectAll(PT_Context *pub_ctx)
     if (!ctx) return;
 
     pt_api_enter(ctx);
-    for (i = 0; i < ctx->max_peers; i++) {
+    for (i = 0; i < ctx->peer_top; i++) {
         if (ctx->peers[i].in_use &&
             ctx->peers[i].state == PT_PEER_CONNECTED) {
             pt_messaging_send_goodbye(ctx, &ctx->peers[i]);
@@ -1253,7 +1253,7 @@ PT_Peer *PT_GetPeer(PT_Context *pub_ctx, int index)
 
     if (!ctx || index < 0) return NULL;
 
-    for (i = 0; i < ctx->max_peers; i++) {
+    for (i = 0; i < ctx->peer_top; i++) {
         if (ctx->peers[i].in_use) {
             if (count == index) {
                 return (PT_Peer *)&ctx->peers[i];
@@ -1379,7 +1379,7 @@ void PT_EnableAutoMesh(PT_Context *pub_ctx, int enable)
     ctx->auto_mesh = enable;
     if (enable) {
         int i;
-        for (i = 0; i < ctx->max_peers; i++) ctx->peers[i].held = 0;
+        for (i = 0; i < ctx->peer_top; i++) ctx->peers[i].held = 0;
     }
     /* Dial ASAP on the next poll rather than after a full retry interval. */
     ctx->mesh_dial_timer = 0;   /* mull-ignore: cxx_assign_const, as above */
@@ -1422,7 +1422,7 @@ int PT_GetPeerRank(const PT_Context *pub_ctx, const PT_Peer *pub_peer)
     /* Count connected peers + self with IP below target */
     if (pt_ip_cmp(self_ip, target_ip) < 0) rank++;
 
-    for (i = 0; i < ctx->max_peers; i++) {
+    for (i = 0; i < ctx->peer_top; i++) {
         if (!ctx->peers[i].in_use) continue;
         if (ctx->peers[i].state != PT_PEER_CONNECTED) continue;
         if (pt_ip_cmp(ctx->peers[i].ip_addr, target_ip) < 0) rank++;
