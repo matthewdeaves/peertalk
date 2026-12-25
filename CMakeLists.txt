@@ -264,6 +264,17 @@ if(PT_PLATFORM STREQUAL "POSIX")
     if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
         enable_testing()
         add_test(NAME test_seam COMMAND test_seam)
+        # And on the hosts CI has: see the top of the interposers there.
+        add_test(NAME test_seam_one_loopback COMMAND test_seam)
+        set_tests_properties(test_seam_one_loopback
+                             PROPERTIES ENVIRONMENT PT_SEAM_ONE_LOOPBACK=1)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            foreach(SECONDS 0 71582787)     # just started, about to wrap
+                add_test(NAME test_seam_clock_${SECONDS} COMMAND test_seam)
+                set_tests_properties(test_seam_clock_${SECONDS}
+                                     PROPERTIES ENVIRONMENT PT_SEAM_CLOCK=${SECONDS})
+            endforeach()
+        endif()
         add_test(NAME test_posix COMMAND test_posix)
         # A 1.x callback must not compile: passes only on that error.
         add_library(old_callback OBJECT EXCLUDE_FROM_ALL

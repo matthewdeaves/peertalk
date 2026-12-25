@@ -234,6 +234,10 @@ static void reset_all_peers(void)
         p->dial_held = 0;
         p->linked = 0;
         p->auto_dial = 0;
+        p->held = 0;
+        p->wanted = 0;
+        p->inbound = 0;
+        p->mesh_wait = 0;
         p->dial_why = PT_WHY_UNKNOWN;
         p->dial_warned = 0;
         p->tcp_recv_len = 0;
@@ -3734,6 +3738,55 @@ int getsockname(int fd, struct sockaddr *name, socklen_t *len)
     return real(fd, name, len);
 }
 
+/* Two hosts that CI has and a long-running Linux does not, for the ctest
+   entries that ask for them: PT_SEAM_ONE_LOOPBACK, no 127.0.0.2 (as on Mac
+   OS X); and on Linux PT_SEAM_CLOCK=n, a clock that started n seconds ago,
+   again from 0 after the last second a classic Mac counts. */
+int bind(int fd, const struct sockaddr *at, socklen_t len)
+{
+    static int (*real)(int, const struct sockaddr *, socklen_t);
+    struct sockaddr_in in;
+
+    if (!real) *(void **)&real = dlsym(RTLD_NEXT, "bind");
+    if (at->sa_family == AF_INET && getenv("PT_SEAM_ONE_LOOPBACK")) {
+        memcpy(&in, at, sizeof(in));
+        if ((ntohl(in.sin_addr.s_addr) >> 24) == 127 &&
+            ntohl(in.sin_addr.s_addr) != INADDR_LOOPBACK) {
+            errno = EADDRNOTAVAIL;
+            return -1;
+        }
+    }
+    return real(fd, at, len);
+}
+
+/* Seconds a test has let pass without sleeping.  Mac OS X reads another
+   clock, so there it does nothing: a runner has been up long enough. */
+static unsigned long g_seam_later;
+
+#ifdef __linux__
+#define MAC_LAST_SECOND 71582788UL      /* TickCount() / 60 before it wraps */
+
+int clock_gettime(clockid_t id, struct timespec *ts)
+{
+    static int (*real)(clockid_t, struct timespec *);
+    static time_t first;
+    const char *start = getenv("PT_SEAM_CLOCK");
+    int result;
+
+    if (!real) *(void **)&real = dlsym(RTLD_NEXT, "clock_gettime");
+    result = real(id, ts);
+    if (result != 0 || id != CLOCK_MONOTONIC) return result;
+    if (start) {
+        if (!first) first = ts->tv_sec;
+        ts->tv_sec = (time_t)((strtoul(start, NULL, 10) +
+                               (unsigned long)(ts->tv_sec - first)) %
+                              (MAC_LAST_SECOND + 1));
+    }
+    ts->tv_sec += (time_t)g_seam_later;
+    return result;
+}
+#endif
+
 /* One discovery broadcast on a host with these interfaces. */
 static void broadcast_on(const FakeIf *ifs, int count, const char *route)
 {
@@ -4759,7 +4812,7 @@ static void replaced_link_then_second_peer(void)
     poll_for_peers(1, 0);
     a = &g_ctx->peers[0];
     CHECK(a->state == PT_PEER_CONNECTED, "the first peer is connected");
-    a->last_tcp_activity = g_ctx->current_time - 60;    /* a dead link */
+    g_seam_later += 60;                     /* the first link goes quiet */
     again = call_from(0x7F000002UL);
     poll_for_peers(1, 1);
     other = call_from(0x7F000003UL);
@@ -5281,6 +5334,7 @@ static void test_failed_dials_reported(void)
 
     reset_recorders();
     p->dial_held = 1;
+    p->auto_dial = 0;                   /* PT_Connect's, so always reported */
     PT_Poll((PT_Context *)g_ctx);
     CHECK(g_errors == 1 && p->state == PT_PEER_DISCONNECTED && !p->dial_held,
           "held dial: the failure is reported");
@@ -5356,6 +5410,7 @@ static void test_posix_dial_says_refused(void)
     bind(fd, (struct sockaddr *)&addr, sizeof(addr));
     getsockname(fd, (struct sockaddr *)&addr, &len);
     seam_port[1] = ntohs(addr.sin_port);
+    close(fd);      /* BSD drops a SYN to a bound socket without answering */
     reset_all_peers();
     reset_recorders();
     p = fresh_peer(PT_PEER_DISCOVERED);
@@ -5369,7 +5424,6 @@ static void test_posix_dial_says_refused(void)
     }
     CHECK(g_errors == 1 && !strcmp(g_last_desc, "Connection refused"),
           "refused, and it says so");
-    close(fd);
     seam_port[1] = saved;
     reset_all_peers();
 }
@@ -6312,6 +6366,7 @@ static void test_dial_starts_fresh(void)
 
     printf("[dial_starts_fresh]\n");
     reset_all_peers();
+    g_seam_later += 10;                 /* a start older than the 5 below */
     p = fresh_peer(PT_PEER_DISCOVERED);
     p->connect_start = 0;
     p->dial_why = PT_WHY_REFUSED;
