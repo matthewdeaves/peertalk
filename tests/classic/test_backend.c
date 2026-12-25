@@ -7,6 +7,7 @@
 
 #include "pt_internal.h"
 #include "fake.h"
+#include <limits.h>
 #include <Traps.h>
 #ifndef PT_PLATFORM_OT
 #include <MacTCP.h>
@@ -1660,6 +1661,14 @@ static void t_memory(void)
 #endif
 }
 
+/* More memory than a long can multiply: the largest sizes, not the least. */
+static void t_memory_huge(void)
+{
+    fake_free_mem = LONG_MAX;
+    start();
+    CHECK(fake_allocated > 250000L, "not the small tier");
+}
+
 static void on_conn_send(PT_Peer *p, void *u)
 {
     (void)u;
@@ -3230,6 +3239,7 @@ static const Test tests[] = {
 #endif
     {"failed_init", t_failed_init},
     {"memory", t_memory},
+    {"memory_huge", t_memory_huge},
     {"send_on_accept", t_send_on_accept},
     {"send_on_redial", t_send_on_redial},
 #ifndef PT_PLATFORM_OT

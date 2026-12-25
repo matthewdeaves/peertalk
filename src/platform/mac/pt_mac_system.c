@@ -48,7 +48,7 @@ void pt_platform_prepare(void)
 void pt_platform_sizes(PT_Sizes *s)
 {
     long free_mem = FreeMem();
-    long avail = (free_mem * 3) / 4; /* use 75% conservatively */
+    long avail = free_mem - free_mem / 4; /* 75%, without overflow */
     long budget;
     size_t per_peer;
 
