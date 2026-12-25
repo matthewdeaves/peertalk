@@ -6383,6 +6383,21 @@ static long scripted_read(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
     return n < 2 ? g_reads[n] : 1;
 }
 
+/* The only peer: linked by its own call, heard this second. */
+static PT_Peer_Internal *heard_caller(void)
+{
+    PT_Peer_Internal *p;
+
+    reset_all_peers();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    p->ip_addr = ip_from_bytes(10, 0, 0, 2);
+    p->inbound = 1;
+    p->last_tcp_activity = g_ctx->current_time;
+    g_ctx->peer_count = 1;
+    g_read_calls = 0;
+    return p;
+}
+
 /* Before a new call replaces a link, what the old one still holds is read:
    to its end, or a bounded number of times. */
 static void test_old_link_is_read(void)
@@ -6407,24 +6422,12 @@ static void test_old_link_is_read(void)
     CHECK(g_read_calls == 2 && g_disconnected == 1 &&
           g_last_reason == PT_DISCONNECT_ERROR, "read until it ended");
 
-    reset_all_peers();
-    p = fresh_peer(PT_PEER_CONNECTED);
-    p->ip_addr = ip_from_bytes(10, 0, 0, 2);
-    p->inbound = 1;
-    p->last_tcp_activity = g_ctx->current_time;
-    g_ctx->peer_count = 1;
-    g_read_calls = 0;
+    p = heard_caller();
     g_reads[0] = g_reads[1] = 1;
     CHECK(incoming_from(p->ip_addr, &call) == NULL, "a second call refused");
     CHECK(g_read_calls == PT_MAX_EVENTS_PER_POLL, "reading is bounded");
 
-    reset_all_peers();
-    p = fresh_peer(PT_PEER_CONNECTED);
-    p->ip_addr = ip_from_bytes(10, 0, 0, 2);
-    p->inbound = 1;
-    p->last_tcp_activity = g_ctx->current_time;
-    g_ctx->peer_count = 1;
-    g_read_calls = 0;
+    p = heard_caller();
     g_reads[0] = -1;
     CHECK(incoming_from(p->ip_addr, &call) != NULL,
           "a link found ended gives way to the new call");
