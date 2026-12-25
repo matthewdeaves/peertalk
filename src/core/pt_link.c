@@ -74,12 +74,17 @@ static void drop_parting(const PT_LinkPool *pool,
     }
 }
 
+int pt_close_parts(const PT_Peer_Internal *peer, int link_healthy)
+{
+    return link_healthy && !peer->tx_failed;
+}
+
 void pt_link_close(const PT_LinkPool *pool, int i, PT_Peer_Internal *peer,
                    int healthy)
 {
     PT_Link *link = pool->at(i);
 
-    if (!healthy || link->state != PT_LINK_OPEN) {
+    if (!pt_close_parts(peer, healthy && link->state == PT_LINK_OPEN)) {
         pool->abort(i);         /* a dial, or the link is already gone */
         return;
     }

@@ -426,6 +426,11 @@ void      pt_parting_took(PT_Parting *p, size_t n);
    the queue memory it still reads went to a newer connection. */
 int       pt_parting_over(PT_Parting *p,
                           const PT_Context_Internal *ctx);
+/* pt_link.c: whether a close of this peer's link is made in the background,
+   for every backend: the link is up as far as the transport knows, and
+   PeerTalk has not given it up.  Else it is aborted at once. */
+int       pt_close_parts(const PT_Peer_Internal *peer, int link_healthy);
+
 /* pt_link.c: the life of one TCP stream or endpoint, the same on every
    transport that keeps a pool of them.  Only pt_link_to changes the state. */
 enum {

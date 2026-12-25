@@ -56,16 +56,17 @@ typedef enum {
     PT_ERR_INIT,          /* no memory or no network at start-up, or a port
                              is taken; the log says which */
     PT_ERR_NOT_CONNECTED, /* PT_Send: no connection to this peer */
-    PT_ERR_SEND_FAILED,   /* the network would not take it: the link is
-                             broken or not keeping up, a fast datagram was
-                             dropped (PT_Send; the link is fine), or
-                             (PT_Connect, PT_OnError) a dial failed */
+    PT_ERR_SEND_FAILED,   /* the network would not take it (PT_Send: a
+                             broken link, or no network), or (PT_Connect,
+                             PT_OnError) a dial failed */
     PT_ERR_INVALID_ARG,   /* NULL, a name over 31 bytes, a reserved message
                              type, PT_Connect to a lost peer, or an identity
                              PT_SetAppID will not take */
-    PT_ERR_NO_ROOM        /* message too long (PT_MAX_MESSAGE_SIZE reliable,
+    PT_ERR_NO_ROOM,       /* message too long (PT_MAX_MESSAGE_SIZE reliable,
                              PT_MAX_FAST_SIZE fast), no free connection for a
                              dial, or (PT_OnError) no free peer slot */
+    PT_ERR_QUEUE_FULL     /* a send: nothing was taken and nothing is wrong
+                             with the link.  Try later, after PT_Poll */
 } PT_Status;
 
 typedef enum {
@@ -89,7 +90,7 @@ typedef enum {
     PT_QUIT,            /* either side disconnected, or the peer shut down */
     PT_TIMEOUT,         /* nothing heard for 8 s (20 s if fast messages
                            still arrive) */
-    PT_DISCONNECT_ERROR /* the link broke, or could not keep up */
+    PT_DISCONNECT_ERROR /* the link broke */
 } PT_DisconnectReason;
 
 /* ------------------------------------------------------------------ */
@@ -284,21 +285,31 @@ void      PT_EnableAutoMesh(PT_Context *ctx, int enable);
 void      PT_RegisterMessage(PT_Context *ctx, unsigned char type,
                              PT_Transport transport);
 
-/* To one connected peer. data is copied or sent before the call returns. If
-   the peer stops keeping up and the send queue fills, the link is dropped
-   rather than a reliable message lost. PT_OK is not delivery: when
-   PT_OnDisconnected fires, take anything sent lately as perhaps not
-   arrived. peer must still be good: drop kept pointers in PT_OnPeerLost.
-   On MacTCP only three fast datagrams can be on their way out at once:
-   one more is dropped, with PT_ERR_SEND_FAILED and nothing wrong with the
-   link. So a fast PT_Broadcast to more than three peers may miss some. */
+/* To one connected peer. data is copied or sent before the call returns.
+   PT_OK is not delivery: when PT_OnDisconnected fires, take anything sent
+   lately as perhaps not arrived. peer must still be good: drop kept
+   pointers in PT_OnPeerLost.
+
+   PT_ERR_QUEUE_FULL: nothing was taken and the link is as it was. The peer
+   takes data more slowly than it is sent, or on MacTCP the three fast
+   datagrams that can be on their way at once are (so a fast PT_Broadcast
+   to more than three peers may miss some). Try later, after PT_Poll: a
+   peer that has stopped altogether is dropped by the time-out.
+
+   Reliable messages wait in a queue for each link. One of
+   PT_MAX_MESSAGE_SIZE always fits an empty queue. It holds about 73 KB on
+   Mac OS X and POSIX and on a classic Mac with 8 MB free at PT_Init, 19 KB
+   with 2 MB free, and 5.5 KB with less: there, a second long message sent
+   before a PT_Poll may well be refused. */
 PT_Status PT_Send(PT_Context *ctx, PT_Peer *peer,
                   unsigned char type, const void *data, size_t len);
 
 /* PT_Send to every connected peer (not to peers only discovered). PT_OK if
-   at least one took it, or if none is connected; PT_ERR_SEND_FAILED if none
-   took it. A message that is too long is PT_ERR_NO_ROOM either way. Not the
-   same as PT_DebugSend below. */
+   at least one took it, or if none is connected; else what PT_Send said for
+   one that did not. A reliable message that any peer's queue has no room
+   for goes to nobody (PT_ERR_QUEUE_FULL), so that sending it again gives
+   nobody a second copy. A message that is too long is PT_ERR_NO_ROOM either
+   way. Not the same as PT_DebugSend below. */
 PT_Status PT_Broadcast(PT_Context *ctx, unsigned char type,
                        const void *data, size_t len);
 

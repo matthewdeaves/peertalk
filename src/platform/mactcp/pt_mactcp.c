@@ -858,7 +858,7 @@ static PT_Status udp_write_async(ip_addr host, unsigned short port,
             break;
         }
     }
-    if (!tx) return PT_ERR_SEND_FAILED;
+    if (!tx) return PT_ERR_QUEUE_FULL;
 
     memcpy(tx->data, data, len);
     tx->wds[0].length = (unsigned short)len;

@@ -643,7 +643,7 @@ static void posix_tcp_disconnect(PT_Context_Internal *ctx,
     peer->platform_peer.tcp_fd = -1;
     /* A healthy link is closed in the background; a dial or a broken link
        is dropped. */
-    if (peer->state != PT_PEER_CONNECTED || peer->tx_failed ||
+    if (!pt_close_parts(peer, peer->state == PT_PEER_CONNECTED) ||
         slot >= PT_MAX_PEERS) {
         close(fd);
         return;

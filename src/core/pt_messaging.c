@@ -104,36 +104,63 @@ static void queue_frame(PT_Peer_Internal *peer, unsigned char type,
     txq_put(peer, payload, payload_len);
 }
 
+/* The bytes a message of len takes in the queue, and its number of frames. */
+static size_t wire_size(const PT_Peer_Internal *peer, size_t len,
+                        size_t *chunks)
+{
+    size_t max_single = peer->tcp_send_size - PT_TCP_HEADER_SIZE;
+    size_t max_chunk = peer->tcp_send_size - PT_TCP_CHUNK_HEADER;
+
+    if (len <= max_single) {
+        *chunks = 1;
+        return len + PT_TCP_HEADER_SIZE;
+    }
+    *chunks = (len + max_chunk - 1) / max_chunk;
+    return len + *chunks * PT_TCP_CHUNK_HEADER;
+}
+
+/* Room for wire bytes, after offering the transport what is queued? */
+static int txq_room(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
+                    size_t wire)
+{
+    if (wire > peer->txq_size - peer->txq_len) pt_txq_flush(ctx, peer);
+    return wire <= peer->txq_size - peer->txq_len;
+}
+
+/* The same for a message of the application's, which always leaves room
+   behind it for a goodbye (a frame with nothing in it). */
+static int room_for(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
+                    size_t len)
+{
+    size_t chunks;
+
+    return txq_room(ctx, peer,
+                    wire_size(peer, len, &chunks) + PT_TCP_HEADER_SIZE);
+}
+
 /* Queue one whole reliable message (chunked if it needs to be), then push
    as much as the transport will take.  A message is queued completely or
-   not at all.  A queue too full to hold it means the peer has stopped
-   keeping up: the link is failed rather than the message dropped. */
+   not at all; a queue with no room for it says so and costs nothing. */
 static PT_Status send_reliable(PT_Context_Internal *ctx,
                                PT_Peer_Internal *peer, unsigned char type,
                                const void *data, size_t len)
 {
     const unsigned char *src = (const unsigned char *)data;
-    size_t max_single = peer->tcp_send_size - PT_TCP_HEADER_SIZE;
     size_t max_chunk = peer->tcp_send_size - PT_TCP_CHUNK_HEADER;
-    size_t chunks = 1;
+    size_t chunks;
     size_t wire;
     unsigned short seq;
+    int room;
 
     if (len > PT_MAX_MESSAGE_SIZE) return PT_ERR_NO_ROOM;
     if (peer->tx_failed) return PT_ERR_SEND_FAILED;
-    if (len > max_single) chunks = (len + max_chunk - 1) / max_chunk;
-    wire = len + chunks * (len > max_single ? PT_TCP_CHUNK_HEADER
-                                            : PT_TCP_HEADER_SIZE);
-    if (wire > peer->txq_size) return PT_ERR_SEND_FAILED; /* can never fit */
+    wire = wire_size(peer, len, &chunks);
+    room = type == PT_MSG_TYPE_GOODBYE ? txq_room(ctx, peer, wire)
+                                       : room_for(ctx, peer, len);
+    if (peer->tx_failed) return PT_ERR_SEND_FAILED;
+    if (!room) return PT_ERR_QUEUE_FULL;
 
-    if (wire > peer->txq_size - peer->txq_len) pt_txq_flush(ctx, peer);
-    if (wire > peer->txq_size - peer->txq_len) {
-        CLOG_WARN("Send queue full for %s, dropping the link", pt_who(peer));
-        peer->tx_failed = 1;
-        return PT_ERR_SEND_FAILED;
-    }
-
-    if (len <= max_single) {
+    if (chunks == 1 && wire == len + PT_TCP_HEADER_SIZE) {
         queue_frame(peer, type, 0, 0, 0, data, len);
     } else {
         for (seq = 0; seq < (unsigned short)chunks; seq++) {
@@ -222,23 +249,43 @@ PT_Status PT_Send(PT_Context *pub_ctx, PT_Peer *pub_peer,
 /* Public API: PT_Broadcast                                            */
 /* ------------------------------------------------------------------ */
 
+/* Every link that still works has room for a message of len. */
+static int all_have_room(PT_Context_Internal *ctx, size_t len)
+{
+    int i;
+
+    for (i = 0; i < ctx->peer_top; i++) {
+        PT_Peer_Internal *p = &ctx->peers[i];
+
+        if (p->in_use && p->state == PT_PEER_CONNECTED && !p->tx_failed &&
+            !room_for(ctx, p, len) && !p->tx_failed) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 PT_Status PT_Broadcast(PT_Context *pub_ctx, unsigned char type,
                        const void *data, size_t len)
 {
     PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
+    int reliable;
     int i;
-    int attempted = 0;
     int succeeded = 0;
+    PT_Status failed = PT_OK;
 
     if (!ctx) return PT_ERR_INVALID_ARG;
     if (type == PT_MSG_TYPE_GOODBYE || type == PT_MSG_TYPE_KEEPALIVE) {
         return PT_ERR_INVALID_ARG;
     }
     /* said here too, or it is PT_OK with nobody connected */
-    if (len > (size_t)(ctx->message_types[type] == PT_RELIABLE ?
-                       PT_MAX_MESSAGE_SIZE : PT_MAX_FAST_SIZE)) {
+    if (!data && len > 0) return PT_ERR_INVALID_ARG;
+    reliable = ctx->message_types[type] == PT_RELIABLE;
+    if (len > (size_t)(reliable ? PT_MAX_MESSAGE_SIZE : PT_MAX_FAST_SIZE)) {
         return PT_ERR_NO_ROOM;
     }
+    /* all or nobody: to try again must not give anyone the message twice */
+    if (reliable && !all_have_room(ctx, len)) return PT_ERR_QUEUE_FULL;
 
     for (i = 0; i < ctx->peer_top; i++) {
         if (ctx->peers[i].in_use &&
@@ -246,13 +293,12 @@ PT_Status PT_Broadcast(PT_Context *pub_ctx, unsigned char type,
             PT_Status st = PT_Send(pub_ctx,
                                    (PT_Peer *)&ctx->peers[i],
                                    type, data, len);
-            attempted = 1;
             if (st == PT_OK) succeeded = 1;
+            else failed = st;
         }
     }
 
-    if (!attempted) return PT_OK;
-    return succeeded ? PT_OK : PT_ERR_SEND_FAILED;
+    return succeeded ? PT_OK : failed;
 }
 
 /* ------------------------------------------------------------------ */

@@ -195,21 +195,33 @@ static void t_partial_send(void)
     CHECK(g_disc == 0, "link kept");
 }
 
-/* Item 9: a peer that stops reading must not cost messages silently. */
+/* A peer that does not take what is sent: the queue says so, and the link is
+   kept with all that was taken. */
 static void t_overflow(void)
 {
-    static unsigned char msg[900];
-    int c, i, refused = 0;
+    static unsigned char msg[PT_MAX_MESSAGE_SIZE], got[131072];
+    PT_Status st = PT_OK;
+    int c, i, frames, taken = 0;
     start();
     c = accept_one(PEER_IP);
     fake_set_window(c, 0);
-    for (i = 0; i < 400 && !refused; i++)
-        refused = PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg)) != PT_OK;
-    CHECK(i > 1, "some messages were queued first");
-    CHECK(refused, "a full queue is reported to the caller");
+    fill(msg, sizeof(msg), 3);
+    CHECK(PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg)) == PT_OK,
+          "one of the largest always fits an empty queue");
+    for (i = 0; i < 400 && st == PT_OK; i++, taken++)
+        st = PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg));
+    CHECK(st == PT_ERR_QUEUE_FULL, "a full queue: try later");
+    CHECK(PT_Broadcast(ctx, MSG_R, msg, sizeof(msg)) == PT_ERR_QUEUE_FULL,
+          "said by a broadcast too");
     poll_n(3);
-    CHECK(g_disc == 1 && g_reason == PT_DISCONNECT_ERROR,
-          "and the peer is reported disconnected");
+    CHECK(g_disc == 0, "the link is kept");
+    fake_set_window(c, -1);
+    poll_n(60);
+    CHECK(PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg)) == PT_OK,
+          "taken again once the peer reads");
+    poll_n(20);
+    CHECK(wire_payload(c, got, &frames) == (long)((taken + 1) * sizeof(msg)),
+          "all that was said taken, and nothing else");
 }
 
 /* Nobody is reported before PT_StartDiscovery.  After PT_StopDiscovery we
@@ -1771,6 +1783,18 @@ static void t_peer_closed_first(void)
 #ifdef PT_PLATFORM_OT
 /* A peer that answers our close, with data still on the way or with a
    reset, frees the endpoint at once. */
+/* A link PeerTalk has given up on is not closed in the background, however
+   well the transport thinks of it. */
+static void t_close_given_up(void)
+{
+    int c;
+    start();
+    c = accept_one(PEER_IP);
+    ((PT_Peer_Internal *)g_peer)->tx_failed = 1;
+    PT_Disconnect(ctx, g_peer);
+    CHECK(fake_aborted(c) && !fake_closed_orderly(c), "closed at once");
+}
+
 static void t_close_is_answered(void)
 {
     unsigned char one[16];
@@ -2558,7 +2582,7 @@ static void t_dial_takes_the_only(void)
 /* UDPWrite to a host that does not answer ARP must not stall the loop. */
 static void t_udp_never_blocks(void)
 {
-    int c, i, ok = 0, bcast;
+    int c, i, ok = 0, full = 0, bcast;
     char m[4];
     start();
     c = accept_one(PEER_IP);
@@ -2567,10 +2591,13 @@ static void t_udp_never_blocks(void)
     fake_udp_stall(1);
     for (i = 0; i < 8; i++) {
         sprintf(m, "%03d", i);
-        if (PT_Send(ctx, g_peer, MSG_F, m, 3) == PT_OK) ok++;
+        PT_Status st = PT_Send(ctx, g_peer, MSG_F, m, 3);
+        if (st == PT_OK) ok++;
+        else if (st == PT_ERR_QUEUE_FULL) full++;
     }
     CHECK(fake_blocked == 0, "no synchronous wait");
-    CHECK(ok >= 1 && ok < 8, "a full set of blocks drops the message");
+    CHECK(ok >= 1 && ok < 8 && ok + full == 8,
+          "a full set of blocks drops the message, and says try later");
     bcast = fake_udp_writes(1);
     fake_udp_stall(0);
     poll_n(2);
@@ -3121,6 +3148,7 @@ static const Test tests[] = {
     {"send_after_their_close", t_send_after_their_close},
 #ifdef PT_PLATFORM_OT
     {"close_is_answered", t_close_is_answered},
+    {"close_given_up", t_close_given_up},
     {"peer_closed_first", t_peer_closed_first},
     {"data_before_confirm", t_data_before_confirm},
     {"connect_call_fails", t_connect_call_fails},

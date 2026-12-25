@@ -288,7 +288,7 @@ graph LR
     style tq fill:#438dd5,stroke:#2e6295,color:#fff
 ```
 
-**Sizing**: On Classic Mac, `FreeMem() x 75%` determines the budget. Buffer sizes scale with available memory (3 tiers). On Classic Mac at most 8 links (8 players and a server; `-DPT_MAC_MAX_PEERS=7` builds with fewer and saves about 23 KB on MacTCP, 14 KB on Open Transport, for each) and 15 known peers, each a record of under 200 bytes; a link takes its buffers from the pool when it is made. Each link has a send queue (4 to 64 KB by tier, plus 1/8 plus 1 KB) holding reliable frames until the transport accepts them. Zero malloc after init.
+**Sizing**: On Classic Mac, `FreeMem() x 75%` determines the budget. Buffer sizes scale with available memory (3 tiers). On Classic Mac at most 8 links (8 players and a server; `-DPT_MAC_MAX_PEERS=7` builds with fewer and saves about 23 KB on MacTCP, 14 KB on Open Transport, for each) and 15 known peers, each a record of under 200 bytes; a link takes its buffers from the pool when it is made. Each link has a send queue (4 to 64 KB by tier, plus 1/8 plus 1 KB) holding reliable frames until the transport accepts them; a message it has no room for is refused (`PT_ERR_QUEUE_FULL`) and the link is kept. Zero malloc after init.
 
 ## Chunking and Reassembly Sequence
 

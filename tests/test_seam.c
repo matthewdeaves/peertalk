@@ -242,6 +242,9 @@ static void reset_all_peers(void)
         p->tcp_recv_len = 0;
         p->reassembly_total = 0;
         p->reassembly_received = 0;
+        p->txq_head = 0;
+        p->txq_len = 0;
+        p->tx_failed = 0;
         p->platform_peer.tcp_fd = -1;
     }
     g_ctx->peer_count = 0;
@@ -1679,7 +1682,7 @@ static void test_broadcast_results(void)
 {
     static unsigned char big[PT_MAX_MESSAGE_SIZE + 1];
     PT_Context *pub = (PT_Context *)g_ctx;
-    PT_Peer_Internal *p;
+    PT_Peer_Internal *p, *q;
     PT_PlatformOps *saved;
 
     printf("[broadcast_results]\n");
@@ -1707,6 +1710,25 @@ static void test_broadcast_results(void)
           "no peer took it: PT_ERR_SEND_FAILED");
     CHECK(p->in_use, "the peer is still listed");
     g_tcp_send_fail = 0;
+
+    /* one queue full: a reliable broadcast goes to nobody, so that "try
+       later" does not give anyone the message twice */
+    reset_all_peers();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    q = &g_ctx->peers[1];
+    q->in_use = 1;
+    q->state = PT_PEER_CONNECTED;
+    g_ctx->peer_top = 2;
+    q->txq_len = q->txq_size;
+    g_tcp_window = 0;
+    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2) == PT_ERR_QUEUE_FULL &&
+          p->txq_len == 0 && !q->tx_failed, "one full: nobody is given it");
+    q->tx_failed = 1;               /* its link is going: not waited for */
+    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2) == PT_OK && p->txq_len > 0,
+          "a broken one does not hold up the rest");
+    g_tcp_window = -1;
+    q->tx_failed = 0;
+    q->txq_len = 0;
 
     g_ctx->platform_ops = saved;
     reset_all_peers();
@@ -1797,26 +1819,21 @@ static void test_send_refused(void)
     for (i = 0; i < 10000 && st == PT_OK; i++) {
         st = PT_Send(pub, (PT_Peer *)p, MSG_TYPE, big, 512);
     }
-    CHECK(st == PT_ERR_SEND_FAILED && p->tx_failed &&
-          p->txq_len <= p->txq_size, "a full queue fails the link");
+    CHECK(st == PT_ERR_QUEUE_FULL && !p->tx_failed &&
+          p->txq_len <= p->txq_size, "a full queue: try later");
+    queued = p->txq_len;
+    CHECK(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, big, 512) ==
+          PT_ERR_QUEUE_FULL && p->txq_len == queued, "nothing of it is queued");
     g_tcp_window = -1;
-    p->txq_len = 0;
-    p->txq_head = 0;
+    CHECK(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, big, 512) == PT_OK &&
+          p->txq_len == 0, "and taken once the peer reads again");
+
+    g_tcp_window = 0;
+    p->tx_failed = 1;
     g_tcp_sends = 0;
     CHECK(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, "x", 1) ==
-          PT_ERR_SEND_FAILED && g_tcp_sends == 0, "and it stays failed");
-
-    p = fresh_peer(PT_PEER_CONNECTED);
-    p->tx_failed = 0;
-    queued = p->txq_size;
-    p->txq_size = 64;               /* smaller than the message */
-    CHECK(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, big, 128) ==
-          PT_ERR_SEND_FAILED && !p->tx_failed && p->txq_len == 0,
-          "one that can never fit leaves the link alone");
-    p->txq_size = queued;
-    p->txq_len = 0;
-    p->txq_head = 0;
-    p->tx_failed = 0;
+          PT_ERR_SEND_FAILED && g_tcp_sends == 0, "a broken link stays so");
+    g_tcp_window = -1;
 
     g_ctx->platform_ops = saved;
     reset_all_peers();
@@ -6742,7 +6759,7 @@ static void test_exact_fits(void)
     CHECK(g_wire_len == 12 && g_wire[3] == 0, "not chunked at the limit");
 
     p->tcp_send_size = was_send;
-    p->txq_size = 24;
+    p->txq_size = 28;               /* 24, and room left for a goodbye */
     p->txq_head = p->txq_len = 0;
     CHECK(PT_Send(pub, to, MSG_TYPE, counted(20), 20) == PT_OK,
           "as large as the queue");
@@ -6757,8 +6774,10 @@ static void test_exact_fits(void)
     g_tcp_window = 0;
     PT_Send(pub, to, MSG_TYPE, counted(8), 8);
     PT_Send(pub, to, MSG_TYPE, counted(8), 8);
-    CHECK(PT_Send(pub, to, MSG_TYPE, counted(1), 1) == PT_ERR_SEND_FAILED &&
-          p->tx_failed, "one byte too many");
+    CHECK(PT_Send(pub, to, MSG_TYPE, counted(1), 1) == PT_ERR_QUEUE_FULL &&
+          !p->tx_failed && p->txq_len == 24, "one byte too many");
+    pt_messaging_send_goodbye(g_ctx, p);
+    CHECK(p->txq_len == 28, "a goodbye always has its room");
     p->txq_size = was_q;
 
     p = connected_mock();
@@ -6936,10 +6955,11 @@ static void test_queue_edges(void)
     p->txq_size = 24;
     g_tcp_window = 0;
     PT_Send(pub, to, MSG_TYPE, counted(9), 9);      /* 13 held, 11 free */
-    CHECK(PT_Send(pub, to, MSG_TYPE, counted(8), 8) == PT_ERR_SEND_FAILED &&
+    CHECK(PT_Send(pub, to, MSG_TYPE, counted(8), 8) == PT_ERR_QUEUE_FULL &&
           p->txq_len == 13, "no room for the header");
 
     p = connected_mock();
+    p->txq_size = 28;
     g_tcp_window = 0;
     PT_Send(pub, to, MSG_TYPE, counted(8), 8);      /* 12 held, 12 free */
     sends = g_tcp_sends;
@@ -6948,13 +6968,13 @@ static void test_queue_edges(void)
 
     p = connected_mock();
     p->tcp_send_size = 12;
-    p->txq_size = 12;
+    p->txq_size = 16;
     g_tcp_window = 0;
     CHECK(PT_Send(pub, to, MSG_TYPE, counted(8), 8) == PT_OK &&
           p->txq_len == 12, "one frame, one short header");
     p = connected_mock();
-    p->txq_size = 35;                /* three chunks of 4 need 36 */
-    CHECK(PT_Send(pub, to, MSG_TYPE, counted(12), 12) == PT_ERR_SEND_FAILED &&
+    p->txq_size = 39;       /* three chunks of 4 need 36, and a goodbye 4 */
+    CHECK(PT_Send(pub, to, MSG_TYPE, counted(12), 12) == PT_ERR_QUEUE_FULL &&
           p->txq_len == 0 && !p->tx_failed, "every chunk has its header");
     p->tcp_send_size = was_send;
     p->txq_size = was_q;
