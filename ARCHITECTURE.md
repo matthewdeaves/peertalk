@@ -402,6 +402,10 @@ If an application needs to reject a peer that claims another peer's identity, th
 Bytes of the application's own in the announcement, so that a program can show
 what a machine offers before connecting to it (`PT_SetNotice`).
 
+Auto-mesh for one peer (`PT_WantPeer`) and the round trip time to a peer
+(`PT_PeerDelay`): no program calls either yet. The keep-alive keeps six zero
+bytes, which is room for the stamps a round trip would take.
+
 ## Layering
 
 `peertalk.h` exposes no clog type or macro. The core includes no MacTCP, Open Transport or socket header. Backends move bytes and report events; they build no discovery packets and set no message policy. They do hand received datagrams and accepted connections to the core's `pt_discovery_receive`, `pt_messaging_process_udp_data` and `pt_handle_incoming_connection`. `tools/check-layers.sh` checks this from the includes and call names. The `health` target of `CMakeLists.txt` (also a stage of `tools/static-analysis.sh`, and run in CI) keeps functions within complexity, length and parameter limits and fails on dead or duplicated code.
