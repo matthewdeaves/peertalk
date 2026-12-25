@@ -175,7 +175,7 @@ graph LR
     style udp fill:#438dd5,stroke:#2e6295,color:#fff
 ```
 
-The fourth byte of the discovery header after the magic is a flag: announce, leave, or full. **Full** is an ordinary announcement sent to one caller as his call is refused for want of a link, just before the close; his failed dial then reads `PT_ERR_NO_ROOM`. 1.x takes it for one more announcement. It is one datagram: lost or late, the dial reads `PT_ERR_SEND_FAILED`.
+The fourth byte of the discovery header after the magic is a flag: announce, leave, or full. **Full** is an ordinary announcement, broadcast as a call is refused for want of a link, just before the close; a dial that fails after it reads `PT_ERR_NO_ROOM`. 1.x takes it for one more announcement. It is one datagram: lost or late, the dial reads `PT_ERR_SEND_FAILED`.
 
 ## Discovery and Connection Sequence
 
@@ -398,7 +398,7 @@ If an application needs to reject a peer that claims another peer's identity, th
 
 ## Known issues
 
-- **Shutdown ordering.** `PT_Shutdown` broadcasts a UDP leave and closes TCP abruptly. A partner normally reports the leave as `PT_QUIT`, whether its link then ends by reset, abort or close: every backend reads UDP before the connections, and MacTCP and Open Transport act only on an end seen before that read. The leave is one datagram; if it is lost the end is reported as `PT_DISCONNECT_ERROR`. It releases the connection on hearing the leave, so TCP data it has not yet read is lost. An app whose last messages must arrive calls `PT_DisconnectAll` and keeps polling before `PT_Shutdown`.
+- **Shutdown ordering.** `PT_Shutdown` broadcasts a UDP leave and closes TCP abruptly. A partner normally reports the leave as `PT_QUIT`, whether its link then ends by reset, abort or close: every backend reads UDP before the connections, and MacTCP and Open Transport act only on an end seen before that read. The MacTCP backend waits, 6 ticks at most, for that datagram to be sent before it resets the streams. The leave is one datagram; if it is lost the end is reported as `PT_DISCONNECT_ERROR`. It releases the connection on hearing the leave, so TCP data it has not yet read is lost. An app whose last messages must arrive calls `PT_DisconnectAll` and keeps polling before `PT_Shutdown`.
 - **Closing.** `PT_Disconnect` closes in the background on every backend: the stream, endpoint or socket is kept until the queued bytes and goodbye are sent and, on MacTCP and Open Transport, the peer has closed too (TCPClose, `OTSndOrderlyDisconnect`), for at most 8 s. Then it is reset. A new link with the same peer takes the queue over and ends the old one sooner (`PT_Connect` waits for it first), as does a shortage of slots on the Mac; Open Transport endpoints without orderly release are reset at once. A reset can cost the peer data it has not yet read.
 - **Discovery stopped on both sides.** After `PT_StopDiscovery` on both ends, a link cut for more than 15 s does not come back: neither side announces, so the peer records expire. It returns when one of them calls `PT_StartDiscovery` again.
 - **Cross builds and hardware.** What has and has not been run on real Macs is

@@ -199,7 +199,6 @@ static PT_Peer_Internal *fresh_peer(PT_PeerState state)
     p->in_use = 1;
     p->linked = (state == PT_PEER_CONNECTED);
     p->backoff = 0;
-    p->full = 0;
     p->state = state;
     /* a dial only just begun, unless connected */
     p->connect_start = (state == PT_PEER_CONNECTED) ? 0 :
@@ -440,8 +439,7 @@ static PT_Status mock_udp_send(PT_Context_Internal *c,
                                const PT_Peer_Internal *pe,
                                unsigned short p, const void *d, size_t l)
 {
-    (void)c; (void)pe;
-    g_udp_last_port = p;
+    (void)c; (void)pe; (void)p;
     memcpy(g_udp_last, d, l < sizeof(g_udp_last) ? l : sizeof(g_udp_last));
     g_udp_last_len = l;
     return PT_OK;
@@ -6796,7 +6794,7 @@ static void test_shutdown_and_rename(void)
     c->discovery_listening = 1;
     g_tcp_closes = 0;
     g_udp_last_len = 0;
-    pt_discovery_broadcast_leave(c);
+    pt_discovery_broadcast_flag(c, PT_DISCOVERY_FLAG_LEAVE);
     CHECK(g_udp_last_len > 0 && g_udp_last[5] == PT_DISCOVERY_FLAG_LEAVE,
           "a leave says so");
     pt_discovery_broadcast(c);
@@ -7523,10 +7521,10 @@ static void test_the_called_answers(void)
     p->ip_addr = inet_addr("10.1.2.3");
     buf = p->tcp_recv_buf;
     p->tcp_recv_buf = NULL;
-    g_udp_last_port = 0;
+    g_udp_broadcasts = 0;
     CHECK(incoming_from(p->ip_addr, &link) == NULL &&
-          g_udp_last_port == PT_DISCOVERY_PORT &&
-          g_udp_last[5] == PT_DISCOVERY_FLAG_FULL, "full is said");
+          g_udp_broadcasts == 1 && g_udp_last[5] == PT_DISCOVERY_FLAG_FULL,
+          "full is said");
     p->tcp_recv_buf = buf;
     g_ctx->slots_warned = 0;    /* the next test's warning is due */
     g_ctx->platform_ops = saved;

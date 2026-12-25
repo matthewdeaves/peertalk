@@ -192,7 +192,7 @@ static void pt_report_dial(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
                            PT_Status status)
 {
     if (peer->auto_dial && !pt_warn_due(ctx, &peer->dial_warned)) return;
-    if (peer->full) status = PT_ERR_NO_ROOM;
+    if (peer->dial_why == PT_WHY_FULL) status = PT_ERR_NO_ROOM;
     pt_fire_error(ctx, peer, status, pt_dial_text(peer, status));
 }
 
@@ -243,7 +243,6 @@ PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx)
             ctx->peers[i].dial_why = PT_WHY_UNKNOWN;
             ctx->peers[i].dial_warned = 0;
             ctx->peers[i].backoff = 0;
-            ctx->peers[i].full = 0;
             ctx->peers[i].in_use = 1;
             if (i >= ctx->peer_top) ctx->peer_top = i + 1;
             pt_peer_reset_rx(&ctx->peers[i]);
@@ -368,7 +367,7 @@ static int pt_dial_gives_way(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
 static int pt_link_room(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
 {
     if (pt_memory_lend(ctx, peer)) return 1;
-    pt_discovery_say_full(ctx, peer);
+    pt_discovery_broadcast_flag(ctx, PT_DISCOVERY_FLAG_FULL);
     if (pt_warn_due(ctx, &ctx->slots_warned)) {
         pt_fire_error(ctx, NULL, PT_ERR_NO_ROOM,
                       "No free link for incoming connection");
@@ -399,11 +398,11 @@ static PT_Peer_Internal *pt_new_caller(PT_Context_Internal *ctx,
         }
         return NULL;
     }
-    peer->ip_addr = peer_ip;
     if (!pt_link_room(ctx, peer)) {
         peer->in_use = 0;       /* a stranger we cannot hold is not kept */
         return NULL;
     }
+    peer->ip_addr = peer_ip;
     pt_format_ip(peer_ip, peer->addr_str);
     ctx->peer_count++;
     return peer;
@@ -692,7 +691,7 @@ static void pt_shutdown_now(PT_Context_Internal *ctx)
     /* Broadcast leave on the discovery channel so lobby peers
      * remove us immediately instead of waiting for the 15s timeout.
      * Must happen before callbacks are cleared and UDP is torn down. */
-    pt_discovery_broadcast_leave(ctx);
+    pt_discovery_broadcast_flag(ctx, PT_DISCOVERY_FLAG_LEAVE);
 
     /* FR-012: Clear all callbacks before teardown so no callbacks
        fire during shutdown (T024) */
@@ -837,7 +836,6 @@ static PT_Status pt_dial(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
     PT_Status status;
 
     peer->dial_why = PT_WHY_UNKNOWN;
-    peer->full = 0;
 
     status = ctx->platform_ops->tcp_connect(ctx, peer);
     if (status != PT_OK) return status;
