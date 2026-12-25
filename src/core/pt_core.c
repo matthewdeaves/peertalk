@@ -1245,6 +1245,15 @@ void PT_OnError(PT_Context *pub_ctx, PT_ErrorCallback cb,
     ctx->callbacks.on_error_data = user_data;
 }
 
+void PT_OnOtherApp(PT_Context *pub_ctx, PT_OtherAppCallback cb,
+                   void *user_data)
+{
+    PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
+    if (!ctx) return;
+    ctx->callbacks.on_other_app = cb;
+    ctx->callbacks.on_other_app_data = user_data;
+}
+
 /* ------------------------------------------------------------------ */
 /* Public API: Peer Info                                               */
 /* ------------------------------------------------------------------ */

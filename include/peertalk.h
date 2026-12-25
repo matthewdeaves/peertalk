@@ -201,6 +201,14 @@ void      PT_StopDiscovery(PT_Context *ctx);
 #define PT_APP_ID_MAX 15
 PT_Status PT_SetAppID(PT_Context *ctx, const char *app_id);
 
+/* For a program that serves several identities on one machine, a context for
+   each.  Called as PeerTalk notes a machine running another program than
+   this context's: nonzero says "that one is served", and no "Ignoring" line
+   is logged.  It must not call PeerTalk.  cb NULL ends it. */
+typedef int (*PT_OtherAppCallback)(const char *app_id, void *user_data);
+void      PT_OnOtherApp(PT_Context *ctx, PT_OtherAppCallback cb,
+                        void *user_data);
+
 /* ------------------------------------------------------------------ */
 /* Connections                                                         */
 /* ------------------------------------------------------------------ */

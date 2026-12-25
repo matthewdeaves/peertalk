@@ -4191,8 +4191,17 @@ static void count_app_lines(const char *msg, int len, void *ud)
 }
 
 /* The log says why a machine is not seen, once, however often it speaks. */
+/* Serves "g2", counting the machines it is told of. */
+static int serve_g2(const char *app_id, void *user_data)
+{
+    if (strcmp(app_id, "g2") != 0) return 0;
+    ++*(int *)user_data;
+    return 1;
+}
+
 static void test_app_id_logged(void)
 {
+    int served = 0;
     PT_Context *pub = (PT_Context *)g_ctx;
     unsigned long now = g_ctx->current_time;
     int i;
@@ -4222,10 +4231,13 @@ static void test_app_id_logged(void)
     CHECK(g_app_lines <= PT_OTHER_APPS, "more than are remembered: no flood");
     g_app_lines = 0;
     g_ctx->app_warned = 0;
-    g_ctx->shared_machine = 1;
+    PT_OnOtherApp(pub, serve_g2, &served);
     hear("g2", PT_DISCOVERY_FLAG_ANNOUNCE, 0x0A000007UL);
-    g_ctx->shared_machine = 0;
-    CHECK(g_app_lines == 0, "a machine shared by programs: not said");
+    CHECK(served == 1 && g_app_lines == 0, "served by the caller: not said");
+    hear("g3", PT_DISCOVERY_FLAG_ANNOUNCE, 0x0A000008UL);
+    CHECK(served == 1 && g_app_lines == 1, "another program still is");
+    PT_OnOtherApp(pub, NULL, NULL);
+    PT_OnOtherApp(NULL, serve_g2, NULL);
     clog_set_network_sink(NULL, NULL);
     clog_set_level(CLOG_LVL_WARN);
     g_ctx->discovery_listening = 0;

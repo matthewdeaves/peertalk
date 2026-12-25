@@ -175,6 +175,7 @@ and `PT_GetPeerData`, in place of a table of your own searched by pointer.
 New:
 
 - `PT_SetAppID`. A program that does not call it behaves as before.
+- `PT_OnOtherApp`, for a program that serves several identities on one machine.
 - `PT_GetPeerIP` and `PT_GetLocalIP`, the addresses as numbers.
   `PT_GetLocalIP(ctx, peer)` is this machine's address as that peer sees it.
 - `PT_SetPeerData` and `PT_GetPeerData`, a pointer of the program's own on a peer.

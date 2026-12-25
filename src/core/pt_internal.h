@@ -213,6 +213,8 @@ typedef struct PT_Callbacks {
     void                 *on_message_data[256];
     PT_ErrorCallback      on_error;
     void                 *on_error_data;
+    PT_OtherAppCallback   on_other_app;
+    void                 *on_other_app_data;
 } PT_Callbacks;
 
 /* ------------------------------------------------------------------ */
@@ -294,11 +296,6 @@ typedef struct PT_Context_Internal {
     /* Set only by tests that run both ends on one machine: take peers on
        127/8. */
     int           loopback_peers;
-
-    /* Set by a program that runs a context for each of several programs on
-       one machine (peertalk-hub): each hears the others' machines, and that
-       is not worth a line. */
-    int           shared_machine;
 
     /* Platform abstraction */
     PT_PlatformOps *platform_ops;
