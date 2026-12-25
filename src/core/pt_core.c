@@ -961,10 +961,10 @@ static int pt_link_dead(const PT_Context_Internal *ctx,
 /* Seconds of TCP silence before a keepalive.  A 2.0 peer that our fast
    messages reach has another sign of life and needs fewer. */
 static unsigned long pt_keepalive_due(const PT_Context_Internal *ctx,
-                                      const PT_Peer_Internal *peer)
+                                      PT_Peer_Internal *peer)
 {
     if (peer->stamps && peer->last_fast != 0 &&
-        PT_ELAPSED(ctx->current_time, peer->last_fast) <
+        pt_age(&peer->last_fast, ctx->current_time) <
             PT_KEEPALIVE_INTERVAL) return PT_KEEPALIVE_SPARSE;
     return PT_KEEPALIVE_INTERVAL;
 }
@@ -992,8 +992,6 @@ void pt_check_peer_timeouts(PT_Context_Internal *ctx)
             pt_clamp_stamp(ctx->peers[i].last_tcp_activity, ctx->current_time);
         ctx->peers[i].last_udp =
             pt_clamp_stamp(ctx->peers[i].last_udp, ctx->current_time);
-        ctx->peers[i].last_fast =
-            pt_clamp_stamp(ctx->peers[i].last_fast, ctx->current_time);
 
         /* TCP connect timeout */
         if (ctx->peers[i].connect_start > 0 &&

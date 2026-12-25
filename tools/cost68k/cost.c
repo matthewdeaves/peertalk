@@ -4,7 +4,8 @@
  * that does nothing, so MacTCP's share of each operation is not in these
  * figures: only what PeerTalk adds to it.  See CMakeLists.txt here.
  *
- * A figure with a limit prints "OVER" when it passes it, which run.sh fails
+ * A "row|" line is a row of the table in docs/details.md, which run.sh
+ * writes from them.  A figure with a limit prints "OVER" when it passes it, which run.sh fails
  * on.  The limits are a little above what was measured, to hold it.
  */
 
@@ -135,6 +136,7 @@ void pt_platform_peer_clear(PT_PlatformPeer *p) { p->tcp_stream = NULL; }
 void pt_platform_sizes(PT_Sizes *s)
 {
     s->max_peers = PEERS;
+    s->max_known = PT_MAC_MAX_KNOWN;
     s->tcp_recv = 4100;
     s->tcp_send = 1024;
     s->send_buf = 1024;
@@ -176,6 +178,15 @@ static void say(const char *what, long value)
 {
     Say(what);
     Number((int)value);
+    Say("\n");
+}
+
+static void row(const char *what, long cycles)
+{
+    Say("row|");
+    Say(what);
+    Say("|");
+    Number((int)cycles);
     Say("\n");
 }
 
@@ -331,12 +342,12 @@ static void comings_and_goings(long joining)
 static void idle(int peers)
 {
     static const char *const name[] = {
-        "cycles, PT_Poll, nothing to do, no peers: ",
-        "cycles, PT_Poll, nothing to do, one peer: ",
-        "cycles, PT_Poll, nothing to do, eight peers: "
+        "`PT_Poll` with nothing to do, no peers",
+        "`PT_Poll` with nothing to do, one peer",
+        "`PT_Poll` with nothing to do"
     };
 
-    say(name[peers > 1 ? 2 : peers], cost(NULL, poll_once));
+    row(name[peers > 1 ? 2 : peers], cost(NULL, poll_once));
 }
 
 void Sim_Main(int which, int steps)
@@ -369,16 +380,17 @@ void Sim_Main(int which, int steps)
         if (taken > joining) joining = taken;
     }
     idle(PEERS);
-    say("cycles, PT_Poll, a keep-alive to each of eight: ",
+    row("`PT_Poll` that sends eight keep-alives (every 2 s when idle)",
         cost(next_interval, poll_once));
-    say("cycles, PT_Send, fast, 32 bytes: ", cost(NULL, send_fast));
-    say("cycles, PT_Send, reliable, 32 bytes: ", cost(NULL, send_reliable));
-    say("cycles, PT_Broadcast, fast, to eight: ",
+    row("`PT_Send`, fast, 32 bytes", cost(NULL, send_fast));
+    row("`PT_Send`, reliable, 32 bytes", cost(NULL, send_reliable));
+    row("`PT_Broadcast`, fast, 32 bytes to eight",
         cost(NULL, broadcast_fast));
     send_fast();
-    say("cycles, a fast message in, 32 bytes: ", cost(NULL, receive_fast));
+    row("a fast message in, 32 bytes, to the end of its callback",
+        cost(NULL, receive_fast));
     send_reliable();
-    say("cycles, PT_Poll with a reliable message in: ",
+    row("`PT_Poll` with one reliable message of 32 bytes in",
         cost(a_frame_arrives, poll_once));
     say("peers connected: ", g_in->peer_count);
     say("bytes heard: ", g_heard);
