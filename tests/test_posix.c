@@ -959,6 +959,36 @@ static void test_accept(void)
     stop();
 }
 
+/* The way in for a program with several contexts on one port: it accepts
+   and finds the context itself. */
+static void test_hand_over(void)
+{
+    int a, b, fd, refused;
+
+    start();
+    posix_tcp_listen(g_ctx);
+    g_ctx->discovery_listening = 1;
+    g_ctx->loopback_peers = 1;
+
+    a = call_in();
+    fd = accept(g_posix.tcp_listen_fd, NULL, NULL);
+    adopt_inbound(g_ctx, fd, ip_of("127.0.0.1"));
+    CHECK(g_ctx->peers[0].state == PT_PEER_CONNECTED &&
+          g_ctx->peers[0].platform_peer.tcp_fd == fd && is_open(fd),
+          "the context given has the caller");
+    CHECK(fcntl(fd, F_GETFL) & O_NONBLOCK, "ready for polling");
+
+    b = call_in();
+    refused = accept(g_posix.tcp_listen_fd, NULL, NULL);
+    t_reset();
+    adopt_inbound(NULL, refused, ip_of("127.0.0.1"));
+    CHECK(t.closes == 1 && was_closed(refused),
+          "a caller no context has is hung up on");
+    close(a);
+    close(b);
+    stop();
+}
+
 static void test_fd_held(void)
 {
     start();
@@ -1371,6 +1401,7 @@ int main(void)
     test_dial();
     test_accept_guards();
     test_accept();
+    test_hand_over();
     test_fd_held();
     test_send();
     test_read();

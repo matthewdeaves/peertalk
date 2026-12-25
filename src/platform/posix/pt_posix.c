@@ -746,9 +746,10 @@ static void drain_datagrams(PT_Context_Internal *ctx, int fd,
     }
 }
 
-/* Give an accepted connection to the context that has its caller, or close
-   it: ctx is NULL if none has.  Apart from accept, so that a program with
-   several contexts and one listening socket (peertalk-hub) shares it. */
+/* For programs that hold several contexts on one port (peertalk-hub, which
+   includes this file): accept the connection yourself, find the context that
+   has its caller, and give it here.  ctx is NULL if none has.  A connection
+   that no peer takes is closed; do not use newfd after the call. */
 static void adopt_inbound(PT_Context_Internal *ctx, int newfd, in_addr_t ip)
 {
     PT_PlatformPeer ppeer;
