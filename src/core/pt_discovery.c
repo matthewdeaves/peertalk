@@ -124,6 +124,16 @@ void pt_discovery_broadcast_leave(PT_Context_Internal *ctx)
     ctx->discovery_pkt[5] = PT_DISCOVERY_FLAG_ANNOUNCE;
 }
 
+/* To one caller we have no link for.  To 1.x it is one more announcement. */
+void pt_discovery_say_full(PT_Context_Internal *ctx,
+                           const PT_Peer_Internal *peer)
+{
+    ctx->discovery_pkt[5] = PT_DISCOVERY_FLAG_FULL;
+    ctx->platform_ops->udp_send(ctx, peer, PT_DISCOVERY_PORT,
+                                ctx->discovery_pkt, ctx->discovery_pkt_len);
+    ctx->discovery_pkt[5] = PT_DISCOVERY_FLAG_ANNOUNCE;
+}
+
 /* ------------------------------------------------------------------ */
 /* Discovery receive                                                   */
 /* ------------------------------------------------------------------ */
@@ -346,6 +356,7 @@ void pt_discovery_receive(PT_Context_Internal *ctx,
     /* Find existing peer or create new one */
     peer = pt_find_peer_by_ip(ctx, source_ip);
     if (peer) {
+        if (pkt[5] == PT_DISCOVERY_FLAG_FULL) peer->full = 1;
         refresh_peer(ctx, peer, name);
     } else {
         add_peer(ctx, source_ip, name);

@@ -192,6 +192,7 @@ static void pt_report_dial(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
                            PT_Status status)
 {
     if (peer->auto_dial && !pt_warn_due(ctx, &peer->dial_warned)) return;
+    if (peer->full) status = PT_ERR_NO_ROOM;
     pt_fire_error(ctx, peer, status, pt_dial_text(peer, status));
 }
 
@@ -203,6 +204,17 @@ static void pt_fail_dial(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
     pt_abort_dial(ctx, peer);
     peer->state = PT_PEER_DISCONNECTED;
     pt_report_dial(ctx, peer, status);
+}
+
+/* We connected, and the link ended before the far end said a word: a full
+   Mac, for one.  To the application the dial failed; auto-mesh waits longer
+   each time. */
+static void pt_silent_dial(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
+{
+    peer->silent_at = ctx->current_time;
+    peer->backoff = (unsigned char)(peer->backoff == 0 ? 2 :
+        pt_at_most(peer->backoff * 2, PT_BACKOFF_MAX));
+    pt_report_dial(ctx, peer, PT_ERR_SEND_FAILED);
 }
 
 PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx)
@@ -230,6 +242,8 @@ PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx)
             ctx->peers[i].held = 0;
             ctx->peers[i].dial_why = PT_WHY_UNKNOWN;
             ctx->peers[i].dial_warned = 0;
+            ctx->peers[i].backoff = 0;
+            ctx->peers[i].full = 0;
             ctx->peers[i].in_use = 1;
             if (i >= ctx->peer_top) ctx->peer_top = i + 1;
             pt_peer_reset_rx(&ctx->peers[i]);
@@ -302,7 +316,9 @@ static int pt_drop_for_incoming(PT_Context_Internal *ctx,
                   "(already connected)", pt_who(peer));
         return 0;
     }
-    pt_handle_peer_disconnect(ctx, peer, PT_DISCONNECT_ERROR);
+    /* a link of ours that never spoke is no failed dial: theirs is here */
+    pt_handle_peer_disconnect(ctx, peer, peer->linked ? PT_DISCONNECT_ERROR
+                                                      : PT_QUIT);
     return 1;
 }
 
@@ -352,6 +368,7 @@ static int pt_dial_gives_way(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
 static int pt_link_room(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
 {
     if (pt_memory_lend(ctx, peer)) return 1;
+    pt_discovery_say_full(ctx, peer);
     if (pt_warn_due(ctx, &ctx->slots_warned)) {
         pt_fire_error(ctx, NULL, PT_ERR_NO_ROOM,
                       "No free link for incoming connection");
@@ -382,11 +399,11 @@ static PT_Peer_Internal *pt_new_caller(PT_Context_Internal *ctx,
         }
         return NULL;
     }
+    peer->ip_addr = peer_ip;
     if (!pt_link_room(ctx, peer)) {
         peer->in_use = 0;       /* a stranger we cannot hold is not kept */
         return NULL;
     }
-    peer->ip_addr = peer_ip;
     pt_format_ip(peer_ip, peer->addr_str);
     ctx->peer_count++;
     return peer;
@@ -395,6 +412,7 @@ static PT_Peer_Internal *pt_new_caller(PT_Context_Internal *ctx,
 void pt_announce(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
 {
     peer->linked = 1;
+    peer->backoff = 0;
     if (ctx->callbacks.on_connected) {
         ctx->callbacks.on_connected((PT_Peer *)peer,
                                     ctx->callbacks.on_connected_data);
@@ -465,8 +483,10 @@ void pt_handle_peer_disconnect(PT_Context_Internal *ctx,
     CLOG_INFO("Peer %s disconnected (reason: %d)",
               pt_who(peer), (int)reason);
 
-    /* a link that ends before its name came was never told of at all */
-    if (peer->linked && ctx->callbacks.on_disconnected) {
+    /* a link that ends before anything was heard was never told of */
+    if (!peer->linked) {
+        if (!peer->inbound && reason != PT_QUIT) pt_silent_dial(ctx, peer);
+    } else if (ctx->callbacks.on_disconnected) {
         ctx->callbacks.on_disconnected((PT_Peer *)peer, reason,
                                        ctx->callbacks.on_disconnected_data);
     }
@@ -521,11 +541,10 @@ void pt_complete_connect(PT_Context_Internal *ctx,
     if (ok) {
         peer->state = PT_PEER_CONNECTED;
         peer->inbound = 0;
+        peer->linked = 0;       /* until he says something */
         peer->last_tcp_activity = ctx->current_time;
-        peer->last_tcp_send = ctx->current_time;
         CLOG_INFO("TCP connected to %s", pt_who(peer));
         pt_messaging_send_hello(ctx, peer);
-        pt_announce(ctx, peer);
     } else {
         pt_fail_dial(ctx, peer, PT_ERR_SEND_FAILED);
     }
@@ -818,6 +837,7 @@ static PT_Status pt_dial(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
     PT_Status status;
 
     peer->dial_why = PT_WHY_UNKNOWN;
+    peer->full = 0;
 
     status = ctx->platform_ops->tcp_connect(ctx, peer);
     if (status != PT_OK) return status;
@@ -1069,6 +1089,8 @@ void pt_mesh_dial_sweep(PT_Context_Internal *ctx)
              p->state != PT_PEER_DISCONNECTED)) {
             continue;
         }
+        if (p->backoff &&
+            pt_age(&p->silent_at, ctx->current_time) < p->backoff) continue;
         if (!PT_ShouldInitiate((const PT_Context *)ctx, (const PT_Peer *)p) &&
             !pt_mesh_waited(ctx, p)) continue;
         p->mesh_wait = 0;
@@ -1348,10 +1370,8 @@ PT_PeerState PT_GetPeerState(const PT_Peer *pub_peer)
 {
     const PT_Peer_Internal *peer = (const PT_Peer_Internal *)pub_peer;
     if (!peer) return PT_PEER_DISCONNECTED;
-    /* a failed dial alone does not make a peer "disconnected" */
-    if (peer->state == PT_PEER_DISCONNECTED && !peer->linked) {
-        return PT_PEER_DISCOVERED;
-    }
+    /* neither a failed dial nor a link not yet heard from is told of */
+    if (!peer->linked) return PT_PEER_DISCOVERED;
     return peer->state;
 }
 
@@ -1412,7 +1432,7 @@ int PT_GetPeerRank(const PT_Context *pub_ctx, const PT_Peer *pub_peer)
     self_ip = pt_self_ip(ctx);
 
     if (peer) {
-        if (peer->state != PT_PEER_CONNECTED) return -1;
+        if (!PT_LINK_UP(peer)) return -1;
         target_ip = peer->ip_addr;
     } else {
         target_ip = self_ip;
@@ -1423,7 +1443,7 @@ int PT_GetPeerRank(const PT_Context *pub_ctx, const PT_Peer *pub_peer)
 
     for (i = 0; i < ctx->peer_top; i++) {
         if (!ctx->peers[i].in_use) continue;
-        if (ctx->peers[i].state != PT_PEER_CONNECTED) continue;
+        if (!PT_LINK_UP(&ctx->peers[i])) continue;
         if (pt_ip_cmp(ctx->peers[i].ip_addr, target_ip) < 0) rank++;
     }
 

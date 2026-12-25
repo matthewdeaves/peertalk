@@ -198,6 +198,8 @@ static PT_Peer_Internal *fresh_peer(PT_PeerState state)
 
     p->in_use = 1;
     p->linked = (state == PT_PEER_CONNECTED);
+    p->backoff = 0;
+    p->full = 0;
     p->state = state;
     /* a dial only just begun, unless connected */
     p->connect_start = (state == PT_PEER_CONNECTED) ? 0 :
@@ -303,6 +305,8 @@ static PT_Peer_Internal *incoming_from(unsigned long ip,
 /* Direct transition tests (no PT_Poll)                                */
 /* ------------------------------------------------------------------ */
 
+static void he_speaks(PT_Peer_Internal *p);
+
 static void test_connect_success(void)
 {
     PT_Peer_Internal *p = fresh_peer(PT_PEER_DISCONNECTED);
@@ -313,6 +317,8 @@ static void test_connect_success(void)
     pt_complete_connect(g_ctx, p, 1);
 
     CHECK(p->state == PT_PEER_CONNECTED, "peer state -> CONNECTED");
+    CHECK(g_connected == 0, "told only once he is heard");
+    he_speaks(p);
     CHECK(g_connected == 1, "on_connected fired once");
     CHECK(p->connect_start == 0, "connect_start cleared");
     CHECK(g_disconnected == 0, "no disconnect on success");
@@ -434,7 +440,8 @@ static PT_Status mock_udp_send(PT_Context_Internal *c,
                                const PT_Peer_Internal *pe,
                                unsigned short p, const void *d, size_t l)
 {
-    (void)c; (void)pe; (void)p;
+    (void)c; (void)pe;
+    g_udp_last_port = p;
     memcpy(g_udp_last, d, l < sizeof(g_udp_last) ? l : sizeof(g_udp_last));
     g_udp_last_len = l;
     return PT_OK;
@@ -2591,8 +2598,10 @@ static void test_peer_rank(void)
 
     lo = &g_ctx->peers[0];
     lo->in_use = 1; lo->state = PT_PEER_CONNECTED; lo->ip_addr = 0x0A000001UL;
+    lo->linked = 1;
     hi = &g_ctx->peers[1];
     hi->in_use = 1; hi->state = PT_PEER_CONNECTED; hi->ip_addr = 0x0A000003UL;
+    hi->linked = 1;
 
     /* Sorted by IP: lo(.1)=0, self(.2)=1, hi(.3)=2 */
     CHECK(PT_GetPeerRank((PT_Context *)g_ctx, NULL) == 1,
@@ -7343,7 +7352,192 @@ static void test_link_begins_with_the_name(void)
     reset_all_peers();
 }
 
+/* Our dial has connected; the far end has not said anything yet. */
+static PT_Peer_Internal *dialled(void)
+{
+    PT_Peer_Internal *p = fresh_peer(PT_PEER_DISCONNECTED);
+
+    reset_recorders();
+    pt_complete_connect(g_ctx, p, 1);
+    return p;
+}
+
+/* His idle keep-alive arrives. */
+static void he_speaks(PT_Peer_Internal *p)
+{
+    static const unsigned char idle[4 + PT_KEEPALIVE_SIZE] = {
+        0, PT_KEEPALIVE_SIZE, PT_MSG_TYPE_KEEPALIVE
+    };
+
+    stage_bytes(p, idle, sizeof(idle));
+    pt_messaging_process_tcp_data(g_ctx, p);
+}
+
+/* A connection that never spoke is told to nobody: the dial failed. */
+static void test_dialler_waits_to_be_heard(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Peer_Internal *p;
+
+    printf("[dialler_waits_to_be_heard]\n");
+    p = dialled();
+    CHECK(g_connected == 0 &&
+          PT_GetPeerState((PT_Peer *)p) == PT_PEER_DISCOVERED,
+          "connected, and nothing heard: not told");
+    CHECK(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, 1, "x", 1) ==
+              PT_ERR_NOT_CONNECTED &&
+          PT_GetPeerRank((PT_Context *)g_ctx, (PT_Peer *)p) == -1,
+          "nor sent to, nor ranked");
+    he_speaks(p);
+    CHECK(g_connected == 1 &&
+          PT_GetPeerState((PT_Peer *)p) == PT_PEER_CONNECTED,
+          "his first frame: on_connected");
+    pt_handle_peer_disconnect(g_ctx, p, PT_DISCONNECT_ERROR);
+
+    p = dialled();
+    pt_handle_peer_disconnect(g_ctx, p, PT_DISCONNECT_ERROR);
+    CHECK(g_connected == 0 && g_disconnected == 0, "neither callback");
+    CHECK(g_errors == 1 && g_last_error == PT_ERR_SEND_FAILED,
+          "PT_Connect is told its dial failed");
+
+    p = dialled();
+    PT_Disconnect((PT_Context *)g_ctx, (PT_Peer *)p);
+    CHECK(g_errors == 0 && g_disconnected == 0, "given up by us: nothing");
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+/* One sweep of auto-mesh at this time: did it dial? */
+static int swept_at(unsigned long now)
+{
+    int before = g_connect_calls;
+
+    g_ctx->current_time = now;
+    g_ctx->mesh_dial_timer = 0;
+    pt_mesh_dial_sweep(g_ctx);
+    return g_connect_calls != before;
+}
+
+/* A full Mac takes the call and drops it: we wait longer each time. */
+static void test_silent_links_back_off(void)
+{
+    static const unsigned long wait[] = {2, 4, 8, 16, 32, 60, 60};
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Peer_Internal *p;
+    unsigned long now = 1000;
+    size_t i;
+    int ok = 1;
+
+    printf("[silent_links_back_off]\n");
+    reset_all_peers();
+    reset_recorders();
+    g_ctx->auto_mesh = 1;
+    g_ctx->local_ip = 0x0A000001UL;
+    p = dialled();
+    p->ip_addr = 0x0A0000C8UL;
+    for (i = 0; i < sizeof(wait) / sizeof(wait[0]); i++) {
+        g_ctx->current_time = now;
+        pt_handle_peer_disconnect(g_ctx, p, PT_DISCONNECT_ERROR);
+        if (swept_at(now + wait[i] - 1) || !swept_at(now + wait[i])) ok = 0;
+        now += wait[i];
+        pt_complete_connect(g_ctx, p, 1);
+    }
+    CHECK(ok, "2, 4, 8, 16, 32 and then 60 s");
+
+    he_speaks(p);
+    g_ctx->current_time = now;
+    pt_handle_peer_disconnect(g_ctx, p, PT_DISCONNECT_ERROR);
+    CHECK(swept_at(now), "a link that spoke ends: no wait");
+    pt_complete_connect(g_ctx, p, 1);
+    pt_handle_peer_disconnect(g_ctx, p, PT_DISCONNECT_ERROR);
+    CHECK(!swept_at(now + 1) && swept_at(now + 2), "and it starts at 2 again");
+    g_ctx->auto_mesh = 0;
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+/* A full Mac says so before it closes, and the dial that failed says it. */
+static void test_full_is_said(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Peer_Internal *p;
+    unsigned char pkt[64];
+    size_t n;
+
+    printf("[full_is_said]\n");
+    reset_all_peers();
+    g_ctx->discovery_listening = 1;
+    g_ctx->local_ip = 0x0A000001UL;
+    p = dialled();
+    p->ip_addr = inet_addr("10.0.0.200");
+    n = build_discovery(pkt, PT_WIRE_VERSION, PT_DISCOVERY_FLAG_FULL, "full");
+    pt_discovery_receive(g_ctx, pkt, n, p->ip_addr);
+    pt_handle_peer_disconnect(g_ctx, p, PT_DISCONNECT_ERROR);
+    CHECK(g_errors == 1 && g_last_error == PT_ERR_NO_ROOM, "no room there");
+
+    g_errors = 0;
+    PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p);
+    pt_complete_connect(g_ctx, p, 1);
+    pt_handle_peer_disconnect(g_ctx, p, PT_DISCONNECT_ERROR);
+    CHECK(g_errors == 1 && g_last_error == PT_ERR_SEND_FAILED,
+          "said of that dial only");
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+/* The one who was called answers the hello at once, so that the caller can
+   tell his application; and with every link taken he says so instead. */
+static void test_the_called_answers(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_PlatformPeer link;
+    PT_Peer_Internal *p;
+    unsigned char b[64];
+    unsigned char *buf;
+    int i;
+
+    printf("[the_called_answers]\n");
+    reset_all_peers();
+    reset_recorders();
+    memset(&link, 0, sizeof(link));
+    link.tcp_fd = -1;
+    p = incoming_from(inet_addr("10.1.2.3"), &link);
+    stage_bytes(p, b, hello(b, "Zed", 1));
+    pt_messaging_process_tcp_data(g_ctx, p);
+    CHECK(g_tcp_sends == 1 &&
+          g_tcp_last_frame_len == PT_TCP_HEADER_SIZE + PT_KEEPALIVE_SIZE &&
+          g_tcp_last_frame[2] == PT_MSG_TYPE_KEEPALIVE, "one keep-alive back");
+    he_speaks(p);
+    CHECK(g_tcp_sends == 1, "and none for an ordinary one");
+
+    reset_all_peers();
+    reset_recorders();
+    /* he is known, and every link's buffers are in use */
+    for (i = 0; i < g_ctx->max_peers; i++) {
+        p = pt_alloc_peer(g_ctx);
+        p->ip_addr = inet_addr("10.1.3.1") + (unsigned long)i;
+        p->state = PT_PEER_CONNECTED;
+    }
+    p = &g_ctx->peers[0];
+    p->state = PT_PEER_DISCOVERED;
+    p->ip_addr = inet_addr("10.1.2.3");
+    buf = p->tcp_recv_buf;
+    p->tcp_recv_buf = NULL;
+    g_udp_last_port = 0;
+    CHECK(incoming_from(p->ip_addr, &link) == NULL &&
+          g_udp_last_port == PT_DISCOVERY_PORT &&
+          g_udp_last[5] == PT_DISCOVERY_FLAG_FULL, "full is said");
+    p->tcp_recv_buf = buf;
+    g_ctx->slots_warned = 0;    /* the next test's warning is due */
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
 static void (*const g_tests[])(void) = {
+    test_dialler_waits_to_be_heard,
+    test_silent_links_back_off,
+    test_full_is_said,
+    test_the_called_answers,
     test_name_comes_with_the_link,
     test_caller_without_a_name,
     test_link_begins_with_the_name,

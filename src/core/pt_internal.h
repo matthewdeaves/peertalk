@@ -38,6 +38,8 @@
 
 #define PT_DISCOVERY_FLAG_ANNOUNCE 0x00
 #define PT_DISCOVERY_FLAG_LEAVE    0x01
+#define PT_DISCOVERY_FLAG_FULL     0x02  /* an announcement to one caller:
+                                           no link for you */
 
 #define PT_NAME_MAX         31
 #define PT_DISCOVERY_HEADER 6   /* 4 magic + 1 version + 1 flags */
@@ -124,6 +126,10 @@ struct PT_Peer_Internal;
 #define PT_WHY_REFUSED     1
 #define PT_WHY_UNREACHABLE 2
 #define PT_WHY_TIMEOUT     3
+
+/* Seconds auto-mesh waits, at most, after links that ended before the far
+   end said anything.  It starts at 2 and doubles. */
+#define PT_BACKOFF_MAX     60
 
 /* ------------------------------------------------------------------ */
 /* Platform events (the "one card at a time" the adapter hands core)    */
@@ -266,6 +272,9 @@ typedef struct PT_Peer_Internal {
     int           held;        /* an app disconnected: auto-mesh leaves it */
     int           dial_why;    /* PT_WHY_* of the last dial */
     unsigned long dial_warned; /* last report of a failed auto dial */
+    unsigned long silent_at;   /* a link to it ended unheard: when */
+    unsigned char backoff;     /* and how long auto-mesh waits; 0 not */
+    unsigned char full;        /* it said it has no link for this dial */
 
     unsigned char *reassembly_buf;
     size_t         reassembly_buf_size;
@@ -277,6 +286,10 @@ typedef struct PT_Peer_Internal {
     /* Platform-specific per-peer state */
     PT_PlatformPeer platform_peer;
 } PT_Peer_Internal;
+
+/* A link the application has been told of: connected, and he has been heard.
+   Nothing is sent over, or counted on, any other. */
+#define PT_LINK_UP(p) ((p)->state == PT_PEER_CONNECTED && (p)->linked)
 
 /* ------------------------------------------------------------------ */
 /* PT_Context_Internal                                                 */
@@ -405,6 +418,8 @@ void   pt_platform_peer_clear(PT_PlatformPeer *p);
 void      pt_discovery_build_packet(PT_Context_Internal *ctx);
 void      pt_discovery_broadcast(PT_Context_Internal *ctx);
 void      pt_discovery_broadcast_leave(PT_Context_Internal *ctx);
+void      pt_discovery_say_full(PT_Context_Internal *ctx,
+                                const PT_Peer_Internal *peer);
 void      pt_discovery_receive(PT_Context_Internal *ctx,
                                const void *data, size_t len,
                                unsigned long source_ip);

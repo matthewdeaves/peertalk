@@ -131,7 +131,8 @@ before it for the first program to use it), `PT_StartDiscovery` 33 ms,
 On the wire a 32-byte message is a 35-byte datagram or 36 bytes of the stream.
 A keep-alive is 10 bytes each way (6 of them say the sender is 2.0, and an
 older peer skips them; the first on a link, from the one who dialled, is
-36 bytes and holds his name), every 2 s on a
+36 bytes and holds his name, and the one called answers it with a
+keep-alive at once), every 2 s on a
 link with nothing else to send, and every 5 s while fast messages go to a
 2.0 peer: seven links of a game that sends fast messages all the time cost 1.4
 keep-alives a second each way, not 3.5. Each machine also sends one
@@ -235,6 +236,11 @@ Results that differ:
 - A fast message over 1400 bytes is refused with `PT_ERR_NO_ROOM` (was
   `PT_ERR_SEND_FAILED`), by `PT_Broadcast` even with nobody connected.
 - No peer is reported and no connection taken before `PT_StartDiscovery`.
+- A dial has succeeded only once the far end is heard on the link. One that
+  is taken and dropped without a word, by a full Mac for one, gives
+  `PT_OnError` (`PT_ERR_NO_ROOM` if it said it is full) and no connect or
+  disconnect callback, and auto-mesh dials it again after 2, 4, 8 ... 60 s.
+  Against a 1.x peer `PT_OnConnected` can come up to 2 s later than before.
 - A peer that dials before it is heard has its name in `PT_OnConnected`: it
   sends its name first on the link. A 1.x peer sends none, so
   `PT_OnConnected` waits for his first frame and shows "" for his name.

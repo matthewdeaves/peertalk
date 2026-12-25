@@ -253,7 +253,7 @@ PT_Status PT_Send(PT_Context *pub_ctx, PT_Peer *pub_peer,
     if (type == PT_MSG_TYPE_GOODBYE || type == PT_MSG_TYPE_KEEPALIVE) {
         return PT_ERR_INVALID_ARG;
     }
-    if (peer->state != PT_PEER_CONNECTED) return PT_ERR_NOT_CONNECTED;
+    if (!PT_LINK_UP(peer)) return PT_ERR_NOT_CONNECTED;
 
     transport = (PT_Transport)ctx->message_types[type];
 
@@ -275,7 +275,7 @@ static int all_have_room(PT_Context_Internal *ctx, size_t len)
     for (i = 0; i < ctx->peer_top; i++) {
         PT_Peer_Internal *p = &ctx->peers[i];
 
-        if (p->in_use && p->state == PT_PEER_CONNECTED && !p->tx_failed &&
+        if (p->in_use && PT_LINK_UP(p) && !p->tx_failed &&
             !room_for(ctx, p, len) && !p->tx_failed) {
             return 0;
         }
@@ -306,8 +306,7 @@ PT_Status PT_Broadcast(PT_Context *pub_ctx, unsigned char type,
     if (reliable && !all_have_room(ctx, len)) return PT_ERR_QUEUE_FULL;
 
     for (i = 0; i < ctx->peer_top; i++) {
-        if (ctx->peers[i].in_use &&
-            ctx->peers[i].state == PT_PEER_CONNECTED) {
+        if (ctx->peers[i].in_use && PT_LINK_UP(&ctx->peers[i])) {
             PT_Status st = PT_Send(pub_ctx,
                                    (PT_Peer *)&ctx->peers[i],
                                    type, data, len);
@@ -476,6 +475,10 @@ static int process_frame(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
        stream); goodbye (255) disconnects. */
     if (msg_type == PT_MSG_TYPE_KEEPALIVE) {
         if (payload_len >= PT_KEEPALIVE_SIZE) peer->v2 = 1;
+        /* a caller's hello: answer, for he tells nobody until he hears us */
+        if (payload_len == sizeof(peer->name)) {
+            pt_messaging_send_keepalive(ctx, peer);
+        }
         return PT_FRAME_CONSUME;
     }
 

@@ -760,6 +760,8 @@ static void close_with_confirm(int orderly)
     CHECK(p && PT_Connect(ctx, p) == PT_OK, "dialling");
     c = fake_dialed(OTHER_IP);
     fake_dial_result(c, 1);
+    /* an abortive close may discard data not yet read */
+    if (!orderly) poll_n(2);
     fake_close(c, orderly);
     poll_n(5);
     CHECK(g_conn == 1 && g_disc == 1, "connected, then disconnected");

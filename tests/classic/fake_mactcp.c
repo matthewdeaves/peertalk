@@ -674,6 +674,7 @@ void fake_dial_result(int c, int ok)
                            fake_dial_error ? (OSErr)fake_dial_error :
                            connectionTerminated;
     s->open_pb = NULL;
+    if (ok && fake_callers_speak) fake_feed(c, "\0\0\376\0", 4);
 }
 
 void fake_feed(int c, const void *data, size_t len)

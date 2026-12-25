@@ -571,12 +571,17 @@ int fake_dialed(unsigned long ip)
     return -1;
 }
 
+int fake_callers_speak;
+
+static void ep_feed(EndpointRef ep, const void *data, size_t len);
+
 void fake_dial_result(int c, int ok)
 {
     EndpointRef ep = conn(c);
     if (ok) {
         ep->pend |= T_CONNECT;
         notify(ep, T_CONNECT);
+        if (fake_callers_speak) ep_feed(ep, "\0\0\376\0", 4);
     } else {
         ep->pend |= T_DISCONNECT;
         notify(ep, T_DISCONNECT);
@@ -700,8 +705,6 @@ void fake_feed(int c, const void *data, size_t len)
 {
     ep_feed(conn(c), data, len);
 }
-
-int fake_callers_speak;
 
 void fake_advance(void)
 {

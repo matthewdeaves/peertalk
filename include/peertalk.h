@@ -64,7 +64,8 @@ typedef enum {
                              PT_SetAppID will not take */
     PT_ERR_NO_ROOM,       /* message too long (PT_MAX_MESSAGE_SIZE reliable,
                              PT_MAX_FAST_SIZE fast), no free connection for a
-                             dial, or (PT_OnError) no free peer slot */
+                             dial, here or (PT_OnError) at the far end, or
+                             (PT_OnError) no free peer slot */
     PT_ERR_QUEUE_FULL     /* a send: nothing was taken and nothing is wrong
                              with the link.  Try later, after PT_Poll */
 } PT_Status;
@@ -230,7 +231,14 @@ void      PT_OnOtherApp(PT_Context *ctx, PT_OtherAppCallback cb,
    PeerTalk 1.14.1 or older dials straight back.
 
    PT_Connect only starts the dial: PT_OnConnected reports success,
-   PT_OnError failure. A dial is given up after 15 s; one asked for while
+   PT_OnError failure. It succeeds when the far end has been heard on the
+   link: at once from PeerTalk 2.0, within about 2 s from 1.x. A far end
+   that takes the call and closes without a word (it has no free link, or
+   has stopped answering) is a failed dial, and neither PT_OnConnected nor
+   PT_OnDisconnected runs. It is PT_ERR_NO_ROOM where the far end said it
+   is full, PT_ERR_SEND_FAILED otherwise. After such a dial auto-mesh waits
+   2 s before the next, then twice as long each time up to 60 s, until a
+   link to that peer is heard from; PT_Connect dials at once. A dial is given up after 15 s; one asked for while
    the last link to that peer is still closing waits for that first (up to
    8 s more). PT_OK also means a dial is already under way, or the peer is
    already connected (then nothing is done and nothing fires). Any other
@@ -362,12 +370,14 @@ void PT_OnPeerLost(PT_Context *ctx, PT_PeerCallback cb,
 /* A connection is up, whether you dialled or they did. PT_Send works from
    now until PT_OnDisconnected.
 
+   If you dialled, the far end has been heard on the link by now.
+
    The peer has its name here: the one who dials says it on the link. A
    1.x peer does not. If he dials before we have heard him, this runs when
    his first frame arrives (up to about 2 s later) and his name is "" until
-   he is heard. Until then PT_GetPeer lists him as connected, fast messages
-   from him are dropped, and a link that ends is told of by neither
-   callback. */
+   he is heard. Until then he is not connected (PT_GetPeerState,
+   PT_GetPeerRank, the sends), fast messages from him are dropped, and a
+   link that ends is told of by neither callback. */
 void PT_OnConnected(PT_Context *ctx, PT_PeerCallback cb,
                     void *user_data);
 

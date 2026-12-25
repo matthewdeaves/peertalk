@@ -175,6 +175,8 @@ graph LR
     style udp fill:#438dd5,stroke:#2e6295,color:#fff
 ```
 
+The fourth byte of the discovery header after the magic is a flag: announce, leave, or full. **Full** is an ordinary announcement sent to one caller as his call is refused for want of a link, just before the close; his failed dial then reads `PT_ERR_NO_ROOM`. 1.x takes it for one more announcement. It is one datagram: lost or late, the dial reads `PT_ERR_SEND_FAILED`.
+
 ## Discovery and Connection Sequence
 
 ```mermaid
@@ -200,9 +202,13 @@ sequenceDiagram
     B->>B: Accept incoming from A
     A->>A: Outgoing completes
 
-    A->>A: PT_OnConnected fires
+    A->>B: hello (the dialler's name)
     B->>B: PT_OnConnected fires
+    B->>A: keep-alive, at once
+    A->>A: PT_OnConnected fires
 ```
+
+The dialler tells its application only once it has heard the far end. A link that ends before that is a failed dial, and auto-mesh waits 2, 4, 8 ... 60 s before the next to that peer.
 
 ### Automatic full-mesh (`PT_EnableAutoMesh`)
 
