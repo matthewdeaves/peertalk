@@ -79,8 +79,10 @@
    Holds at least one message of PT_MAX_MESSAGE_SIZE with its chunk
    headers, so the backlog passed here must not be smaller than that. */
 #define PT_TXQ_SIZE(backlog)    ((backlog) + (backlog) / 8 + 1024)
-/* The buffer each MacTCP stream is given: what MacTCP takes for each link. */
-#define PT_MACTCP_STREAM_BUF    8192
+/* The buffer each MacTCP stream is given, by the most a link sends at once:
+   4 KB, MacTCP's least, where memory is short, else the 8 KB Apple
+   recommends.  On an emulated SE the 4 KB was no slower. */
+#define PT_MACTCP_STREAM_BUF(tcp_send)  ((tcp_send) > 1024 ? 8192 : 4096)
 /* A classic Mac: links it can hold at once, 8 players and a server (a build
    may set less to save memory), and machines it knows of. */
 #ifndef PT_MAC_MAX_PEERS

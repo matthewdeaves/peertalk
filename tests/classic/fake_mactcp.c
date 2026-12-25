@@ -308,6 +308,8 @@ static OSErr udp_control(UDPiopb *ub, int code)
     return ub->ioResult == inProgress ? noErr : ub->ioResult;
 }
 
+unsigned long fake_tcp_rcv_len;
+
 static OSErr tcp_create(TCPiopb *pb)
 {
     int i;
@@ -315,6 +317,7 @@ static OSErr tcp_create(TCPiopb *pb)
     if (fake_fail_create && !--fake_fail_create) return pb->ioResult = -1;
     if (!pb->csParam.create.rcvBuff ||
         pb->csParam.create.rcvBuffLen < 4096) return pb->ioResult = -1;
+    fake_tcp_rcv_len = pb->csParam.create.rcvBuffLen;
     for (i = 0; i < NSTREAM; i++) {
         if (s_tcp[i].used) continue;
         memset(&s_tcp[i], 0, sizeof(s_tcp[i]));

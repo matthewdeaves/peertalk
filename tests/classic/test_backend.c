@@ -1724,6 +1724,21 @@ static void t_memory_huge(void)
     CHECK(fake_allocated > 250000L, "not the small tier");
 }
 
+#ifndef PT_PLATFORM_OT
+/* MacTCP's least for each stream where memory is short, its recommended
+   8 KB where there is room. */
+static void t_stream_buffer(void)
+{
+    fake_free_mem = 2500000L;
+    start();
+    CHECK(fake_tcp_rcv_len == 4096UL, "4 KB a stream on a small machine");
+    PT_Shutdown(ctx);
+    fake_free_mem = 3000000L;
+    start();
+    CHECK(fake_tcp_rcv_len == 8192UL, "8 KB with room");
+}
+#endif
+
 static void on_conn_send(PT_Peer *p, void *u)
 {
     (void)u;
@@ -3303,6 +3318,7 @@ static const Test tests[] = {
 #ifndef PT_PLATFORM_OT
     {"lent_while_sending", t_lent_while_sending},
     {"send_block_reused", t_send_block_reused},
+    {"stream_buffer", t_stream_buffer},
 #endif
     {"closed_twice", t_closed_twice},
     {"disconnect_on_accept", t_disconnect_on_accept},

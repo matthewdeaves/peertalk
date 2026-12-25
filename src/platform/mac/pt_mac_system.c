@@ -18,14 +18,14 @@
 #endif
 
 /* Memory the network stack takes for each TCP stream or endpoint, and for
-   the two UDP ones, out of what FreeMem() reported (R15).  MacTCP: ~8 KB per
-   stream; UDP memory goes in the system heap where it fits, but is all
+   the two UDP ones, out of what FreeMem() reported (R15).  MacTCP: 4 or 8 KB
+   per stream; UDP memory goes in the system heap where it fits, but is all
    budgeted for here in case it does not.  OT: ~4 KB per endpoint. */
 #if defined(PT_PLATFORM_MACTCP)
-#define PT_STACK_PER_PEER   PT_MACTCP_STREAM_BUF
+#define PT_STACK_PER_PEER(tcp_send) PT_MACTCP_STREAM_BUF(tcp_send)
 #define PT_STACK_FIXED      PT_MACTCP_UDP_BYTES
 #else
-#define PT_STACK_PER_PEER   4096
+#define PT_STACK_PER_PEER(tcp_send) 4096
 #define PT_STACK_FIXED      8192
 #endif
 
@@ -78,7 +78,8 @@ void pt_platform_sizes(PT_Sizes *s)
     budget = avail - PT_STACK_FIXED -
              PT_MAC_MAX_KNOWN * (long)sizeof(PT_Peer_Internal);
     if (budget < 0) budget = 0;
-    per_peer = pt_link_bytes(s) + PT_MAC_PEER_HEADROOM + PT_STACK_PER_PEER;
+    per_peer = pt_link_bytes(s) + PT_MAC_PEER_HEADROOM +
+               (size_t)PT_STACK_PER_PEER(s->tcp_send);
 
     s->max_peers = (int)((size_t)budget / per_peer);
     if (s->max_peers < 2) s->max_peers = 2;

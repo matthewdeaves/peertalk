@@ -24,7 +24,6 @@
 /* ------------------------------------------------------------------ */
 
 #define MACTCP_DRIVER_NAME  ((StringPtr)"\004.IPP")
-#define TCP_BUF_SIZE        PT_MACTCP_STREAM_BUF
 /* "at least 2N + 256 bytes", N the largest datagram (1404) */
 #define UDP_BUF_SIZE        3072
 /* Messages get more: MacTCP drops what does not fit until the next poll. */
@@ -146,6 +145,7 @@ typedef struct {
 
     TCPStreamSlot tcp_streams[MAX_TCP_STREAMS];
     int           listen_active;
+    unsigned short stream_buf;      /* each stream's receive buffer */
     unsigned long tcp_retry_at;     /* after a failed TCPCreate */
     char pool_short;                /* a stream is missing */
     OSErr         create_err;       /* why the last create failed */
@@ -480,13 +480,15 @@ static int open_tcp_pool(const PT_Context_Internal *ctx, int *wanted)
     int count = ctx->max_links + 1;
 
     *wanted = count;
+    g_mactcp.stream_buf = (unsigned short)
+        PT_MACTCP_STREAM_BUF(ctx->peers[0].tcp_send_size);
     for (i = 0; i < count; i++) {
         TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
 
-        ts->buffer = NewPtrClear(TCP_BUF_SIZE);
+        ts->buffer = NewPtrClear(g_mactcp.stream_buf);
         if (!ts->buffer) break;
         ts->stream = create_tcp_stream(g_mactcp.driver_ref, ts->buffer,
-                                       TCP_BUF_SIZE, g_mactcp.tcp_upp,
+                                       g_mactcp.stream_buf, g_mactcp.tcp_upp,
                                        (Ptr)ts);
         if (!ts->stream) {
             DisposePtr(ts->buffer);
@@ -787,7 +789,7 @@ static void mactcp_cleanup_streams(PT_Context_Internal *ctx)
             PBControlSync((ParmBlkPtr)&pb);
             /* Buffer returned -- reuse for fresh stream */
             ts->stream = create_tcp_stream(g_mactcp.driver_ref,
-                                           ts->buffer, TCP_BUF_SIZE,
+                                           ts->buffer, g_mactcp.stream_buf,
                                            g_mactcp.tcp_upp, (Ptr)ts);
             if (!ts->stream) g_mactcp.pool_short = 1;
             /* a listener's; its sends and events are clear already */
@@ -817,7 +819,7 @@ static void heal_tcp_pool(PT_Context_Internal *ctx)
         TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
         if (ts->stream || !ts->buffer) continue;
         ts->stream = create_tcp_stream(g_mactcp.driver_ref, ts->buffer,
-                                       TCP_BUF_SIZE, g_mactcp.tcp_upp,
+                                       g_mactcp.stream_buf, g_mactcp.tcp_upp,
                                        (Ptr)ts);
         if (!ts->stream) {
             if (pt_warn_due(ctx, &ctx->pool_warned)) {

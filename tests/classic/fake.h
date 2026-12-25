@@ -6,6 +6,7 @@
 
 extern unsigned long fake_ticks;   /* TickCount() */
 extern long          fake_free_mem;
+extern unsigned long fake_tcp_rcv_len;       /* MacTCP: the last stream's */
 extern int           fake_blocked; /* calls that would have hung the Mac */
 extern long          fake_allocated; /* bytes outstanding from NewPtrClear */
 extern long          fake_sys_allocated; /* ... from NewPtrSysClear */

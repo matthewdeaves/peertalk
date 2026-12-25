@@ -15,7 +15,7 @@ estimates what it took. For 8 links and 15 known peers:
 
 | Free heap at `PT_Init` | MacTCP | Open Transport |
 |---|---|---|
-| under 2.7 MB | 207 KB | 151 KB |
+| under 2.7 MB | 175 KB | 151 KB |
 | 2.7 to 10.7 MB | 323 KB | 259 KB |
 | 10.7 MB or more | 803 KB | 723 KB |
 
