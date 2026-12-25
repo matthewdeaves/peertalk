@@ -78,6 +78,8 @@
    Holds at least one message of PT_MAX_MESSAGE_SIZE with its chunk
    headers, so the backlog passed here must not be smaller than that. */
 #define PT_TXQ_SIZE(backlog)    ((backlog) + (backlog) / 8 + 1024)
+/* The buffer each MacTCP stream is given: what MacTCP takes for each link. */
+#define PT_MACTCP_STREAM_BUF    8192
 /* A classic Mac: links it can hold at once, 8 players and a server (a build
    may set less to save memory), and machines it knows of. */
 #ifndef PT_MAC_MAX_PEERS
@@ -382,6 +384,9 @@ typedef struct {
     size_t backlog;     /* sizes the send queue */
 } PT_Sizes;
 
+/* pt_memory.c: the buffers of one link */
+size_t pt_link_bytes(const PT_Sizes *s);
+
 void   pt_platform_prepare(void);          /* before the first allocation */
 void   pt_platform_sizes(PT_Sizes *s);     /* in: defaults */
 /* PT_Init only.  Nothing may count on zeroes: clearing a Mac SE's 240 KB of
@@ -474,7 +479,6 @@ void      pt_messaging_send_goodbye(PT_Context_Internal *ctx,
                                     PT_Peer_Internal *peer);
 void      pt_messaging_send_keepalive(PT_Context_Internal *ctx,
                                       PT_Peer_Internal *peer);
-/* The payload of a keepalive from peer, len bytes of it. */
 void      pt_messaging_process_tcp_data(PT_Context_Internal *ctx,
                                         PT_Peer_Internal *peer);
 void      pt_messaging_process_udp_data(PT_Context_Internal *ctx,

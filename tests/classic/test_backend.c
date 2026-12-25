@@ -2034,12 +2034,17 @@ static void keep_line(const char *msg, int len, void *u)
     }
 }
 
-static void keep_log(void)
+static void keep_log_at(ClogLevel level)
 {
     g_log[0] = '\0';
     clog_set_file("/dev/null");
-    clog_init("test", CLOG_LVL_DBG);
+    clog_init("test", level);
     clog_set_network_sink(keep_line, NULL);
+}
+
+static void keep_log(void)
+{
+    keep_log_at(CLOG_LVL_DBG);
 }
 
 static int log_lines_with(const char *word)
@@ -2273,7 +2278,7 @@ static void t_init_says_why(void)
 #else
     const char *tcp = "port 7354", *code = "error -1";
 #endif
-    keep_log();
+    keep_log_at(CLOG_LVL_INFO);     /* what the troubleshooting guide says */
     CHECK(init_logs(&fake_fail_udp, 1, "port 7353", code), "discovery UDP");
     CHECK(init_logs(&fake_fail_udp, 2, "port 7355", code), "message UDP");
     CHECK(init_logs(&fake_fail_create, 1, tcp, code), "TCP");

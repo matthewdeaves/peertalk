@@ -22,7 +22,7 @@
    stream; UDP memory goes in the system heap where it fits, but is all
    budgeted for here in case it does not.  OT: ~4 KB per endpoint. */
 #if defined(PT_PLATFORM_MACTCP)
-#define PT_STACK_PER_PEER   8192
+#define PT_STACK_PER_PEER   PT_MACTCP_STREAM_BUF
 #define PT_STACK_FIXED      PT_MACTCP_UDP_BYTES
 #else
 #define PT_STACK_PER_PEER   4096
@@ -78,8 +78,7 @@ void pt_platform_sizes(PT_Sizes *s)
     budget = avail - PT_STACK_FIXED -
              PT_MAC_MAX_KNOWN * (long)sizeof(PT_Peer_Internal);
     if (budget < 0) budget = 0;
-    per_peer = s->tcp_recv + s->send_buf + PT_MAX_MESSAGE_SIZE + PT_TXQ_SIZE(s->backlog) +
-               PT_MAC_PEER_HEADROOM + PT_STACK_PER_PEER;
+    per_peer = pt_link_bytes(s) + PT_MAC_PEER_HEADROOM + PT_STACK_PER_PEER;
 
     s->max_peers = (int)((size_t)budget / per_peer);
     if (s->max_peers < 2) s->max_peers = 2;

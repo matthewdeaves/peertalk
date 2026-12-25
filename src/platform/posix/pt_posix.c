@@ -483,8 +483,6 @@ static void posix_shutdown(PT_Context_Internal *ctx)
     close_fd(&g_posix.discovery_fd);
     close_fd(&g_posix.tcp_listen_fd);
     close_fd(&g_posix.udp_msg_fd);
-
-    (void)ctx;
 }
 
 static int send_datagram(int fd, in_addr_t ip, unsigned short port,

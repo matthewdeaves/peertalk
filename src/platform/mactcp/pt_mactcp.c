@@ -18,14 +18,13 @@
 #include <Events.h>
 #include <Files.h>
 #include <Notification.h>
-#include <Sound.h>
 
 /* ------------------------------------------------------------------ */
 /* Constants                                                           */
 /* ------------------------------------------------------------------ */
 
 #define MACTCP_DRIVER_NAME  ((StringPtr)"\004.IPP")
-#define TCP_BUF_SIZE        8192
+#define TCP_BUF_SIZE        PT_MACTCP_STREAM_BUF
 /* "at least 2N + 256 bytes", N the largest datagram (1404) */
 #define UDP_BUF_SIZE        3072
 /* Messages get more: MacTCP drops what does not fit until the next poll. */
@@ -277,7 +276,7 @@ static StreamPtr create_udp_stream(short driverRef, Ptr buffer,
 
     err = PBControlSync((ParmBlkPtr)&pb);
     if (err != noErr) {
-        CLOG_DEBUG("UDPCreate failed, port %u, error %d",
+        CLOG_ERR("UDPCreate failed, port %u, error %d",
                   (unsigned)localPort, (int)err);
         g_mactcp.create_err = err;
         return 0;
@@ -488,7 +487,6 @@ static int open_tcp_pool(const PT_Context_Internal *ctx, int *wanted)
         ts->stream = create_tcp_stream(g_mactcp.driver_ref, ts->buffer,
                                        TCP_BUF_SIZE, g_mactcp.tcp_upp,
                                        (Ptr)ts);
-        if (!ts->stream) g_mactcp.pool_short = 1;
         if (!ts->stream) {
             DisposePtr(ts->buffer);
             ts->buffer = NULL;
@@ -820,7 +818,6 @@ static void heal_tcp_pool(PT_Context_Internal *ctx)
         ts->stream = create_tcp_stream(g_mactcp.driver_ref, ts->buffer,
                                        TCP_BUF_SIZE, g_mactcp.tcp_upp,
                                        (Ptr)ts);
-        if (!ts->stream) g_mactcp.pool_short = 1;
         if (!ts->stream) {
             if (pt_warn_due(ctx, &ctx->pool_warned)) {
                 CLOG_WARN("Cannot reopen a TCP stream, error %d; will retry",

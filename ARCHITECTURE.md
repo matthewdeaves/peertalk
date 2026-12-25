@@ -82,7 +82,8 @@ graph LR
 
 Besides moving bytes, each platform supplies the heap, buffer sizing and
 clock: `pt_posix.c`, and `mac/pt_mac_system.c` shared by MacTCP and Open
-Transport. The core has no platform branches (`tools/check-layers.sh`).
+Transport. The core's code has no platform branches (`tools/check-layers.sh` checks its
+`.c` files); `pt_internal.h` has them for what each platform keeps in a peer.
 
 A TCP stream or endpoint has one life on both Mac transports, and `pt_link.c`
 owns it: free, listening, dialing, accepting, open, parting (closing with no
@@ -105,7 +106,7 @@ graph TB
     end
 
     subgraph OT ["Open Transport"]
-        o1["TCP Endpoints<br/><i>8 eps + tilisten</i>"]
+        o1["TCP Endpoints<br/><i>links + 1 (9 at most) + tilisten</i>"]
         o2["Notifiers<br/><i>OTAtomic* flags</i>"]
         o3["UDP Endpoints<br/><i>OTRcvUData drain</i>"]
     end
@@ -288,7 +289,7 @@ graph LR
     style tq fill:#438dd5,stroke:#2e6295,color:#fff
 ```
 
-**Sizing**: On Classic Mac, `FreeMem() x 75%` determines the budget. Buffer sizes scale with available memory (3 tiers). On Classic Mac at most 8 links (8 players and a server; `-DPT_MAC_MAX_PEERS=7` builds with fewer and saves about 23 KB on MacTCP, 14 KB on Open Transport, for each) and 15 known peers, each a record of under 200 bytes; a link takes its buffers from the pool when it is made. Each link has a send queue (4 to 64 KB by tier, plus 1/8 plus 1 KB) holding reliable frames until the transport accepts them; a message it has no room for is refused (`PT_ERR_QUEUE_FULL`) and the link is kept. Zero malloc after init.
+**Sizing**: On Classic Mac, `FreeMem() x 75%` determines the budget. Buffer sizes scale with available memory (3 tiers). On Classic Mac at most 8 links (8 players and a server; `-DPT_MAC_MAX_PEERS=7` builds with fewer and saves one link's memory for each: on MacTCP and Open Transport about 23 and 17 KB with little memory, 37 and 31 KB with 2 MB free, 97 and 89 KB with 8 MB free) and 15 known peers, each a record of under 200 bytes; a link takes its buffers from the pool when it is made. Each link has a send queue (4 to 64 KB by tier, plus 1/8 plus 1 KB) holding reliable frames until the transport accepts them; a message it has no room for is refused (`PT_ERR_QUEUE_FULL`) and the link is kept. Zero malloc after init.
 
 ## Chunking and Reassembly Sequence
 

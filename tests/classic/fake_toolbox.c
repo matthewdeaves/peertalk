@@ -5,7 +5,6 @@
 #include <Events.h>
 #include <Files.h>
 #include <Notification.h>
-#include <Sound.h>
 
 #include <string.h>
 
@@ -34,7 +33,6 @@ OSErr FlushVol(const unsigned char *name, short vRefNum)
     return noErr;
 }
 
-void SysBeep(short duration) { (void)duration; }
 
 OSErr NMInstall(NMRec *rec)
 {

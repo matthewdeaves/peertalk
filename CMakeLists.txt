@@ -92,7 +92,8 @@ endif()
 # Static library
 add_library(peertalk STATIC ${CORE_SOURCES} ${PLATFORM_SOURCES})
 # A classic Mac links 8 peers. A program that wants the memory of the eighth
-# back (about 25 KB or more) may build with fewer.
+# back (17 to 97 KB, by network and free memory: ARCHITECTURE.md) may build
+# with fewer.
 if(DEFINED PT_MAC_MAX_PEERS)
     target_compile_definitions(peertalk PRIVATE
         PT_MAC_MAX_PEERS=${PT_MAC_MAX_PEERS})

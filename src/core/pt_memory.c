@@ -8,6 +8,12 @@
 
 #include "pt_internal.h"
 
+size_t pt_link_bytes(const PT_Sizes *s)
+{
+    return s->tcp_recv + s->send_buf + PT_MAX_MESSAGE_SIZE +
+           PT_TXQ_SIZE(s->backlog);
+}
+
 /* One block: the peers array, then a set of buffers for each link. */
 int pt_memory_allocate(PT_Context_Internal *ctx)
 {
@@ -26,8 +32,7 @@ int pt_memory_allocate(PT_Context_Internal *ctx)
     sz.backlog = PT_DEFAULT_BACKLOG;
     pt_platform_sizes(&sz);
 
-    each = sz.tcp_recv + sz.send_buf + PT_MAX_MESSAGE_SIZE +
-           PT_TXQ_SIZE(sz.backlog);
+    each = pt_link_bytes(&sz);
     /* equal or greater: the same number */
     records = sz.max_known > sz.max_peers ? sz.max_known : sz.max_peers;   /* mull-ignore: cxx_gt_to_ge */
     block = (unsigned char *)pt_sys_alloc(
