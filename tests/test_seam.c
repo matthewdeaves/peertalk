@@ -7278,7 +7278,15 @@ static void test_name_comes_with_the_link(void)
     n = hello(b, "Zed", 0);
     p = called_by_stranger(b, n);
     CHECK(p && g_connected == 1 && p->name[0] == '\0', "nor without a NUL");
+}
 
+/* A caller whose first frame is no hello is reported too, without a name. */
+static void test_caller_without_a_name(void)
+{
+    unsigned char b[64];
+    PT_Peer_Internal *p;
+
+    printf("[caller_without_a_name]\n");
     /* what a 2.0 peer says while idle is no name */
     memset(b, 0, 10);
     b[1] = PT_KEEPALIVE_SIZE;
@@ -7337,6 +7345,7 @@ static void test_link_begins_with_the_name(void)
 
 static void (*const g_tests[])(void) = {
     test_name_comes_with_the_link,
+    test_caller_without_a_name,
     test_link_begins_with_the_name,
     test_announces_own_name,
     test_callback_user_data,
