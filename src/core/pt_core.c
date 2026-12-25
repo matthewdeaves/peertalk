@@ -433,7 +433,7 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
     peer->connect_start = 0;
     peer->held = 0;
 
-    CLOG_INFO("Incoming TCP connection accepted");
+    CLOG_INFO("Incoming TCP connection from %s accepted", pt_who(peer));
     if (ctx->callbacks.on_connected) {
         ctx->callbacks.on_connected((PT_Peer *)peer,
                                     ctx->callbacks.on_connected_data);

@@ -95,7 +95,9 @@ older peer skips them), every 2 s on a
 link with nothing else to send, and every 5 s while fast messages go to a
 2.0 peer: seven links of a game that sends fast messages all the time cost 1.4
 keep-alives a second each way, not 3.5. Each machine also sends one
-announcement every 2 s.
+announcement every 2 s. A game whose machines need not all be linked (each
+talks only to a host) saves the idle links' share: leave `PT_EnableAutoMesh`
+off and call `PT_Connect` for the peers it wants.
 
 A game of four Macs, each sending every other one a 40-byte fast message ten
 times a second and polling every tick, costs about 37 ms of each second in
@@ -113,8 +115,9 @@ CLOG_DIR=/path/to/clog SIM68K_DIR=/path/to/gamekit/tools/sim68k tools/cost68k/ru
 
 ## Upgrading to the release after 1.14.1
 
-It will be 2.0.0, because a call is gone, not because the network changed: the
-wire format is that of 1.14. Build every machine's program with the same release
+It will be 2.0.0 because a call is gone, the message callback has another
+shape and a full send queue no longer drops the link (below), not because the
+network changed: the wire format is that of 1.14. Build every machine's program with the same release
 all the same.
 
 `PT_SendUDPBroadcast` is removed. A program that used it can send through a socket of its

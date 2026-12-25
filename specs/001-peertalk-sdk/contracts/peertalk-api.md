@@ -1,5 +1,7 @@
 # Public API Contract: peertalk.h
 
+Historical design record: `include/peertalk.h` is the API as it is.
+
 **Branch**: `001-peertalk-sdk` | **Date**: 2026-02-28
 
 This document defines the complete public API surface of the

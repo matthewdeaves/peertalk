@@ -1807,6 +1807,8 @@ static void test_send_refused(void)
           PT_Send(NULL, (PT_Peer *)p, MSG_TYPE, "x", 1) ==
           PT_ERR_INVALID_ARG &&
           PT_Broadcast(NULL, MSG_TYPE, "x", 1) == PT_ERR_INVALID_ARG &&
+          PT_Broadcast((PT_Context *)g_ctx, MSG_TYPE, NULL, 1) ==
+              PT_ERR_INVALID_ARG &&
           PT_Broadcast(pub, PT_MSG_TYPE_GOODBYE, "x", 1) ==
           PT_ERR_INVALID_ARG, "no context, no peer, a reserved type");
 
