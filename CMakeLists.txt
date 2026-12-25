@@ -26,6 +26,20 @@ if(PT_SANITIZE)
     add_link_options(${sanitize})
 endif()
 
+# A build of PeerTalk itself that says nothing about optimising is optimised:
+# unoptimised, a 68000 takes nearly twice as long. -O2 is what is measured, not
+# CMake's Release, which is -O3. GCC 16.1 for the 68000 loses the offsets of
+# some stores with -ffold-mem-offsets, which -O2 turns on.
+if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+    if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES
+       AND NOT CMAKE_C_FLAGS)
+        add_compile_options(-O2)
+    endif()
+    if(CMAKE_SYSTEM_NAME STREQUAL "Retro68")
+        add_compile_options(-fno-fold-mem-offsets)
+    endif()
+endif()
+
 # --- clog dependency ---
 # If the clog target already exists (parent project set it up), use it.
 # Otherwise: use local dir if provided, or fetch from GitHub.
@@ -93,8 +107,7 @@ if(PT_PLATFORM STREQUAL "POSIX")
     target_compile_options(peertalk PRIVATE -Wall -Wextra -Wdeclaration-after-statement)
 endif()
 
-# GCC 16.1 for the 68000 loses the offsets of some stores with
-# -ffold-mem-offsets, which -O2 turns on.
+# The same flag where PeerTalk is part of another project.
 if(CMAKE_SYSTEM_NAME STREQUAL "Retro68")
     set(PT_M68K_FLAGS -fno-fold-mem-offsets)
     target_compile_options(peertalk PRIVATE ${PT_M68K_FLAGS})
@@ -292,6 +305,13 @@ if(PT_PLATFORM STREQUAL "POSIX")
         endif()
         add_test(NAME layers
                  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-layers.sh)
+        add_test(NAME m68k_flags
+                 COMMAND ${CMAKE_COMMAND}
+                         -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}
+                         -DCLOG_DIR=$<TARGET_PROPERTY:clog,SOURCE_DIR>
+                         -DCC=${CMAKE_C_COMPILER}
+                         -DBIN=${CMAKE_BINARY_DIR}/m68k-flags
+                         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/m68k_flags.cmake)
         # The classic backends against fake transports (Linux only).
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             add_subdirectory(tests/classic)

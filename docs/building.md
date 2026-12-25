@@ -38,6 +38,10 @@ cmake -B build-carbon -DPT_PLATFORM=OT \
 cmake --build build-68k
 ```
 
+With no `CMAKE_BUILD_TYPE` and no `CFLAGS`, a build of PeerTalk itself is
+compiled with `-O2`. As part of your own project it takes your project's
+flags: ask for `-O2` there, or a 68000 takes nearly twice as long.
+
 ## Running it on a classic Mac
 
 - **Your own 68000 code** needs `-fno-fold-mem-offsets` too: GCC 16.1 loses the
