@@ -55,7 +55,8 @@ PT_Context *ctx;
 clog_init("MyApp", CLOG_LVL_WARN);   /* first, so that a failure says why */
 if (PT_Init(&ctx, "Alice") != PT_OK) /* the name the others see */
     return 1;
-PT_SetAppID(ctx, "my game 1");       /* meet only others running this */
+if (PT_SetAppID(ctx, "my game 1") != PT_OK)   /* meet only others running */
+    return 1;                                 /* this: 15 bytes at most */
 
 PT_OnPeerDiscovered(ctx, on_discovered, NULL);
 PT_OnConnected(ctx, on_connected, NULL);

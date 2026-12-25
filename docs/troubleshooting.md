@@ -31,7 +31,7 @@ you name one.
 | 7356 | UDP | debug broadcast, only if you turn it on |
 
 - **Found but never connected** usually means TCP port 7354 is blocked on one
-  side.
+  side, or that neither program called `PT_EnableAutoMesh` or `PT_Connect`.
 - **Classic Mac.** TCP/IP must be set up and working: MacTCP, or Open Transport
   TCP/IP, with an address on the same network.
 

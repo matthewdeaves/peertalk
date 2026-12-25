@@ -132,7 +132,11 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    PT_SetAppID(ctx, APP_ID);
+    if (PT_SetAppID(ctx, APP_ID) != PT_OK) {
+        PT_Shutdown(ctx);
+        clog_shutdown();
+        return 1;
+    }
     PT_RegisterMessage(ctx, MSG_CHAT, PT_RELIABLE);
     PT_OnConnected(ctx, on_connected, NULL);
     PT_OnDisconnected(ctx, on_disconnected, NULL);

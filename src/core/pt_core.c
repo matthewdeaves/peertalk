@@ -747,10 +747,14 @@ PT_Status PT_SetAppID(PT_Context *pub_ctx, const char *app_id)
     PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
     size_t len;
 
-    if (!ctx || ctx->discovery_listening) return PT_ERR_INVALID_ARG;
+    if (!ctx) return PT_ERR_INVALID_ARG;
     if (!app_id) app_id = "";
     len = strlen(app_id);
-    if (len > PT_APP_ID_MAX) return PT_ERR_INVALID_ARG;
+    if (ctx->discovery_listening || len > PT_APP_ID_MAX) {
+        CLOG_ERR("PT_SetAppID refused (%d bytes at most, before discovery): "
+                 "%.40s", PT_APP_ID_MAX, app_id);
+        return PT_ERR_INVALID_ARG;
+    }
     memcpy(ctx->app_id, app_id, len + 1);
     pt_discovery_build_packet(ctx);
     return PT_OK;

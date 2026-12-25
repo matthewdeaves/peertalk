@@ -57,10 +57,12 @@ typedef enum {
                              is taken; the log says which */
     PT_ERR_NOT_CONNECTED, /* PT_Send: no connection to this peer */
     PT_ERR_SEND_FAILED,   /* the network would not take it: the link is
-                             broken or not keeping up, or (PT_Connect,
-                             PT_OnError) a dial failed */
+                             broken or not keeping up, a fast datagram was
+                             dropped (PT_Send; the link is fine), or
+                             (PT_Connect, PT_OnError) a dial failed */
     PT_ERR_INVALID_ARG,   /* NULL, a name over 31 bytes, a reserved message
-                             type, or PT_Connect to a lost peer */
+                             type, PT_Connect to a lost peer, or an identity
+                             PT_SetAppID will not take */
     PT_ERR_NO_ROOM        /* message too long (PT_MAX_MESSAGE_SIZE reliable,
                              PT_MAX_FAST_SIZE fast), no free connection for a
                              dial, or (PT_OnError) no free peer slot */
@@ -178,8 +180,9 @@ void      PT_StopDiscovery(PT_Context *ctx);
    not. Call it before PT_StartDiscovery. app_id is
    copied, at most PT_APP_ID_MAX bytes; put your protocol version in it
    ("chess 2") if old and new builds should not meet. NULL or "" sets none,
-   which is how things were before this call existed. PT_ERR_INVALID_ARG if
-   it is too long or discovery has begun.
+   which is how things were before this call existed. PT_ERR_INVALID_ARG,
+   logged, if it is too long or discovery has begun: look, or a long identity
+   leaves the program with none.
 
    Peers whose identity differs, "none" included, are not reported or dialled,
    and their connections are refused. So a program with an identity cannot

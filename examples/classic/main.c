@@ -68,7 +68,8 @@ static void draw_line(short y, const char *text)
 
 static void draw(void)
 {
-    char machines[] = "Machines found: 0";
+    char machines[] = "Machines found:   ";   /* room for two digits */
+    int  end = (int)sizeof("Machines found: ") - 1;
     Rect all;
 
 #if TARGET_API_MAC_CARBON
@@ -79,7 +80,10 @@ static void draw(void)
     SetRect(&all, 0, 0, 360, 80);
     EraseRect(&all);
     if (g_seen >= 0) {
-        machines[sizeof(machines) - 2] = (char)('0' + g_seen);
+        if (g_seen >= 10)           /* a classic Mac knows up to 15 */
+            machines[end++] = (char)('0' + g_seen / 10);
+        machines[end++] = (char)('0' + g_seen % 10);
+        machines[end] = '\0';
         draw_line(24, machines);
     }
     draw_line(48, g_said);
@@ -103,9 +107,9 @@ static void on_connected(PT_Peer *peer, void *user_data)
 static void on_hello(PT_Peer *peer, unsigned char type,
                      const void *data, size_t len, void *user_data)
 {
-    (void)type;
     char text[LINE_MAX];
 
+    (void)type;
     (void)peer;
     (void)user_data;
     if (len > LINE_MAX - 1)
@@ -175,7 +179,9 @@ static PT_Status start_network(PT_Context **ctx)
 
     if (status != PT_OK)
         return status;
-    PT_SetAppID(*ctx, APP_ID);
+    status = PT_SetAppID(*ctx, APP_ID);
+    if (status != PT_OK)
+        return status;
     PT_RegisterMessage(*ctx, MSG_HELLO, PT_RELIABLE);
     PT_OnConnected(*ctx, on_connected, *ctx);
     PT_OnMessage(*ctx, MSG_HELLO, on_hello, NULL);

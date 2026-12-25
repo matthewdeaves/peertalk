@@ -4191,12 +4191,17 @@ static void test_app_id_packet(void)
                        "1234567890123456789012345678901",
                        PT_DISCOVERY_FLAG_ANNOUNCE);
     CHECK(len == PT_DISCOVERY_MAX, "the longest fills the packet exactly");
+    g_log_want = "PT_SetAppID refused";
+    g_log_hits = 0;
+    clog_set_network_sink(count_log, NULL);
     CHECK(PT_SetAppID(pub, "1234567890123456") == PT_ERR_INVALID_ARG,
           "16 bytes is too long");
     g_ctx->discovery_listening = 1;
     CHECK(PT_SetAppID(pub, "late") == PT_ERR_INVALID_ARG,
           "not once discovery has begun");
     g_ctx->discovery_listening = 0;
+    clog_set_network_sink(NULL, NULL);
+    CHECK(g_log_hits == 2, "and each refusal is logged");
 }
 
 static char g_app_line[200];
