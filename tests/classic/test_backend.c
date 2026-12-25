@@ -3224,6 +3224,7 @@ static int run_test(size_t i)
     tests[i].fn();
     CHECK(fake_bad_request == 0, "every request well formed");
     CHECK(g_bad_moves == 0, "every link moved as core allows");
+    CHECK(fake_interrupt_calls == 0, "nothing forbidden at interrupt time");
     return g_fail ? 1 : 0;
 }
 

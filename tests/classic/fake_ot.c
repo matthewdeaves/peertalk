@@ -82,9 +82,17 @@ static void require_address(const TNetbuf *b)
     REQUIRE(b->len == sizeof(InetAddress) && a->fAddressType == 2);
 }
 
+static void notify_of(EndpointRef ep, OTEventCode code, OTResult result,
+                      void *cookie)
+{
+    fake_at_interrupt++;
+    ep->notify(ep->ctx, code, result, cookie);
+    fake_at_interrupt--;
+}
+
 static void notify(EndpointRef ep, OTEventCode code)
 {
-    if (ep->notify) ep->notify(ep->ctx, code, 0, NULL);
+    if (ep->notify) notify_of(ep, code, 0, NULL);
 }
 
 /* What was already waiting for a port is announced as it is bound, once: a
@@ -679,7 +687,7 @@ static void accept_error(EndpointRef ep)
         opaque[3] = s_listener;
         cookie = (void *)opaque;
     }
-    s_listener->notify(s_listener->ctx, T_ACCEPTCOMPLETE, -3155, cookie);
+    notify_of(s_listener, T_ACCEPTCOMPLETE, -3155, cookie);
 }
 
 void fake_late_accept_error(int hung)

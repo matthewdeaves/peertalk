@@ -20,6 +20,9 @@ foreach(backend mactcp ot)
         ${src}/core/pt_link.c)
     target_compile_options(classic_${backend} PRIVATE -Werror
         -Wdeclaration-after-statement)
+    # So that a log line from interrupt code is seen (fake_common.c).
+    target_compile_definitions(classic_${backend} PRIVATE
+        clog_write=fake_clog_write)
 
     add_executable(test_${backend}
         $<TARGET_OBJECTS:classic_${backend}>

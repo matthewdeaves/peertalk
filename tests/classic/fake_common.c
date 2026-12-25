@@ -3,7 +3,10 @@
 #include <Events.h>
 #include <Memory.h>
 #include <Traps.h>
+#include "clog.h"
 
+#include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -23,6 +26,29 @@ int           fake_bad_request = 0;
 unsigned long fake_local_ip = 0x0A000002UL;
 unsigned long fake_other_ip = 0;
 
+int fake_at_interrupt;
+int fake_interrupt_calls;
+
+static void not_at_interrupt(const char *what)
+{
+    if (!fake_at_interrupt) return;
+    printf("  %s called at interrupt time\n", what);
+    fake_interrupt_calls++;
+}
+
+/* What the backends' objects call in place of clog_write (CMakeLists.txt). */
+void fake_clog_write(ClogLevel level, const char *fmt, ...)
+{
+    char line[1024];
+    va_list ap;
+
+    not_at_interrupt("clog_write");
+    va_start(ap, fmt);
+    vsprintf(line, fmt, ap);
+    va_end(ap);
+    clog_write(level, "%s", line);
+}
+
 void (*fake_tick_hook)(void);
 unsigned long TickCount(void)
 {
@@ -37,6 +63,7 @@ void MoreMasters(void) {}
 Ptr NewPtr(Size n)
 {
     long *p;
+    not_at_interrupt("NewPtr");
     if (fake_fail_alloc && !--fake_fail_alloc) return NULL;
     p = (long *)malloc((size_t)n + sizeof(long) * 2);
     if (!p) return NULL;
@@ -59,6 +86,7 @@ static struct { char *p; long n; } s_sys[NSYS];
 Ptr NewPtrSysClear(Size n)
 {
     int i;
+    not_at_interrupt("NewPtrSys");
     if (fake_no_sys_heap || n > FreeMemSys()) return NULL;
     for (i = 0; i < NSYS && s_sys[i].p; i++) {}
     if (i == NSYS) return NULL;
@@ -98,6 +126,7 @@ void DisposePtr(Ptr p)
 {
     long *h;
     int i;
+    not_at_interrupt("DisposePtr");
     for (i = 0; i < NSYS; i++) {
         if (s_sys[i].p != (char *)p) continue;
         fake_sys_allocated -= s_sys[i].n;

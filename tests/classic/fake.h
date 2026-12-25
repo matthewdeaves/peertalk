@@ -66,6 +66,11 @@ int    fake_open_handles(void); /* streams or endpoints not yet released */
    requires none. */
 extern int fake_bad_request;
 
+/* Set around every ASR and notifier.  Such code may not allocate, free or
+   log: each time it does is counted, and every test requires none. */
+extern int fake_at_interrupt;
+extern int fake_interrupt_calls;
+
 extern unsigned long fake_local_ip; /* OT interface address, 0 = none yet */
 extern unsigned long fake_other_ip; /* a second OT interface, 0 = none */
 

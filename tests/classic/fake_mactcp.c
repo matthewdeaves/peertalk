@@ -87,7 +87,10 @@ void fake_at_asr_window(void (*fn)(void)) { s_window_hook = fn; }
 
 static void notify(Stream *s, unsigned short ev)
 {
-    if (s->notify) s->notify((StreamPtr)(s - s_tcp) + 1, ev, s->user, 0, NULL);
+    if (!s->notify) return;
+    fake_at_interrupt++;
+    s->notify((StreamPtr)(s - s_tcp) + 1, ev, s->user, 0, NULL);
+    fake_at_interrupt--;
 }
 
 /* "all data has been delivered to the user": the closing notification waits
