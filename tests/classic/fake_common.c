@@ -3,6 +3,7 @@
 #include <Traps.h>
 
 #include <stdlib.h>
+#include <string.h>
 
 unsigned long fake_ticks = 6000;
 long          fake_free_mem = 2500000L;

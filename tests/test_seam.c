@@ -2209,6 +2209,18 @@ static void test_discovery_own_address(void)
     CHECK(g_ctx->peer_count == 0, "not itself there either");
     hear_from("127.0.0.3");
     CHECK(g_ctx->peer_count == 1, "but its neighbour");
+    reset_all_peers();
+
+    /* what lies past the end of the list is nobody's */
+    g_ctx->local_ip = inet_addr("10.0.0.2");
+    g_ctx->own_ip[0] = g_ctx->local_ip;
+    g_ctx->own_ip[1] = inet_addr("127.0.0.1");
+    g_ctx->own_mask[1] = inet_addr("255.255.255.0");
+    hear_from("127.0.0.3");
+    CHECK(g_ctx->peer_count == 0, "no loopback address of ours in the list");
+    g_ctx->own_ip[1] = inet_addr("10.9.0.1");
+    hear_from("10.9.0.255");
+    CHECK(g_ctx->peer_count == 1, "nor its broadcast address");
 
     g_ctx->platform_ops = saved;
     g_ctx->local_ip = local;
@@ -2804,9 +2816,16 @@ static void test_discovery_timeout(void)
     live->ip_addr = 0x0A00000AUL;
     live->last_seen = 100;
 
+    /* one that called us and never announced has no time to run out */
+    g_ctx->peers[2].in_use = 1;
+    g_ctx->peers[2].state = PT_PEER_DISCOVERED;
+    g_ctx->peers[2].ip_addr = 0x0A00000BUL;
+    g_ctx->peers[2].last_seen = 0;
+
     reset_recorders();
     g_ctx->current_time = 100 + PT_DISCOVERY_TIMEOUT; /* 115 */
     pt_discovery_check_timeouts(g_ctx);
+    CHECK(g_ctx->peers[2].in_use == 1, "never announced: not forgotten");
 
     CHECK(g_lost == 1, "on_peer_lost fired once");
     CHECK(stale->in_use == 0, "timed-out peer slot freed");
@@ -2940,6 +2959,15 @@ static void test_keepalive_delay(void)
     pt_messaging_send_keepalive(g_ctx, p);
     CHECK(sent16(0) != 0 && sent16(2) == 0, "a stamp, nothing to echo");
 
+    now = (unsigned short)pt_platform_ms();
+    p->echo_at = (unsigned short)(now - 1000);
+    pt_messaging_send_keepalive(g_ctx, p);
+    CHECK((unsigned short)(sent16(0) - now) <=
+          (unsigned short)((unsigned short)pt_platform_ms() - now),
+          "the stamp is this moment");
+    CHECK(sent16(4) == (unsigned short)(sent16(0) - p->echo_at),
+          "and the time held is up to it");
+
     hear_keepalive(p, 0x1234, 0, 0);
     CHECK(p->stamps && PT_PeerDelay(pub) == 0, "2.0, no round trip yet");
     pt_messaging_send_keepalive(g_ctx, p);
@@ -3000,9 +3028,21 @@ static void test_keepalive_sparse(void)
     p->last_udp = g_ctx->current_time;
     CHECK(incoming_from(p->ip_addr, &p->platform_peer) == NULL,
           "a peer heard by fast messages keeps its link");
+    p->last_udp = g_ctx->current_time - (PT_KEEPALIVE_INTERVAL + 1);
+    CHECK(incoming_from(p->ip_addr, &p->platform_peer) == NULL,
+          "heard as long ago as two keepalives may be apart");
     p->stamps = 0;
     CHECK(incoming_from(p->ip_addr, &p->platform_peer) != NULL,
           "a 1.14 peer silent by TCP has restarted");
+
+    p = kept_peer();
+    PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, "hi", 2);
+    CHECK(p->last_tcp_send == g_ctx->current_time,
+          "what went out on the stream counts as sent now");
+    PT_RegisterMessage((PT_Context *)g_ctx, MSG_TYPE, PT_FAST);
+    PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, "hi", 2);
+    CHECK(p->last_fast == g_ctx->current_time, "and so does a fast one");
+    PT_RegisterMessage((PT_Context *)g_ctx, MSG_TYPE, PT_RELIABLE);
 
     g_ctx->platform_ops = saved;
     reset_all_peers();
@@ -5456,6 +5496,79 @@ static void test_memory_layout(void)
 }
 
 /* Nothing of the last peer in a slot is left for the next. */
+/* With more records than links a record borrows one: from nobody busy,
+   from nobody past the table, and a dial waits for one on its way out. */
+static void test_spare_records(void)
+{
+    PT_Context *pub = (PT_Context *)g_ctx;
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Peer_Internal was[3], *p = g_ctx->peers;
+    PT_PlatformPeer call;
+    int was_max = g_ctx->max_peers, was_top = g_ctx->peer_top, i;
+
+    printf("[spare_records]\n");
+    reset_all_peers();
+    reset_recorders();
+    memcpy(was, p, sizeof(was));
+    g_ctx->max_peers = 3;
+    g_ctx->peer_top = 3;
+    for (i = 0; i < 3; i++) {
+        p[i].in_use = 1;
+        p[i].state = i < 2 ? PT_PEER_CONNECTED : PT_PEER_DISCOVERED;
+        p[i].ip_addr = ip_from_bytes(10, 0, 3, (unsigned)i + 1);
+        p[i].connect_start = 0;
+    }
+    g_ctx->peer_count = 3;
+    p[2].tcp_recv_buf = NULL;
+    g_connect_calls = 0;
+
+    CHECK(PT_Connect(pub, (PT_Peer *)&p[2]) == PT_ERR_NO_ROOM,
+          "every link is taken");
+    p[1].txq_holder = &p[1];
+    CHECK(PT_Connect(pub, (PT_Peer *)&p[2]) == PT_ERR_NO_ROOM &&
+          !p[2].dial_held, "one with a queue that stays up is no help");
+    p[1].txq_holder = NULL;
+    p[0].state = PT_PEER_DISCONNECTED;
+    p[0].txq_holder = &p[0];
+    CHECK(PT_Connect(pub, (PT_Peer *)&p[2]) == PT_OK && p[2].dial_held &&
+          g_connect_calls == 0, "one on its way out: the dial waits");
+
+    p[2].dial_held = p[2].auto_dial = 0;
+    g_ctx->auto_mesh = 1;
+    g_ctx->mesh_dial_timer = 0;
+    p[2].mesh_wait = 0;
+    g_ctx->local_ip = ip_from_bytes(10, 0, 3, 0);
+    pt_mesh_dial_sweep(g_ctx);
+    CHECK(p[2].dial_held && p[2].auto_dial, "auto-mesh waits for it too");
+    g_ctx->auto_mesh = 0;
+    p[2].dial_held = p[2].auto_dial = 0;
+
+    p[0].state = PT_PEER_CONNECTED;
+    p[0].txq_holder = NULL;
+    p[2].in_use = 0;
+    g_ctx->peer_count = 2;
+    g_ctx->slots_warned = 0;
+    g_ctx->current_time = 1000;
+    pt_platform_peer_clear(&call);
+    CHECK(incoming_from(ip_from_bytes(10, 0, 3, 9), &call) == NULL &&
+          g_errors == 1 && g_last_error == PT_ERR_NO_ROOM,
+          "a caller with no link to give it is told of");
+    CHECK(!p[2].in_use && g_ctx->peer_count == 2, "and not kept");
+
+    /* the record past the table has idle buffers */
+    memcpy(&p[2], &was[2], sizeof(p[2]));
+    p[2].in_use = 0;
+    p[1].tcp_recv_buf = NULL;
+    g_ctx->max_peers = 2;
+    CHECK(!pt_memory_lend(g_ctx, &p[1]), "nothing is borrowed past the end");
+
+    memcpy(p, was, sizeof(was));
+    g_ctx->max_peers = was_max;
+    g_ctx->peer_top = was_top;
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
 static void test_reused_slot_starts_clean(void)
 {
     PT_Peer_Internal *p, *q;
@@ -5477,6 +5590,7 @@ static void test_reused_slot_starts_clean(void)
     p->tcp_recv_len = p->reassembly_total = p->reassembly_received = 4;
     p->txq_head = p->txq_len = 5;
     p->tx_failed = 1;
+    p->delay = 7;
     p->in_use = 0;
 
     q = pt_alloc_peer(g_ctx);
@@ -5491,7 +5605,7 @@ static void test_reused_slot_starts_clean(void)
            q->held | q->dial_why | q->dial_warned) == 0, "no marks");
     CHECK((q->tcp_recv_len | q->reassembly_total | q->reassembly_received |
            q->txq_head | q->txq_len) == 0 &&
-          (q->reassembly_type | q->tx_failed) == 0, "no bytes");
+          (q->reassembly_type | q->tx_failed | q->delay) == 0, "no bytes");
     CHECK(q->tcp_recv_buf == was.tcp_recv_buf && q->txq == was.txq,
           "its buffers kept");
     reset_all_peers();
@@ -5944,6 +6058,7 @@ static void test_nothing_past_the_last_slot(void)
     PT_DisconnectAll(pub);
     PT_EnableAutoMesh(pub, 1);
     CHECK(ghost->held == 1, "auto-mesh leaves it held");
+    g_ctx->swept = 0;       /* so that this poll looks at the timeouts */
     PT_Poll(pub);
     CHECK(ghost->state == PT_PEER_CONNECTED && ghost->dial_held == 1 &&
           g_disconnected == 0 && g_connect_calls == 0 && g_tcp_sends == 0,
@@ -5951,6 +6066,12 @@ static void test_nothing_past_the_last_slot(void)
     ghost->state = PT_PEER_DISCOVERED;
     ghost->held = 0;
     ghost->tx_failed = 0;
+    ghost->last_seen = 1;
+    g_ctx->current_time = 1000;
+    g_ctx->discovery_listening = 1;
+    pt_discovery_check_timeouts(g_ctx);
+    CHECK(ghost->in_use == 1, "nor forgotten");
+    g_ctx->discovery_listening = 0;
     g_ctx->mesh_dial_timer = 0;
     pt_mesh_dial_sweep(g_ctx);
     CHECK(g_connect_calls == 0, "not meshed");
@@ -6829,6 +6950,7 @@ static void (*const g_tests[])(void) = {
     test_udp_keeps_link,
     test_memory_layout,
     test_reused_slot_starts_clean,
+    test_spare_records,
     test_send_null_data,
     test_exact_limits,
     test_posix_reset_link,

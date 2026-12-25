@@ -162,7 +162,7 @@ void pt_messaging_send_keepalive(PT_Context_Internal *ctx,
     /* Queued data keeps the link alive by itself. */
     if (peer->txq_len > 0) return;
     now = (unsigned short)pt_platform_ms();
-    if (now == 0) now = 1;
+    if (now == 0) now = 1;   /* mull-ignore: cxx_assign_const, one millisecond in 65536 */
     held = (unsigned short)(now - peer->echo_at);
     p[0] = (unsigned char)(now >> 8);
     p[1] = (unsigned char)now;

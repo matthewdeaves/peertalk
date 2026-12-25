@@ -19,7 +19,7 @@ int pt_memory_allocate(PT_Context_Internal *ctx)
     int i;
 
     sz.max_peers = PT_DEFAULT_MAX_PEERS;
-    sz.max_known = 0;
+    sz.max_known = 0;   /* mull-ignore: cxx_assign_const, under max_peers either way */
     sz.tcp_recv = PT_DEFAULT_TCP_RECV;
     sz.tcp_send = PT_DEFAULT_TCP_SEND;
     sz.send_buf = 0;
@@ -28,7 +28,8 @@ int pt_memory_allocate(PT_Context_Internal *ctx)
 
     each = sz.tcp_recv + sz.send_buf + PT_MAX_MESSAGE_SIZE +
            PT_TXQ_SIZE(sz.backlog);
-    records = sz.max_known > sz.max_peers ? sz.max_known : sz.max_peers;
+    /* equal or greater: the same number */
+    records = sz.max_known > sz.max_peers ? sz.max_known : sz.max_peers;   /* mull-ignore: cxx_gt_to_ge */
     block = (unsigned char *)pt_sys_alloc(
         (size_t)records * sizeof(PT_Peer_Internal) +
         (size_t)sz.max_peers * each);

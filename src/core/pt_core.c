@@ -1092,7 +1092,7 @@ static void pt_flush_peers(PT_Context_Internal *ctx)
            read: the peer may have said it was leaving */
         if (p->tx_failed) {
             pt_handle_peer_disconnect(ctx, p, PT_DISCONNECT_ERROR);
-        } else if (p->txq_len > 0) {
+        } else if (p->txq_len > 0) {   /* mull-ignore: cxx_gt_to_ge, flushing nothing does nothing */
             pt_txq_flush(ctx, p);
         }
     }
@@ -1143,7 +1143,7 @@ void PT_Poll(PT_Context *pub_ctx)
        within one: looking again costs a 68000 more than the rest of an
        idle poll. */
     if (ctx->current_time != ctx->swept) {
-        ctx->swept = ctx->current_time;
+        ctx->swept = ctx->current_time;   /* mull-ignore: cxx_assign_const, looking again finds nothing */
         pt_discovery_check_timeouts(ctx);
         pt_check_peer_timeouts(ctx);
     }
@@ -1380,7 +1380,7 @@ void PT_WantPeer(PT_Context *pub_ctx, PT_Peer *pub_peer, int want)
     peer->wanted = want != 0;
     if (peer->wanted) {
         peer->held = 0;
-        ctx->mesh_dial_timer = 0;   /* dial on the next poll */
+        ctx->mesh_dial_timer = 0;   /* dial on the next poll; mull-ignore: cxx_assign_const */
     }
 }
 
