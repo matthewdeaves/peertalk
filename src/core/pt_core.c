@@ -606,6 +606,7 @@ PT_Status PT_Init(PT_Context **out_ctx, const char *name)
         CLOG_ERR("PT_Init: out of memory");
         return PT_ERR_INIT;
     }
+    memset(ctx, 0, sizeof(*ctx));
 
     memcpy(ctx->name, checked, strlen(checked) + 1);
     pt_discovery_build_packet(ctx);

@@ -525,9 +525,13 @@ void pt_platform_sizes(PT_Sizes *s)
 
 void *pt_sys_alloc(size_t n)
 {
-    void *p = calloc(1, n);
+    void *p = malloc(n);
 
-    if (p) g_allocations++;
+    /* what the library may count on no more than on a Mac's */
+    if (p) {
+        memset(p, 0xA5, n);
+        g_allocations++;
+    }
     return p;
 }
 

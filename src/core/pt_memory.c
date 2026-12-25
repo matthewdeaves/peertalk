@@ -42,7 +42,8 @@ int pt_memory_allocate(PT_Context_Internal *ctx)
     ctx->peers = (PT_Peer_Internal *)block;
     ptr = block + (size_t)records * sizeof(PT_Peer_Internal);
 
-    /* the block comes zeroed: only what is not zero is set */
+    /* the records start as zero, the buffers as they come */
+    memset(block, 0, (size_t)records * sizeof(PT_Peer_Internal));
     for (i = 0; i < records; i++) {
         PT_Peer_Internal *p = &ctx->peers[i];
 

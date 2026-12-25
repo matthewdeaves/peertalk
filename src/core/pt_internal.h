@@ -391,7 +391,9 @@ typedef struct {
 
 void   pt_platform_prepare(void);          /* before the first allocation */
 void   pt_platform_sizes(PT_Sizes *s);     /* in: defaults */
-void  *pt_sys_alloc(size_t n);             /* zeroed; PT_Init only */
+/* PT_Init only, and not zeroed: clearing a Mac SE's 240 KB of buffers, which
+   nothing reads before writing, held it 0.6 s. */
+void  *pt_sys_alloc(size_t n);
 void   pt_sys_free(void *p);
 unsigned long pt_platform_time(void);      /* seconds, never 0 or set back */
 unsigned long pt_platform_ms(void);        /* milliseconds, any start, wraps */

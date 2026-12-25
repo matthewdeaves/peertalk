@@ -98,7 +98,7 @@ void pt_platform_sizes(PT_Sizes *s)
 
 void *pt_sys_alloc(size_t n)
 {
-    return NewPtrClear((Size)n);
+    return NewPtr((Size)n);
 }
 
 void pt_sys_free(void *p)

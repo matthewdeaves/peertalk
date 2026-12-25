@@ -29,15 +29,24 @@ long FreeMem(void) { return fake_free_mem; }
 void MaxApplZone(void) {}
 void MoreMasters(void) {}
 
-Ptr NewPtrClear(Size n)
+/* Filled with what nothing may count on. */
+Ptr NewPtr(Size n)
 {
     long *p;
     if (fake_fail_alloc && !--fake_fail_alloc) return NULL;
-    p = (long *)calloc(1, (size_t)n + sizeof(long) * 2);
+    p = (long *)malloc((size_t)n + sizeof(long) * 2);
     if (!p) return NULL;
+    memset(p, 0xA5, (size_t)n + sizeof(long) * 2);
     p[0] = n;
     fake_allocated += n;
     return (Ptr)(p + 2);
+}
+
+Ptr NewPtrClear(Size n)
+{
+    Ptr p = NewPtr(n);
+    if (p) memset(p, 0, (size_t)n);
+    return p;
 }
 
 #define NSYS 8
