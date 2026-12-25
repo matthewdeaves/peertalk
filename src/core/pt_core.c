@@ -1154,10 +1154,11 @@ void PT_Poll(PT_Context *pub_ctx)
     }
     pt_dial_held(ctx);
 
-    /* Maintain the full mesh (no-op unless PT_EnableAutoMesh).  Its timer is set to 0 for "now"; a call to find that
-       it is not yet due costs a 68000 5 % of an empty poll, hence this
-       test.  Unsigned: true at or past the timer, and for one more than an
-       interval ahead, armed before the clock wrapped. */
+    /* Maintain the full mesh (no-op unless PT_EnableAutoMesh).  Its timer
+       is set to 0 for "now"; a call to find that it is not yet due costs a
+       68000 5 % of an empty poll, hence this test.  Unsigned: true at or
+       past the timer, and for one more than an interval ahead, armed before
+       the clock wrapped. */
     if (ctx->mesh_dial_timer - ctx->current_time - 1 >=
         PT_MESH_RETRY_INTERVAL) pt_mesh_dial_sweep(ctx);
 

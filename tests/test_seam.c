@@ -5291,6 +5291,12 @@ static void test_mesh_timer_after_wrap(void)
     g_ctx->mesh_dial_timer = pt_platform_time() + BEFORE_THE_WRAP;
     PT_Poll((PT_Context *)g_ctx);
     CHECK(p->connect_start > 0, "auto-mesh dials after the clock wrapped");
+
+    p->state = PT_PEER_DISCOVERED;
+    p->connect_start = 0;
+    g_ctx->mesh_dial_timer = pt_platform_time();
+    PT_Poll((PT_Context *)g_ctx);
+    CHECK(p->connect_start > 0, "and at the very second its timer names");
     g_ctx->auto_mesh = 0;
     g_ctx->platform_ops = saved;
     reset_all_peers();
