@@ -121,15 +121,7 @@ int main(int argc, char **argv)
     if (!test_discover(g_ctx)) return 1;
     test_mark_start();
 
-    while (g_running) {
-        PT_Poll(g_ctx);
-        poll_count++;
-
-        if (test_solo_timeout()) {
-            TEST_LOG("Solo timeout (%ds). Exiting.",
-                     TEST_SOLO_TIMEOUT_SEC);
-            break;
-        }
+    while (g_running && test_poll(g_ctx, &poll_count)) {
 
         /* Disconnect after 5 seconds connected */
         if (g_connect_count > 0 &&

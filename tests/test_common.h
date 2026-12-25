@@ -336,6 +336,18 @@ static __attribute__((unused)) int test_solo_timeout(void)
     return (test_time_sec() - g_test_start_time >= TEST_SOLO_TIMEOUT_SEC);
 }
 
+/* One poll of a test program's loop.  0 if the solo timeout has passed:
+   the loop ends then. */
+static __attribute__((unused)) int test_poll(PT_Context *ctx,
+                                             unsigned long *count)
+{
+    PT_Poll(ctx);
+    (*count)++;
+    if (!test_solo_timeout()) return 1;
+    TEST_LOG("Solo timeout (%ds). Exiting.", TEST_SOLO_TIMEOUT_SEC);
+    return 0;
+}
+
 /* test_exit_pause removed -- pause is now inside test_shutdown_logging()
  * so the status window stays visible until keypress */
 

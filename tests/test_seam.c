@@ -605,12 +605,23 @@ static void test_tiebreak_swap_outbound_for_incoming(void)
     p->state = PT_PEER_DISCONNECTED;
 }
 
+/* The peer's records cleared, and a second call from it, on fd 42. */
+static void second_call(PT_Peer_Internal *p)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_PlatformPeer incoming;
+
+    reset_recorders();
+    memset(&incoming, 0, sizeof(incoming));
+    incoming.tcp_fd = 42;
+    incoming_from(p->ip_addr, &incoming);
+    g_ctx->platform_ops = saved;
+}
+
 /* We are the LOWER-IP peer, connected via our own outbound.  We keep it
    and reject the higher peer's incoming (which they will abandon). */
 static void test_tiebreak_lower_keeps_outbound(void)
 {
-    PT_PlatformOps *saved;
-    PT_PlatformPeer incoming;
     PT_Peer_Internal *p = fresh_peer(PT_PEER_CONNECTED);
 
     printf("[tiebreak_lower_keeps_outbound]\n");
@@ -618,13 +629,7 @@ static void test_tiebreak_lower_keeps_outbound(void)
     p->inbound = 0;                     /* connected via our own dial */
     p->platform_peer.tcp_fd = 7;
     g_ctx->local_ip = 0x0A000001UL;     /* us = lower IP */
-    reset_recorders();
-
-    saved = install_mock_ops();
-    memset(&incoming, 0, sizeof(incoming));
-    incoming.tcp_fd = 42;
-    incoming_from(p->ip_addr, &incoming);
-    g_ctx->platform_ops = saved;
+    second_call(p);
 
     CHECK(g_disconnect_calls == 0, "our outbound left intact");
     CHECK(p->platform_peer.tcp_fd == 7, "incoming rejected, fd unchanged");
@@ -640,8 +645,6 @@ static void test_tiebreak_lower_keeps_outbound(void)
    are the higher IP -- no swap, no flap. */
 static void test_tiebreak_true_duplicate_rejected(void)
 {
-    PT_PlatformOps *saved;
-    PT_PlatformPeer incoming;
     PT_Peer_Internal *p = fresh_peer(PT_PEER_CONNECTED);
 
     printf("[tiebreak_true_duplicate_rejected]\n");
@@ -649,13 +652,7 @@ static void test_tiebreak_true_duplicate_rejected(void)
     p->inbound = 1;                     /* already the accepted connection */
     p->platform_peer.tcp_fd = 7;
     g_ctx->local_ip = 0x0A000002UL;     /* us = higher IP */
-    reset_recorders();
-
-    saved = install_mock_ops();
-    memset(&incoming, 0, sizeof(incoming));
-    incoming.tcp_fd = 42;
-    incoming_from(p->ip_addr, &incoming);
-    g_ctx->platform_ops = saved;
+    second_call(p);
 
     CHECK(g_disconnect_calls == 0, "agreed connection left intact");
     CHECK(p->platform_peer.tcp_fd == 7, "duplicate rejected, fd unchanged");

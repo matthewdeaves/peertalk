@@ -25,10 +25,6 @@ static const size_t test_sizes[] = {
     10, 100, 500, 1000, 2000, PT_MAX_MESSAGE_SIZE
 };
 #define NUM_TEST_SIZES 6
-#ifndef PT_PLATFORM_POSIX
-/* Classic Mac: no malloc after init */
-#define CHAT_SEND_BUF_SIZE PT_MAX_MESSAGE_SIZE
-#endif
 
 static int g_size_index = 0;
 static unsigned long g_last_send_time = 0;
@@ -37,47 +33,15 @@ static unsigned long g_all_sent_time = 0;
 
 static void send_chat_msg(void)
 {
+    static char send_buf[PT_MAX_MESSAGE_SIZE]; /* no malloc on a classic Mac */
     size_t msg_len;
     size_t i;
-#ifdef PT_PLATFORM_POSIX
-    char *buf;
-#else
-    static char send_buf[CHAT_SEND_BUF_SIZE];
-#endif
 
     if (g_size_index >= NUM_TEST_SIZES || !g_peer) {
         return;
     }
 
     msg_len = test_sizes[g_size_index];
-
-#ifdef PT_PLATFORM_POSIX
-    buf = (char *)malloc(msg_len);
-    if (!buf) return;
-
-    for (i = 0; i < msg_len; i++) {
-        buf[i] = (char)('A' + (i % 26));
-    }
-
-    TEST_LOG("[SEND] %lu bytes", (unsigned long)msg_len);
-
-    if (PT_Send(g_ctx, g_peer, MSG_CHAT, buf, msg_len) != PT_OK) {
-        TEST_FAIL("send failed (%lu bytes)",
-                  (unsigned long)msg_len);
-    } else {
-        g_msgs_sent++;
-    }
-
-    free(buf);
-#else
-    /* Classic Mac: use static buffer, skip messages that don't fit */
-    if (msg_len > CHAT_SEND_BUF_SIZE) {
-        TEST_LOG("[SKIP] %lu bytes > buffer",
-                 (unsigned long)msg_len);
-        g_size_index++;
-        return;
-    }
-
     for (i = 0; i < msg_len; i++) {
         send_buf[i] = (char)('A' + (i % 26));
     }
@@ -90,7 +54,6 @@ static void send_chat_msg(void)
     } else {
         g_msgs_sent++;
     }
-#endif
 
     g_size_index++;
     g_last_send_time = test_time_sec();
@@ -172,15 +135,7 @@ int main(int argc, char **argv)
     if (!test_discover(g_ctx)) return 1;
     test_mark_start();
 
-    while (g_running) {
-        PT_Poll(g_ctx);
-        poll_count++;
-
-        if (test_solo_timeout()) {
-            TEST_LOG("Solo timeout (%ds). Exiting.",
-                     TEST_SOLO_TIMEOUT_SEC);
-            break;
-        }
+    while (g_running && test_poll(g_ctx, &poll_count)) {
 
         /* Send messages with 1s spacing */
         if (g_connected && !g_all_sent) {

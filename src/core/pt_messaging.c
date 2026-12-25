@@ -398,7 +398,7 @@ static void check_chunk_order(PT_Context_Internal *ctx,
 
 /* One chunk of a large message (8-byte header). */
 static int process_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
-                         unsigned char *frame, size_t have,
+                         const unsigned char *frame, size_t have,
                          size_t chunk_payload, size_t *frame_size)
 {
     unsigned char msg_type = frame[2];
@@ -449,7 +449,7 @@ static void consume_frames(PT_Peer_Internal *peer, size_t at)
 
 /* One ordinary frame (4-byte header). */
 static int process_frame(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
-                         unsigned char *frame, size_t have,
+                         const unsigned char *frame, size_t have,
                          size_t payload_len, size_t *frame_size)
 {
     unsigned char msg_type = frame[2];
@@ -488,7 +488,7 @@ void pt_messaging_process_tcp_data(PT_Context_Internal *ctx,
         /* set by whichever reads it */
         size_t payload_len, frame_size = 0;   /* mull-ignore: cxx_init_const */
         int next;
-        unsigned char *frame;
+        const unsigned char *frame;
         size_t have;
 
         /* A game may lay a struct over what it is given, which a 68000
