@@ -785,10 +785,30 @@ PT_Status PT_StartDiscovery(PT_Context *pub_ctx)
        been asked for, and a peer announced without a listener is one nobody
        can call. */
     status = pt_listen_all(ctx);
-    if (status != PT_OK) return status;
+    ctx->listen_pending = status != PT_OK;
+    if (status != PT_OK) {
+        ctx->listen_timer = pt_platform_time() + PT_LISTEN_RETRY;
+        return status;
+    }
 
     CLOG_INFO("Discovery started");
     return PT_OK;
+}
+
+int PT_IsListening(const PT_Context *pub_ctx)
+{
+    const PT_Context_Internal *ctx = (const PT_Context_Internal *)pub_ctx;
+    return ctx && ctx->discovery_listening && !ctx->listen_pending;
+}
+
+/* What a failed PT_StartDiscovery could not open, now and then again. */
+static void pt_listen_again(PT_Context_Internal *ctx)
+{
+    if (!pt_interval_due(&ctx->listen_timer, ctx->current_time,
+                         PT_LISTEN_RETRY) ||
+        pt_listen_all(ctx) != PT_OK) return;
+    ctx->listen_pending = 0;
+    CLOG_INFO("Discovery started");
 }
 
 void PT_StopDiscovery(PT_Context *pub_ctx)
@@ -1151,6 +1171,7 @@ void PT_Poll(PT_Context *pub_ctx)
         ctx->swept = ctx->current_time;   /* mull-ignore: cxx_assign_const, looking again finds nothing */
         pt_discovery_check_timeouts(ctx);
         pt_check_peer_timeouts(ctx);
+        if (ctx->listen_pending) pt_listen_again(ctx);
     }
     pt_dial_held(ctx);
 

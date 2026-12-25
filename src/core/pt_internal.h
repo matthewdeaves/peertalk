@@ -54,6 +54,7 @@
 #define PT_CHUNK_FLAG           0x01
 
 #define PT_DISCOVERY_INTERVAL   2   /* seconds between broadcasts */
+#define PT_LISTEN_RETRY         5   /* seconds before a port is asked for again */
 #define PT_DEFAULT_NAME      "peer"  /* used for an empty name */
 #define PT_DISCOVERY_TIMEOUT    15  /* seconds before peer lost */
 #define PT_WARN_INTERVAL        60  /* seconds between repeats of a warning */
@@ -319,6 +320,8 @@ typedef struct PT_Context_Internal {
     /* Discovery state */
     int           discovery_active;    /* broadcasting? */
     int           discovery_listening; /* receiving? */
+    int           listen_pending;      /* a port would not open: try again */
+    unsigned long listen_timer;        /* ... at this time */
     unsigned long discovery_timer;     /* next broadcast time */
 
     /* Auto-mesh state (opt-in full-mesh topology maintenance) */

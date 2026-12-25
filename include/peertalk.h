@@ -171,9 +171,12 @@ void      PT_Shutdown(PT_Context *ctx);
 
    PT_ERR_INIT means a port could not be opened (the log says which),
    usually because another program has it. Announcing has begun all the
-   same: tell the user, then call this again to try the port once more, or
-   PT_Shutdown to give up. */
+   same, and PT_Poll asks for the port again every 5 s: tell the user, and
+   take it back when PT_IsListening says so, or PT_Shutdown to give up. */
 PT_Status PT_StartDiscovery(PT_Context *ctx);
+
+/* 1 once PT_StartDiscovery has all its ports, else 0. */
+int       PT_IsListening(const PT_Context *ctx);
 void      PT_StopDiscovery(PT_Context *ctx);
 
 /* Say which program this is, so that other PeerTalk programs on the network

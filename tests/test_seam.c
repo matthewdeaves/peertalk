@@ -5824,7 +5824,7 @@ static void test_posix_reset_link(void)
     reset_all_peers();
 }
 
-static int g_listen_port_fails, g_cleanups;
+static int g_listen_port_fails, g_cleanups, g_listens;
 
 static PT_Status failing_udp_listen(PT_Context_Internal *ctx,
                                     unsigned short port)
@@ -5835,6 +5835,7 @@ static PT_Status failing_udp_listen(PT_Context_Internal *ctx,
 static PT_Status failing_tcp_listen(PT_Context_Internal *ctx)
 {
     (void)ctx;
+    g_listens++;
     return PT_TCP_PORT == g_listen_port_fails ? PT_ERR_NO_ROOM : PT_OK;
 }
 static void counting_cleanup(PT_Context_Internal *ctx)
@@ -5878,6 +5879,28 @@ static void test_start_discovery_rules(void)
     CHECK(PT_StartDiscovery(ctx) == PT_ERR_NO_ROOM, "no message listener");
     g_listen_port_fails = PT_TCP_PORT;
     CHECK(PT_StartDiscovery(ctx) == PT_ERR_NO_ROOM, "no TCP listener");
+
+    CHECK(!PT_IsListening(ctx), "not listening without its ports");
+    g_listens = 0;
+    g_ctx->swept = 0;
+    PT_Poll(ctx);
+    CHECK(g_listens == 0, "not tried again at once");
+    g_ctx->listen_timer = 0;            /* the wait is over */
+    g_ctx->swept = 0;
+    PT_Poll(ctx);
+    CHECK(g_listens == 1 && !PT_IsListening(ctx), "PT_Poll tries again");
+    g_listen_port_fails = 0;
+    g_ctx->listen_timer = 0;
+    g_ctx->swept = 0;
+    PT_Poll(ctx);
+    CHECK(g_listens == 2 && PT_IsListening(ctx), "and gets the port");
+    g_ctx->listen_timer = 0;
+    g_ctx->swept = 0;
+    PT_Poll(ctx);
+    CHECK(g_listens == 2, "then asks no more");
+    g_ctx->discovery_listening = 0;
+    CHECK(!PT_IsListening(ctx) && !PT_IsListening(NULL),
+          "nor before PT_StartDiscovery");
     g_ctx->platform_ops = saved;
     g_ctx->discovery_listening = listening;
     g_ctx->discovery_active = active;
