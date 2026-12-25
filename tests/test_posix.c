@@ -72,6 +72,7 @@ static struct {
     int nfds;
     struct timeval wait;
     int fake_net;               /* interfaces and route below */
+    size_t mask_len;            /* not 0: netmasks are cut to this, as BSD's */
     const char *route;
     int ifaces;
     struct { const char *ip; unsigned flags; } iface[10];
@@ -253,6 +254,16 @@ static int t_getifaddrs(struct ifaddrs **list)
         ifa[i].ifa_addr = (struct sockaddr *)&addr[i];
         ifa[i].ifa_netmask = (struct sockaddr *)&mask;
     }
+    if (t.mask_len && t.ifaces) {
+        /* BSD ends a netmask at its last byte that is set; ASan sees more
+           being read */
+        static void *cut;
+
+        free(cut);
+        cut = malloc(t.mask_len);
+        memcpy(cut, &mask, t.mask_len);
+        for (i = 0; i < t.ifaces; i++) ifa[i].ifa_netmask = cut;
+    }
     *list = t.ifaces ? ifa : NULL;
     return 0;
 }
@@ -308,6 +319,7 @@ static int t_clock_gettime(clockid_t id, struct timespec *ts)
 #define clock_gettime(i, ts)      t_clock_gettime(i, ts)
 #endif
 
+#define PT_SA_LEN(sa) (t.mask_len ? t.mask_len : sizeof(struct sockaddr_in))
 #include "../src/platform/posix/pt_posix.c" /* NOLINT(bugprone-suspicious-include) */
 
 #undef socket
@@ -699,6 +711,14 @@ static void test_interface_choice(void)
     scan_interfaces(g_ctx);
     CHECK(g_posix.bcast[0] == inet_addr("10.0.5.255") && g_posix.bcast_primary,
           "the default route's first");
+
+    /* /8 as BSD gives it: ended after the one byte that is set */
+    net(NULL);
+    t.mask_len = offsetof(struct sockaddr_in, sin_addr) + 3;
+    add_if("10.0.6.1", UP);
+    scan_interfaces(g_ctx);
+    CHECK(g_ctx->own_mask[0] == ip_of("255.255.255.0"), "a netmask cut short");
+    t.mask_len = 0;
     stop();
 }
 

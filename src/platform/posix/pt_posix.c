@@ -268,6 +268,17 @@ static unsigned long get_route_ip(void)
     return addr.sin_addr.s_addr;
 }
 
+/* The bytes of an address that are there: BSD ends a netmask at its last
+   byte that is set. */
+#ifndef PT_SA_LEN
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || \
+    defined(__NetBSD__)
+#define PT_SA_LEN(sa) ((size_t)(sa)->sa_len)
+#else
+#define PT_SA_LEN(sa) sizeof(struct sockaddr_in)
+#endif
+#endif
+
 /* An interface that is up, IPv4 and not the loopback. */
 static int usable_iface(const struct ifaddrs *ifa)
 {
@@ -285,10 +296,13 @@ static void add_iface(PT_Context_Internal *ctx, const struct ifaddrs *ifa,
 {
     struct sockaddr_in sin;
     in_addr_t mask;
+    size_t n;
     int i;
 
     if (ctx->own_count >= PT_MAX_IFACES) return;
-    memcpy(&sin, ifa->ifa_netmask, sizeof(sin));
+    n = PT_SA_LEN(ifa->ifa_netmask);
+    memset(&sin, 0, sizeof(sin));
+    memcpy(&sin, ifa->ifa_netmask, n < sizeof(sin) ? n : sizeof(sin));
     mask = sin.sin_addr.s_addr;
 
     ctx->own_ip[ctx->own_count] = (unsigned long)ip;
