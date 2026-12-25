@@ -16,6 +16,8 @@
 ```bash
 # Mac OS X or Linux, with the example program build/peertalk_chat.
 # The cross builds below also make the classic example, peertalk_classic.
+# A program of yours links peertalk and clog: CMake brings the Open Transport
+# libraries with them.
 cmake -B build && cmake --build build
 
 T=$RETRO68_TOOLCHAIN
