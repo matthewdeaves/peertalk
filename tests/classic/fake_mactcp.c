@@ -366,6 +366,7 @@ static OSErr control(void *p, int async)
         return tcp_create(pb);
     case TCPPassiveOpen:
     case TCPActiveOpen:
+        fake_dials++;
         tcp_open(s, pb, code);
         break;
     case TCPSend:

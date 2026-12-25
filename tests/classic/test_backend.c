@@ -1636,6 +1636,28 @@ static int buffers_inside_the_block(void)
     return 1;
 }
 
+static void shut_on_found(PT_Peer *p, void *u)
+{
+    (void)p; (void)u;
+    g_conn++;
+    PT_Shutdown(ctx);
+}
+
+/* PT_Shutdown from a callback: the rest of that poll starts no new dial. */
+static void t_shutdown_in_poll(void)
+{
+    int before;
+
+    start();
+    PT_EnableAutoMesh(ctx, 1);
+    PT_OnPeerDiscovered(ctx, shut_on_found, NULL);
+    before = fake_dials;
+    disc_pkt(PEER_IP + 40UL);    /* higher than ours: we would dial it */
+    while (g_conn == 0) poll_n(1);      /* shuts down in this poll */
+    CHECK(fake_dials == before, "nothing dialled");
+    CHECK(fake_open_handles() == 0, "shut down");
+}
+
 /* 4 MB machine: seven peers at most, and little memory. */
 static void t_memory(void)
 {
@@ -3238,6 +3260,7 @@ static const Test tests[] = {
     {"failure_settled_once", t_failure_settled_once},
 #endif
     {"failed_init", t_failed_init},
+    {"shutdown_in_poll", t_shutdown_in_poll},
     {"memory", t_memory},
     {"memory_huge", t_memory_huge},
     {"send_on_accept", t_send_on_accept},

@@ -242,6 +242,7 @@ OSStatus OTConnect(EndpointRef ep, TCall *snd, TCall *rcv)
     if ((ep->pend & (T_DISCONNECT | T_ORDREL)) || ep->nseg) return kOTLookErr;
     REQUIRE(ep->bound && !ep->connected && !ep->connecting);
     require_address(&snd->addr);
+    fake_dials++;
     REQUIRE(a->fPort == 7354 && !snd->opt.len && !snd->udata.len);
     if (s_fail_connect) {
         s_fail_connect = 0;

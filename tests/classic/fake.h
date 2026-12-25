@@ -60,6 +60,7 @@ extern int fake_fail_alloc;   /* NewPtrClear */
 extern int fake_fail_create;  /* TCPCreate/UDPCreate or OTOpenEndpoint */
 extern int fake_fail_udp;     /* Nth UDPCreate from now fails */
 extern int fake_fail_init;    /* 1 = driver / Open Transport, 2 = address */
+extern int fake_dials; /* outgoing dials ever started */
 int    fake_open_handles(void); /* streams or endpoints not yet released */
 /* Requests a real driver would refuse or treat differently: a parameter
    block not filled in, or a stream used in the wrong state.  Every test

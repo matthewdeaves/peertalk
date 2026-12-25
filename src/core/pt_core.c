@@ -1153,7 +1153,7 @@ void PT_Poll(PT_Context *pub_ctx)
     {
         PT_Event ev;
         int guard = 0;
-        while (guard++ < PT_MAX_EVENTS_PER_POLL &&
+        while (guard++ < PT_MAX_EVENTS_PER_POLL && !ctx->shutdown_pending &&
                ctx->platform_ops->next_event(ctx, &ev)) {
             pt_apply_platform_event(ctx, &ev);
         }
@@ -1164,6 +1164,12 @@ void PT_Poll(PT_Context *pub_ctx)
        hand-set ctx->current_time.  A partial message has no timeout of its
        own: it lives as long as the link does. */
     pt_flush_peers(ctx);
+    /* A callback that called PT_Shutdown: what was queued has gone out,
+       and nothing new is started. */
+    if (ctx->shutdown_pending) {
+        pt_api_leave(ctx);
+        return;
+    }
     /* Every timeout is in whole seconds, so nothing they would find changes
        within one: looking again costs a 68000 more than the rest of an
        idle poll. */

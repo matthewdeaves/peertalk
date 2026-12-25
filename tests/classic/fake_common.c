@@ -56,6 +56,7 @@ unsigned long TickCount(void)
     return fake_ticks;
 }
 long FreeMem(void) { return fake_free_mem; }
+int fake_dials;
 void MaxApplZone(void) {}
 void MoreMasters(void) {}
 
