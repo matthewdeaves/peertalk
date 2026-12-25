@@ -2144,6 +2144,21 @@ static void t_accept_never_fails(void)
     PT_Shutdown(ctx);
 }
 
+/* An accept still pending when TickCount wraps is given up in its time. */
+static void t_accept_across_wrap(void)
+{
+    fake_ticks = 4000000000UL;
+    start();
+    fake_hang_accept();
+    accept_one(PEER_IP);
+    fake_ticks = 600;
+    poll_n(2);
+    fake_ticks += 10 * 60;
+    poll_n(2);
+    accept_one(OTHER_IP);
+    CHECK(g_conn == 1, "the listener is free again");
+}
+
 static void t_two_accepts(void)
 {
     t_one_accept_of_two_fails();
@@ -3121,6 +3136,7 @@ static const Test tests[] = {
     {"accept_fails_late", t_accept_fails_late},
     {"accept_fails_late_listener", t_accept_fails_late_listener},
     {"accept_fails_late_opaque", t_accept_fails_late_opaque},
+    {"accept_across_wrap", t_accept_across_wrap},
     {"accept_never_fails", t_accept_never_fails},
     {"accept_never_fails_listener", t_accept_never_fails_listener},
     {"accept_never_fails_opaque", t_accept_never_fails_opaque},

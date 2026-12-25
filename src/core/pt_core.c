@@ -123,9 +123,9 @@ void pt_fire_error(PT_Context_Internal *ctx,
 
 int pt_warn_due(const PT_Context_Internal *ctx, unsigned long *last)
 {
-    *last = pt_clamp_stamp(*last, ctx->current_time);
-    if (*last != 0 &&
-        PT_ELAPSED(ctx->current_time, *last) < PT_WARN_INTERVAL) return 0;
+    if (pt_age(last, ctx->current_time) < PT_WARN_INTERVAL && *last != 0) {
+        return 0;
+    }
     *last = ctx->current_time;
     return 1;
 }
@@ -921,6 +921,12 @@ unsigned long pt_clamp_stamp(unsigned long then, unsigned long now)
     return then > now ? now : then;   /* mull-ignore: cxx_gt_to_ge */
 }
 
+unsigned long pt_age(unsigned long *stamp, unsigned long now)
+{
+    *stamp = pt_clamp_stamp(*stamp, now);
+    return now - *stamp;
+}
+
 /* Fixed-interval timer.  Returns 1 and re-arms *next to now + interval when
    it is due, else 0.  A *next armed further ahead than one interval means
    the clock stepped back (or TickCount wrapped); re-arm rather than stay
@@ -982,6 +988,8 @@ void pt_check_peer_timeouts(PT_Context_Internal *ctx)
             pt_clamp_stamp(ctx->peers[i].last_tcp_activity, ctx->current_time);
         ctx->peers[i].last_udp =
             pt_clamp_stamp(ctx->peers[i].last_udp, ctx->current_time);
+        ctx->peers[i].last_fast =
+            pt_clamp_stamp(ctx->peers[i].last_fast, ctx->current_time);
 
         /* TCP connect timeout */
         if (ctx->peers[i].connect_start > 0 &&
@@ -1014,11 +1022,10 @@ void pt_check_peer_timeouts(PT_Context_Internal *ctx)
 static int pt_mesh_waited(PT_Context_Internal *ctx, PT_Peer_Internal *p)
 {
     if (pt_ip_cmp(pt_local_ip_for(ctx, p->ip_addr), p->ip_addr) == 0) return 0;
-    p->mesh_wait = pt_clamp_stamp(p->mesh_wait, ctx->current_time);
     if (p->mesh_wait == 0) {
         p->mesh_wait = ctx->current_time ? ctx->current_time : 1;
     }
-    return PT_ELAPSED(ctx->current_time, p->mesh_wait) >= PT_MESH_FALLBACK;
+    return pt_age(&p->mesh_wait, ctx->current_time) >= PT_MESH_FALLBACK;
 }
 
 /* Nobody else sees the result of an automatic dial: report a failure. */
@@ -1151,8 +1158,11 @@ void PT_Poll(PT_Context *pub_ctx)
 
     /* Maintain the full mesh (no-op unless PT_EnableAutoMesh or
        PT_WantPeer).  Its timer is set to 0 for "now"; a call to find that
-       it is not yet due costs a 68000 5 % of an empty poll. */
-    if (ctx->current_time >= ctx->mesh_dial_timer) pt_mesh_dial_sweep(ctx);
+       it is not yet due costs a 68000 5 % of an empty poll, hence this
+       test.  Unsigned: true at or past the timer, and for one more than an
+       interval ahead, armed before the clock wrapped. */
+    if (ctx->mesh_dial_timer - ctx->current_time - 1 >=
+        PT_MESH_RETRY_INTERVAL) pt_mesh_dial_sweep(ctx);
 
     pt_api_leave(ctx);
 }

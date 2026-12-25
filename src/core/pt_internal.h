@@ -99,6 +99,9 @@
    the stall lasts at most one interval.  Never returns 0 for a stamp that
    was non-zero, since 0 means "unset" to the sweeps. */
 unsigned long pt_clamp_stamp(unsigned long then, unsigned long now);
+/* Seconds since *stamp, which is first clamped: one from before the clock
+   wrapped counts from now rather than staying 0 for years. */
+unsigned long pt_age(unsigned long *stamp, unsigned long now);
 int pt_interval_due(unsigned long *next, unsigned long now,
                     unsigned long interval);
 
@@ -432,7 +435,7 @@ size_t    pt_parting_next(const PT_Parting *p, const unsigned char **buf);
 void      pt_parting_took(PT_Parting *p, size_t n);
 /* 1 if the close must be cut short: it has had PT_TCP_TIMEOUT seconds, or
    the queue memory it still reads went to a newer connection. */
-int       pt_parting_over(const PT_Parting *p,
+int       pt_parting_over(PT_Parting *p,
                           const PT_Context_Internal *ctx);
 /* pt_link.c: the life of one TCP stream or endpoint, the same on every
    transport that keeps a pool of them.  Only pt_link_to changes the state. */

@@ -5306,6 +5306,59 @@ static void test_repeated_faults(void)
 }
 
 /* An automatic dial that fails is reported; so is one held behind a close. */
+/* TickCount wraps after 828 days: what was stamped or armed before is then
+   far ahead of the clock.  Through PT_Poll, which has tests of its own
+   before it calls the sweeps. */
+#define BEFORE_THE_WRAP 71000000UL
+static PT_Peer_Internal *connected_mock(void);
+
+static void test_mesh_timer_after_wrap(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Peer_Internal *p;
+
+    printf("[mesh_timer_after_wrap]\n");
+    reset_all_peers();
+    reset_recorders();
+    p = fresh_peer(PT_PEER_DISCOVERED);
+    p->ip_addr = 0x0A000003UL;
+    p->connect_start = 0;
+    g_ctx->local_ip = 0x0A000002UL;
+    g_ctx->peer_count = 1;
+    g_ctx->auto_mesh = 1;
+    g_ctx->mesh_dial_timer = pt_platform_time() + BEFORE_THE_WRAP;
+    PT_Poll((PT_Context *)g_ctx);
+    CHECK(p->connect_start > 0, "auto-mesh dials after the clock wrapped");
+    g_ctx->auto_mesh = 0;
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+static void test_stamps_after_wrap(void)
+{
+    PT_Peer_Internal *p = connected_mock();
+    PT_Parting parting;
+
+    printf("[stamps_after_wrap]\n");
+    pt_parting_begin(&parting, p);
+    parting.since = BEFORE_THE_WRAP;
+    g_ctx->current_time = 5;
+    CHECK(!pt_parting_over(&parting, g_ctx), "a close goes on across the wrap");
+    g_ctx->current_time = 5 + PT_TCP_TIMEOUT;
+    CHECK(pt_parting_over(&parting, g_ctx), "and is still given up in time");
+    pt_parting_release(&parting);
+
+    /* a fast message from before the wrap must not pass for a new one */
+    g_ctx->current_time = 100;
+    p->stamps = 1;
+    p->last_udp = p->last_fast = BEFORE_THE_WRAP;
+    p->last_tcp_send = p->last_tcp_activity = 100;
+    pt_check_peer_timeouts(g_ctx);
+    CHECK(p->last_udp == 100 && p->last_fast == 100,
+          "the fast messages' stamps are pulled back");
+    reset_all_peers();
+}
+
 static void test_failed_dials_reported(void)
 {
     PT_PlatformOps *saved;
@@ -7061,6 +7114,8 @@ static void (*const g_tests[])(void) = {
     test_fast_oversize_incoming,
     test_repeated_faults,
     test_failed_dials_reported,
+    test_mesh_timer_after_wrap,
+    test_stamps_after_wrap,
     test_each_dial_reported,
     test_posix_dial_says_refused,
     test_posix_dial_refused_at_once,

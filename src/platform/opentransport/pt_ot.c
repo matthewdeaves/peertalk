@@ -393,7 +393,7 @@ static void check_accept(const PT_Context_Internal *ctx, OTEndpointSlot *slot)
     if (OTAtomicTestBit((UInt8 *)&slot->flags, EVT_BIT_ACCEPTFAIL)) {
         refuse_call(slot->accept_seq);
     } else if (OTAtomicTestBit((UInt8 *)&slot->flags, EVT_BIT_DISCONNECT) ||
-               PT_ELAPSED(ctx->current_time, slot->accept_since) >=
+               pt_age(&slot->accept_since, ctx->current_time) >=
                    PT_TCP_TIMEOUT) {   /* mull-ignore: cxx_ge_to_gt, a tick either way */
         /* it may be the one a failure meant, or one may still come */
         if (g_ot.lost_accepts > 0) {
@@ -928,7 +928,7 @@ static void retire_overdue(const PT_Context_Internal *ctx)
         OTAtomicAdd8(-1, &g_ot.lost_accepts);
         g_ot.overdue_accepts--;
     }
-    if (PT_ELAPSED(ctx->current_time, g_ot.overdue_at) >= PT_TCP_TIMEOUT) {   /* mull-ignore: cxx_ge_to_gt, a second either way */
+    if (pt_age(&g_ot.overdue_at, ctx->current_time) >= PT_TCP_TIMEOUT) {   /* mull-ignore: cxx_ge_to_gt, a second either way */
         g_ot.overdue_accepts = 0;   /* it is not coming */
     }
 }

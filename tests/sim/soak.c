@@ -275,11 +275,10 @@ static void run(unsigned long seconds, int with_mishaps)
     }
 }
 
-/* The network behaves again: everybody must find everybody. */
-static void settle(void)
+/* No more faults, and every machine there and polling. */
+static void calm(void)
 {
-    static unsigned char m[8];
-    int i, j;
+    int i;
 
     memset(&sim_faults, 0, sizeof(sim_faults));
     for (i = 0; i < SIM_NODES; i++) {
@@ -289,6 +288,37 @@ static void settle(void)
         if (!sim_node(i)) join(i);
         PT_EnableAutoMesh((PT_Context *)sim_node(i), 1);
     }
+}
+
+/* The clock wraps 30 s from here.  A minute after that every pair is linked
+   again, though one machine stops long enough to lose all its links. */
+static void across_the_wrap(void)
+{
+    int a, b;
+
+    calm();
+    run(35, 0);
+    sim_freeze(0, 1);
+    g.awake[0] = 0;
+    run(25, 0);
+    sim_freeze(0, 0);
+    run(30, 0);
+    for (a = 0; a < SIM_NODES; a++) {
+        for (b = 0; b < SIM_NODES; b++) {
+            if (a != b && !connected(a, b)) {
+                fail("not linked again a minute after the wrap", a, b);
+            }
+        }
+    }
+}
+
+/* The network behaves again: everybody must find everybody. */
+static void settle(void)
+{
+    static unsigned char m[8];
+    int i, j;
+
+    calm();
     run(90, 0);
     for (i = 0; i < SIM_NODES * SIM_NODES; i++) {
         int a = i / SIM_NODES;
@@ -327,7 +357,9 @@ int main(int argc, char **argv)
     sim_reset(g_seed, minutes * 30);
     for (i = 0; i < SIM_NODES; i++) join(i);
 
-    run(minutes * 60, 1);
+    run(minutes * 30 - 30, 1);
+    if (!g.failed) across_the_wrap();
+    run((minutes * 60) - g_second, 1);
     if (!g.failed) settle();
 
     for (i = 0; i < SIM_NODES; i++) sim_leave(i);

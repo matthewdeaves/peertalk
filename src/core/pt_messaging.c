@@ -63,9 +63,9 @@ void pt_parting_release(const PT_Parting *p)
     if (p->peer->txq_holder == p) p->peer->txq_holder = NULL;
 }
 
-int pt_parting_over(const PT_Parting *p, const PT_Context_Internal *ctx)
+int pt_parting_over(PT_Parting *p, const PT_Context_Internal *ctx)
 {
-    if (PT_ELAPSED(ctx->current_time, p->since) >= PT_TCP_TIMEOUT) return 1;
+    if (pt_age(&p->since, ctx->current_time) >= PT_TCP_TIMEOUT) return 1;
     return p->left > 0 && p->peer->txq_holder != p;
 }
 
