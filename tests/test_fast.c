@@ -53,15 +53,20 @@ static unsigned long test_time_ms_now(void)
        precise enough for this test's 60 Hz receive-interval timing. */
     struct timeval tv;
     gettimeofday(&tv, NULL);
-    return (unsigned long)(tv.tv_sec * 1000UL + tv.tv_usec / 1000UL);
+    return (unsigned long)tv.tv_sec * 1000UL + (unsigned long)tv.tv_usec / 1000UL;
 #else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (unsigned long)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+    return (unsigned long)ts.tv_sec * 1000UL + (unsigned long)ts.tv_nsec / 1000000UL;
 #endif
 #else
-    /* TickCount = 1/60s ticks. Convert to ms: ticks * 1000 / 60 */
-    return (unsigned long)(TickCount() * 1000UL / 60UL);
+    /* TickCount = 1/60s ticks.  In two parts: ticks * 1000 passes 32 bits
+       after 20 hours. */
+    {
+        unsigned long t = TickCount();
+
+        return t / 60UL * 1000UL + t % 60UL * 1000UL / 60UL;
+    }
 #endif
 }
 
@@ -84,7 +89,7 @@ static void on_connected(PT_Peer *peer, void *data)
 
     /* Test oversized message rejection */
     {
-        char big[1500];
+        static char big[1500];   /* not on a 68k stack */
         memset(big, 0, sizeof(big));
         if (PT_Send(g_ctx, peer, MSG_POSITION, big, sizeof(big))
                 == PT_ERR_NO_ROOM) {
@@ -155,12 +160,27 @@ static void on_disconnected(PT_Peer *peer,
     g_running = 0;
 }
 
+/* Count only what PeerTalk took. */
+static void send_position(unsigned long now)
+{
+    PositionMsg pos;
+
+    pos.x = (unsigned short)(g_sent % 320);
+    pos.y = (unsigned short)(g_sent % 200);
+    pos.direction = (unsigned char)(g_sent % 4);
+    pos.action = 0;
+    pos.seq = (unsigned short)(g_sent & 0xFFFF);
+    pos.timestamp_hi = (unsigned short)((now >> 16) & 0xFFFF);
+    pos.timestamp_lo = (unsigned short)(now & 0xFFFF);
+
+    if (PT_Send(g_ctx, g_peer, MSG_POSITION, &pos, sizeof(pos)) == PT_OK) {
+        g_sent++;
+    }
+}
+
 int main(int argc, char **argv)
 {
     const char *name = test_parse_name(argc, argv);
-#if !(defined(PT_PLATFORM_MACTCP) && defined(__m68k__))
-    unsigned long last_send = 0;
-#endif
     unsigned long poll_count = 0;
     int passed;
 
@@ -197,55 +217,9 @@ int main(int argc, char **argv)
             break;
         }
 
-        /* T121: BOTH sides send position at SEND_HZ */
-        /* T128: 68k MacTCP crashes on 12-msg burst (R40). Throttle
-           to 1 send per poll cycle on 68k; keep full rate elsewhere. */
-        if (g_connected && g_peer) {
-#if defined(PT_PLATFORM_MACTCP) && defined(__m68k__)
-            /* 68k MacTCP: 1 send per poll cycle (~60/s at SEND_MS) */
-            if (g_running) {
-                PositionMsg pos;
-                pos.x = (unsigned short)(g_sent % 320);
-                pos.y = (unsigned short)(g_sent % 200);
-                pos.direction = (unsigned char)(g_sent % 4);
-                pos.action = 0;
-                pos.seq = (unsigned short)(g_sent & 0xFFFF);
-                pos.timestamp_hi = (unsigned short)((now >> 16) & 0xFFFF);
-                pos.timestamp_lo = (unsigned short)(now & 0xFFFF);
-
-                /* T153: diagnostic log on first send */
-                if (g_sent == 0) {
-                    TEST_LOG("68k: first PT_Send (R48 stack fix)...");
-                }
-                PT_Send(g_ctx, g_peer, MSG_POSITION,
-                        &pos, sizeof(pos));
-                g_sent++;
-                if (g_sent == 1) {
-                    TEST_LOG("68k: first send OK, g_sent=1");
-                }
-            }
-#else
-            if (now != last_send || g_sent == 0) {
-                unsigned long target = (unsigned long)SEND_HZ;
-                unsigned long i;
-                for (i = 0; i < target / TEST_SECS && g_running; i++) {
-                    PositionMsg pos;
-                    pos.x = (unsigned short)(g_sent % 320);
-                    pos.y = (unsigned short)(g_sent % 200);
-                    pos.direction = (unsigned char)(g_sent % 4);
-                    pos.action = 0;
-                    pos.seq = (unsigned short)(g_sent & 0xFFFF);
-                    pos.timestamp_hi = (unsigned short)((now >> 16) & 0xFFFF);
-                    pos.timestamp_lo = (unsigned short)(now & 0xFFFF);
-
-                    PT_Send(g_ctx, g_peer, MSG_POSITION,
-                            &pos, sizeof(pos));
-                    g_sent++;
-                }
-                last_send = now;
-            }
-#endif
-        }
+        /* T121: BOTH sides send position at SEND_HZ, one a pass: a burst
+           crashes 68k MacTCP (T128, R40). */
+        if (g_connected && g_peer && g_running) send_position(now);
 
         test_sleep_ms(SEND_MS);
     }
