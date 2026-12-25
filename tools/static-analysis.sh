@@ -71,6 +71,8 @@ cppcheck)
     fi ;;
 
 tidy)
+    # examples/chat.c stands for a program of a user: the macros of peertalk.h
+    # must draw no finding in it either.
     echo "== clang-tidy =="
     ct="$(tool clang-tidy)" || { echo "clang-tidy missing" >&2; fail tidy; continue; }
     # bugprone-signed-bitwise / narrowing-conversions fire on every uchar|short
@@ -81,7 +83,7 @@ tidy)
     checks+=',-bugprone-narrowing-conversions,-bugprone-branch-clone,-concurrency-mt-unsafe'
     sysroot=(); [ "$(uname)" = Darwin ] && sysroot=(-isysroot "$(xcrun --show-sdk-path)")
     if "$ct" -checks="$checks" -warnings-as-errors='*' \
-        -header-filter='.*/src/(core|platform)/.*' "${SDK[@]}" \
+        -header-filter='.*/src/(core|platform)/.*' "${SDK[@]}" examples/chat.c \
         -- -std=c89 "${INC[@]}" "${sysroot[@]}" > "$out/clang-tidy.txt" 2>&1; then
         echo "ok"
     else
