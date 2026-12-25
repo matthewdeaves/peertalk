@@ -5321,13 +5321,11 @@ static void test_stamps_after_wrap(void)
     reset_all_peers();
 }
 
-/* PT_Connect's dial is the app's, whatever auto-mesh did before. */
-static void test_app_dial_after_auto_mesh(void)
+/* A discovered peer above this machine, at time 100, whose dials fail. */
+static PT_Peer_Internal *undialled_peer(void)
 {
-    PT_PlatformOps *saved = install_mock_ops();
     PT_Peer_Internal *p;
 
-    printf("[app_dial_after_auto_mesh]\n");
     g_mock_ops.tcp_connect = mock_tcp_connect_fails;
     reset_all_peers();
     reset_recorders();
@@ -5337,6 +5335,17 @@ static void test_app_dial_after_auto_mesh(void)
     g_ctx->local_ip = 0x0A000002UL;
     g_ctx->peer_count = 1;
     g_ctx->current_time = 100;
+    return p;
+}
+
+/* PT_Connect's dial is the app's, whatever auto-mesh did before. */
+static void test_app_dial_after_auto_mesh(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Peer_Internal *p;
+
+    printf("[app_dial_after_auto_mesh]\n");
+    p = undialled_peer();
     g_ctx->auto_mesh = 1;
     g_ctx->mesh_dial_timer = 0;
     pt_mesh_dial_sweep(g_ctx);
@@ -5359,15 +5368,7 @@ static void test_held_dial_is_the_apps(void)
     PT_Peer_Internal *p;
 
     printf("[held_dial_is_the_apps]\n");
-    g_mock_ops.tcp_connect = mock_tcp_connect_fails;
-    reset_all_peers();
-    reset_recorders();
-    p = fresh_peer(PT_PEER_DISCOVERED);
-    p->ip_addr = 0x0A000003UL;
-    p->connect_start = 0;
-    g_ctx->local_ip = 0x0A000002UL;
-    g_ctx->peer_count = 1;
-    g_ctx->current_time = 100;
+    p = undialled_peer();
     p->dial_warned = 100;
     p->dial_held = 1;
     g_ctx->auto_mesh = 1;
