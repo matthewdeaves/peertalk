@@ -4,9 +4,10 @@
  * that does nothing, so MacTCP's share of each operation is not in these
  * figures: only what PeerTalk adds to it.  See CMakeLists.txt here.
  *
- * A "row|" line is a row of the table in docs/details.md, which run.sh
- * writes from them.  A figure with a limit prints "OVER" when it passes it, which run.sh fails
- * on.  The limits are a little above what was measured, to hold it.
+ * A "row|" line is a row of the first table in docs/details.md and a "fig|"
+ * line one of the second; run.sh writes both.  Every figure has a limit
+ * about 1 % above what was measured and prints "OVER" when it passes it,
+ * which run.sh fails on.
  */
 
 #include "pt_internal.h"
@@ -181,23 +182,42 @@ static void say(const char *what, long value)
     Say("\n");
 }
 
-static void row(const char *what, long cycles)
+static void against(long value, long limit)
 {
-    Say("row|");
-    Say(what);
-    Say("|");
-    Number((int)cycles);
+    Say(value > limit ? "OVER " : "limit ");
+    Number((int)limit);
     Say("\n");
 }
 
-/* A time in microseconds of a 7.83 MHz SE (no wait states counted), held. */
-static void held(const char *what, long value, long limit)
+static void table_line(const char *tag, const char *what, long value,
+                       long limit)
+{
+    Say(tag);
+    Say(what);
+    Say("|");
+    Number((int)value);
+    Say("|");
+    against(value, limit);
+}
+
+static void row(const char *what, long cycles, long limit)
+{
+    table_line("row|", what, cycles, limit);
+}
+
+/* A time in cycles, told in microseconds of a 7.83 MHz SE (no wait states
+   counted). */
+static void timed(const char *what, long cycles, long limit)
+{
+    table_line("fig|", what, cycles * 100 / 783, limit);
+}
+
+static void held(const char *what, long bytes, long limit)
 {
     Say(what);
-    Number((int)value);
-    Say(value > limit ? "  OVER " : "  limit ");
-    Number((int)limit);
-    Say("\n");
+    Number((int)bytes);
+    Say("  ");
+    against(bytes, limit);
 }
 
 static long us(long cycles) { return cycles * 100 / 783; }
@@ -326,11 +346,10 @@ static void game(void)
     say("  us a poll with three messages in: ", us(take));
     say("  us an empty poll, three peers: ", us(rest));
     say("  us a poll with keep-alives due: ", us(alive));
-    held("us, a second of a game, four Macs: ", us(second), 40000);
-    held("us, its longest poll: ", us(worst), 4500);
-    held("us, a fast message out, 40 bytes, to one: ", us(cost(NULL, send_fast)),
-         420);
-    held("us, a reliable one out: ", us(cost(NULL, send_reliable)), 780);
+    timed("a second of a game: PeerTalk's share of it", second, 33380);
+    timed("its longest poll", worst, 3430);
+    timed("a fast message out, 40 bytes, to one", cost(NULL, send_fast), 358);
+    timed("a reliable one out", cost(NULL, send_reliable), 666);
 }
 
 /* The calls that change who is there.  Every peer is joined. */
@@ -339,8 +358,8 @@ static void comings_and_goings(long joining)
     long gone;
     int i;
 
-    held("us, the longest join: ", us(joining), 1600);
-    held("us, PT_Disconnect: ", us(once(leave)), 750);
+    timed("the longest join", joining, 1270);
+    timed("`PT_Disconnect`", once(leave), 566);
     g_seconds += 3600;
     for (i = 2; i < g_in->max_peers; i++) {
         g_in->peers[i].last_seen = g_seconds;
@@ -348,10 +367,10 @@ static void comings_and_goings(long joining)
         g_in->peers[i].last_tcp_activity = g_seconds;
     }
     gone = once(poll_once);
-    held("us, the poll that finds a peer gone silent: ", us(gone), 7500);
+    timed("the poll that finds a peer gone silent", gone, 5550);
 }
 
-static void idle(int peers)
+static void idle(int peers, long limit)
 {
     static const char *const name[] = {
         "`PT_Poll` with nothing to do, no peers",
@@ -359,7 +378,7 @@ static void idle(int peers)
         "`PT_Poll` with nothing to do"
     };
 
-    row(name[peers > 1 ? 2 : peers], cost(NULL, poll_once));
+    row(name[peers > 1 ? 2 : peers], cost(NULL, poll_once), limit);
 }
 
 void Sim_Main(int which, int steps)
@@ -380,9 +399,9 @@ void Sim_Main(int which, int steps)
     PT_OnMessage(g_ctx, 2, on_message, NULL);
     PT_StartDiscovery(g_ctx);
     PT_Poll(g_ctx);                     /* announces: g_notice */
-    idle(0);
+    idle(0, 952);
     join(0);
-    idle(1);
+    idle(1, 1079);
     for (i = 1; i < GAMERS; i++) join(i);
     game();
     for (i = GAMERS; i < PEERS; i++) {
@@ -391,33 +410,33 @@ void Sim_Main(int which, int steps)
         taken = Ask(3, 0) - taken;
         if (taken > joining) joining = taken;
     }
-    idle(PEERS);
+    idle(PEERS, 1970);
     row("`PT_Poll` that sends eight keep-alives (every 2 s when idle)",
-        cost(next_interval, poll_once));
+        cost(next_interval, poll_once), 47040);
     /* g_frame: the last of those sent */
-    row("`PT_Poll` with one keep-alive in", cost(a_frame_arrives, poll_once));
-    row("`PT_Send`, fast, 32 bytes", cost(NULL, send_fast));
-    row("`PT_Send`, reliable, 32 bytes", cost(NULL, send_reliable));
+    row("`PT_Poll` with one keep-alive in", cost(a_frame_arrives, poll_once), 4190);
+    row("`PT_Send`, fast, 32 bytes", cost(NULL, send_fast), 2805);
+    row("`PT_Send`, reliable, 32 bytes", cost(NULL, send_reliable), 5220);
     row("`PT_Broadcast`, fast, 32 bytes to eight",
-        cost(NULL, broadcast_fast));
+        cost(NULL, broadcast_fast), 23380);
     send_fast();
     row("a fast message in, 32 bytes, to the end of its callback",
-        cost(NULL, receive_fast));
+        cost(NULL, receive_fast), 2145);
     send_reliable();
     row("`PT_Poll` with one reliable message of 32 bytes in",
-        cost(a_frame_arrives, poll_once));
+        cost(a_frame_arrives, poll_once), 4465);
     say("peers connected: ", g_in->peer_count);
     say("bytes heard: ", g_heard);
     say("datagram bytes for 32: ", (long)g_datagram_len);
     say("stream bytes for 32: ", (long)g_frame_len);
     batch(BATCH);
     row("`PT_Poll` with twenty reliable messages of 8 bytes in one read",
-        cost(a_frame_arrives, poll_once));
-    held("bytes of a peer's records: ", (long)sizeof(PT_Peer_Internal), 208);
+        cost(a_frame_arrives, poll_once), 16640);
+    held("bytes of a peer's records: ", (long)sizeof(PT_Peer_Internal), 190);
     say("bytes of the context: ", (long)sizeof(PT_Context_Internal));
     held("bytes of the peers' block, eight links: ",
          (long)(g_used - sizeof(PT_Context_Internal)), 122000);
     comings_and_goings(joining);
-    held("us, PT_Shutdown: ", us(once(shut_down)), 2400);
+    timed("`PT_Shutdown`", once(shut_down), 1722);
     Ask(0, 0);
 }

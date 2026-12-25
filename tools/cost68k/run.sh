@@ -1,6 +1,6 @@
 #!/bin/sh
 # The figures of PeerTalk's own code on a 68000 (cost.c) and the size of that
-# code, and writes the table of them in docs/details.md. Fails when one is
+# code, and writes the two tables of them in docs/details.md. Fails when one is
 # over its limit. MacTCP's share is in none of them.
 #   CLOG_DIR=... SIM68K_DIR=<gamekit>/tools/sim68k tools/cost68k/run.sh
 # BUILD_IMAGE: Retro68. TEXT_LIMIT: bytes of the core's code (16750).
@@ -34,19 +34,25 @@ report=$(docker run --rm --network none --cpus 2 --cpu-shares 64 --user "$(id -u
         echo "cost68k: ok"') || { printf '%s\n' "${report-}"; exit 1; }
 printf '%s\n' "$report"
 
-# the rows, in cycles and in ms at 7.83 MHz, into the table
+# the rows, in cycles and in ms at 7.83 MHz, into the first table and the
+# figures, in ms, into the second
 new=$(printf '%s\n' "$report" | awk -F'|' '
+    function ms(us) {
+        return sprintf(us < 1000 ? "%.2f" : "%.1f", us / 1000)
+    }
     FNR == NR && $1 == "row" {
-        c = $3; t = sprintf("%d", c)
+        t = sprintf("%d", $3)
         while (t ~ /[0-9]{4}/) sub(/[0-9]{3}(,|$)/, ",&", t)
-        ms = c / 7830
-        rows = rows sprintf("| %s | %s | %s |\n", $2, t,
-                            sprintf(ms < 1 ? "%.2f" : "%.1f", ms))
-        next
+        rows = rows sprintf("| %s | %s | %s |\n", $2, t, ms($3 / 7.83))
+    }
+    FNR == NR && $1 == "fig" {
+        figs = figs sprintf("| %s | %s |\n", $2, ms($3))
     }
     FNR == NR { next }
     old && /^\|/ { next }
     { old = 0; print }
     /^\|---\|---:\|---:\|$/ { printf "%s", rows; old = 1 }
+    /^\|---\|---:\|$/ && prev ~ /four Macs/ { printf "%s", figs; old = 1 }
+    { prev = $0 }
 ' - "$tree/docs/details.md")
 printf '%s\n' "$new" >"$tree/docs/details.md"
