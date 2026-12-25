@@ -5554,6 +5554,8 @@ static void test_spare_records(void)
           g_errors == 1 && g_last_error == PT_ERR_NO_ROOM,
           "a caller with no link to give it is told of");
     CHECK(!p[2].in_use && g_ctx->peer_count == 2, "and not kept");
+    incoming_from(ip_from_bytes(10, 0, 3, 10), &call);
+    CHECK(g_errors == 1, "told once, not at every call");
 
     /* the record past the table has idle buffers */
     memcpy(&p[2], &was[2], sizeof(p[2]));
@@ -5591,6 +5593,7 @@ static void test_reused_slot_starts_clean(void)
     p->txq_head = p->txq_len = 5;
     p->tx_failed = 1;
     p->delay = 7;
+    p->last_fast = 7;
     p->in_use = 0;
 
     q = pt_alloc_peer(g_ctx);
@@ -5606,6 +5609,7 @@ static void test_reused_slot_starts_clean(void)
     CHECK((q->tcp_recv_len | q->reassembly_total | q->reassembly_received |
            q->txq_head | q->txq_len) == 0 &&
           (q->reassembly_type | q->tx_failed | q->delay) == 0, "no bytes");
+    CHECK(q->last_fast == 0, "no fast message yet");
     CHECK(q->tcp_recv_buf == was.tcp_recv_buf && q->txq == was.txq,
           "its buffers kept");
     reset_all_peers();
