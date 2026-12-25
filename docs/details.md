@@ -73,10 +73,11 @@ quarter more. Times are at 7.83 MHz.
 | `PT_Poll` with nothing to do, no peers | 852 | 0.11 |
 | `PT_Poll` with nothing to do, one peer | 1,212 | 0.15 |
 | `PT_Poll` with nothing to do | 3,424 | 0.44 |
-| `PT_Poll` that sends eight keep-alives (every 2 s when idle) | 49,102 | 6.3 |
+| `PT_Poll` that sends eight keep-alives (every 2 s when idle) | 51,606 | 6.6 |
+| `PT_Poll` with one keep-alive in | 5,360 | 0.68 |
 | `PT_Send`, fast, 32 bytes | 2,784 | 0.36 |
-| `PT_Send`, reliable, 32 bytes | 5,328 | 0.68 |
-| `PT_Broadcast`, fast, 32 bytes to eight | 23,056 | 2.9 |
+| `PT_Send`, reliable, 32 bytes | 5,638 | 0.72 |
+| `PT_Broadcast`, fast, 32 bytes to eight | 23,058 | 2.9 |
 | a fast message in, 32 bytes, to the end of its callback | 2,098 | 0.27 |
 | `PT_Poll` with one reliable message of 32 bytes in | 5,686 | 0.73 |
 
@@ -95,9 +96,15 @@ older peer skips them), every 2 s on a
 link with nothing else to send, and every 5 s while fast messages go to a
 2.0 peer: seven links of a game that sends fast messages all the time cost 1.4
 keep-alives a second each way, not 3.5. Each machine also sends one
-announcement every 2 s. A game whose machines need not all be linked (each
-talks only to a host) saves the idle links' share: leave `PT_EnableAutoMesh`
-off and call `PT_Connect` for the peers it wants.
+announcement every 2 s.
+
+On a 68000 an idle link costs PeerTalk about 1 ms every 2 s (the two rows
+above), so seven of them take under 4 ms of each second. MacTCP's share is far
+larger and has been measured for UDP only, on a real SE (10 ms to send a
+datagram, 15 ms to receive one): if TCP costs the same, seven idle links take
+about 90 ms of each second. A game whose machines need not all be linked (each
+talks only to a host) saves most of that: every machine leaves
+`PT_EnableAutoMesh` off, and each calls `PT_Connect` for the host alone.
 
 A game of four Macs, each sending every other one a 40-byte fast message ten
 times a second and polling every tick, costs about 37 ms of each second in

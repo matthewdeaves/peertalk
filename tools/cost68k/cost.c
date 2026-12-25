@@ -381,6 +381,8 @@ void Sim_Main(int which, int steps)
     idle(PEERS);
     row("`PT_Poll` that sends eight keep-alives (every 2 s when idle)",
         cost(next_interval, poll_once));
+    /* g_frame: the last of those sent */
+    row("`PT_Poll` with one keep-alive in", cost(a_frame_arrives, poll_once));
     row("`PT_Send`, fast, 32 bytes", cost(NULL, send_fast));
     row("`PT_Send`, reliable, 32 bytes", cost(NULL, send_reliable));
     row("`PT_Broadcast`, fast, 32 bytes to eight",
