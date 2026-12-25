@@ -34,6 +34,7 @@ enum { ANNOUNCE, DATAGRAM, CALL, BYTES, HANG_UP, ANSWER, WAIT, APP, OPS };
 
 static int g_calls[STRANGERS];
 static unsigned long g_read;        /* so that callbacks read what they get */
+static unsigned long g_fast;        /* made-up datagrams delivered */
 
 int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size);
 
@@ -58,6 +59,8 @@ static void on_message(PT_Peer *peer, unsigned char type, const void *data,
     (void)type;
     (void)user;
     for (i = 0; i < len; i++) g_read += p[i];
+    /* datagram() counts its payload up; a frame's is random */
+    if (len > 3 && p[0] == 0 && p[1] == 1 && p[2] == 2 && p[3] == 3) g_fast++;
 }
 
 static void on_peer(PT_Peer *peer, void *user)
@@ -218,10 +221,10 @@ static size_t datagram(unsigned char *d)
     size_t len = sim_rand(40);
     size_t i;
 
-    d[0] = (unsigned char)sim_rand(3);
-    d[1] = (unsigned char)(sim_rand(8) ? 0 : sim_rand(256));
-    d[2] = (unsigned char)(len >> 8);
-    d[3] = (unsigned char)len;
+    /* [length, two bytes][type][payload] */
+    d[0] = (unsigned char)(sim_rand(8) ? 0 : sim_rand(3));
+    d[1] = (unsigned char)(sim_rand(8) ? len : sim_rand(256));
+    d[2] = (unsigned char)sim_rand(8);
     for (i = 0; i < len; i++) d[PT_UDP_HEADER_SIZE + i] = (unsigned char)i;
     return PT_UDP_HEADER_SIZE + len;
 }
@@ -349,6 +352,8 @@ int main(int argc, char **argv)
         if (keep && !write_case(keep)) return 1;
         LLVMFuzzerTestOneInput(g_case, g_case_len);
     }
+    printf("fuzz: %lu made-up datagrams delivered\n", g_fast);
+    if (cases >= 1000 && g_fast < cases / 20) broken("the datagrams are not of the wire form");
     printf("fuzz: %d kept cases and %lu made up from seed %lu, %lu bytes "
            "read by callbacks\n", files, cases, seed, g_read);
     return 0;
