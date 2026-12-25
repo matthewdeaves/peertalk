@@ -373,6 +373,10 @@ void PT_OnMessage(PT_Context *ctx, unsigned char type,
                          build with a larger limit is reported at most once a
                          minute); or no room for another peer or caller (peer
                          NULL, at most once a minute)
+     PT_ERR_INIT         "No system heap: quitting may wait for the network"
+                         (MacTCP only, peer NULL, once, at the first PT_Poll).
+                         PeerTalk works; PT_Shutdown may not return until the
+                         user restarts, so warn them if that matters
    Every dial you make with PT_Connect is reported; auto-mesh's are limited as
    above. Failed sends are not reported here: PT_Send returns them. */
 void PT_OnError(PT_Context *ctx, PT_ErrorCallback cb,

@@ -1,5 +1,10 @@
 #include "mac_types.h"
 #include "fake.h"
+#include <Events.h>
+#include <Files.h>
+#include <Memory.h>
+#include <Notification.h>
+#include <Sound.h>
 #include <Traps.h>
 
 #include <stdlib.h>
@@ -15,6 +20,8 @@ int           fake_fail_udp = 0;
 int           fake_dial_error = 0;
 long          fake_sys_allocated = 0;
 int           fake_no_sys_heap = 0;
+long          fake_sys_free = 1L << 30;
+int           fake_flushed, fake_notices, fake_notice_up;
 int           fake_fail_init = 0;
 int           fake_bad_request = 0;
 unsigned long fake_local_ip = 0x0A000002UL;
@@ -56,7 +63,7 @@ static struct { char *p; long n; } s_sys[NSYS];
 Ptr NewPtrSysClear(Size n)
 {
     int i;
-    if (fake_no_sys_heap) return NULL;
+    if (fake_no_sys_heap || n > FreeMemSys()) return NULL;
     for (i = 0; i < NSYS && s_sys[i].p; i++) {}
     if (i == NSYS) return NULL;
     s_sys[i].p = (char *)calloc(1, (size_t)n);
@@ -77,6 +84,50 @@ int fake_in_sys_heap(const void *p, size_t n)
 }
 
 void SystemTask(void) {}
+
+unsigned char GetNextEvent(short mask, EventRecord *event)
+{
+    (void)mask;
+    (void)event;
+    (void)TickCount();          /* time passes while events are asked for */
+    return 0;
+}
+
+long FreeMemSys(void) { return fake_sys_free - fake_sys_allocated; }
+
+/* two volumes */
+OSErr PBHGetVInfoSync(HParamBlockRec *pb)
+{
+    if (pb->volumeParam.ioVolIndex > 2) return -35;    /* nsvErr */
+    pb->volumeParam.ioVRefNum = (short)-pb->volumeParam.ioVolIndex;
+    return noErr;
+}
+
+OSErr FlushVol(const unsigned char *name, short vRefNum)
+{
+    (void)name;
+    if (vRefNum < 0) fake_flushed |= 1 << -vRefNum;
+    return noErr;
+}
+
+void SysBeep(short duration) { (void)duration; }
+
+OSErr NMInstall(NMRec *rec)
+{
+    /* a notice the Mac could not show does not count */
+    if (rec->qType == nmType &&
+        rec->nmStr[0] == strlen((const char *)rec->nmStr + 1))
+        fake_notices++;
+    fake_notice_up = 1;
+    return noErr;
+}
+
+OSErr NMRemove(NMRec *rec)
+{
+    (void)rec;
+    fake_notice_up = 0;
+    return noErr;
+}
 
 static void (*s_round_hook)(void);
 

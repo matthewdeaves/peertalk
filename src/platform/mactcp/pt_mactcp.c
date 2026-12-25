@@ -16,6 +16,9 @@
 #include <Devices.h>
 #include <Memory.h>
 #include <Events.h>
+#include <Files.h>
+#include <Notification.h>
+#include <Sound.h>
 
 /* ------------------------------------------------------------------ */
 /* Constants                                                           */
@@ -43,9 +46,12 @@
 #define CLOSING_DRAIN_MAX   8       /* receives per closing step */
 
 #define UDP_TX_BLOCKS       4       /* UDPWrites in flight; [0] broadcast only */
-/* Longest wait at quit for writes: short when what a stuck one touches can be
-   left behind, long when it cannot. */
+/* The wait at quit for a write or a release, when the memory it touches can
+   be left behind; and how long before the user is told, when it cannot. */
 #define UDP_QUIT_TICKS      180
+#define UDP_NOTICE_TICKS    600
+/* System heap left to others when the receive buffer goes there too. */
+#define SYS_HEAP_SPARE      8192L
 #define RETRY_TICKS         60      /* between attempts to create a stream */
 
 /* Tests define this to run code where an ASR could interrupt the poll. */
@@ -95,6 +101,7 @@ typedef struct {
     unsigned short port;
     unsigned char restart;      /* to be released (if open) and created */
     unsigned char listening;    /* keep a read outstanding */
+    unsigned char survives;     /* its memory is in the system heap */
     unsigned long retry_at;     /* after a failed create */
     int         reading;        /* its reads are outstanding */
 } UDPStreamSlot;
@@ -108,20 +115,27 @@ typedef struct {
     unsigned char busy;
 } UDPTxBlock;
 
-/* All the memory the driver reads or writes for UDP.  A UDPWrite cannot be
-   aborted and its stream cannot be released while one is pending, so this
-   goes in the system heap, where it can be left if need be when we quit. */
+/* The memory the driver reads or writes for UDP.  A UDPWrite cannot be
+   aborted and its stream cannot be released while one is pending, so a stream
+   with a write stuck can only be left open at quit, and its memory with it, in
+   the system heap.  Every write therefore goes out on the discovery stream:
+   that one needs about 10 KB there, which a System 6 Mac has, and the message
+   stream only reads, so it can always be released. */
 typedef struct {
     UDPTxBlock  tx[UDP_TX_BLOCKS];
-    UDPiopb     read_pb[2][UDP_READS];
-    UDPiopb     release_pb;     /* for the release at quit */
-    char        discovery_rcv[UDP_BUF_SIZE];
-    char        message_rcv[UDP_MSG_BUF_SIZE];
-} UDPMemory;
+    UDPiopb     release_pb[2];  /* for the releases at quit */
+    UDPiopb     read_pb[UDP_READS];
+    char        rcv[UDP_BUF_SIZE];
+} UDPOutMemory;
 
-/* the platform layer keeps this much back for it */
+typedef struct {
+    UDPiopb     read_pb[UDP_READS];
+    char        rcv[UDP_MSG_BUF_SIZE];
+} UDPInMemory;
+
+/* the platform layer keeps this much back for them */
 typedef char udp_memory_fits_budget[
-    sizeof(UDPMemory) <= PT_MACTCP_UDP_BYTES ? 1 : -1];
+    sizeof(UDPOutMemory) + sizeof(UDPInMemory) <= PT_MACTCP_UDP_BYTES ? 1 : -1];
 
 /* ------------------------------------------------------------------ */
 /* Platform state                                                      */
@@ -136,8 +150,11 @@ typedef struct {
     char pool_short;                /* a stream is missing */
     OSErr         create_err;       /* why the last create failed */
 
-    UDPMemory *udp_mem;
-    int        udp_mem_survives;    /* it is in the system heap */
+    UDPOutMemory *udp_out;
+    UDPInMemory  *udp_in;
+    NMRec         notice;           /* "cannot quit yet" */
+    unsigned char notice_up;
+    unsigned char warn_quit;        /* tell the program, at its first poll */
     UDPStreamSlot discovery_udp;
     UDPStreamSlot message_udp;
 
@@ -404,7 +421,7 @@ static int udp_writing(const UDPStreamSlot *us)
 
     /* mull-ignore-next: cxx_lt_to_le, one past is the sanitizers' */
     for (i = 0; i < UDP_TX_BLOCKS; i++) {
-        const UDPTxBlock *tx = &g_mactcp.udp_mem->tx[i];
+        const UDPTxBlock *tx = &g_mactcp.udp_out->tx[i];
         if (tx->busy && tx->pb.udpStream == us->stream &&
             tx->pb.ioResult == inProgress) return 1;
     }
@@ -424,29 +441,6 @@ static void udp_release(UDPStreamSlot *us)
     us->stream = 0;
     us->reading = 0;
     us->released = 1;
-}
-
-/* The release at quit, for memory that survives us: a driver that stopped
-   sending may not answer this either, so it gets the same wait.  1 if the
-   stream is gone. */
-static int udp_release_in_time(UDPStreamSlot *us)
-{
-    UDPiopb *pb = &g_mactcp.udp_mem->release_pb;
-    unsigned long start = TickCount();
-
-    memset(pb, 0, sizeof(*pb));
-    pb->ioCRefNum = g_mactcp.driver_ref;
-    pb->udpStream = us->stream;
-    pb->csCode = UDPRelease;
-    PBControlAsync((ParmBlkPtr)pb);
-    while (pb->ioResult == inProgress &&
-           TickCount() - start < UDP_QUIT_TICKS) {
-        /* mull-ignore-next: cxx_remove_void_call, yields to the Mac */
-        SystemTask();
-    }
-    if (pb->ioResult == inProgress) return 0;
-    us->stream = 0;
-    return 1;
 }
 
 /* Carry a restart as far as it can go without waiting. */
@@ -504,74 +498,159 @@ static int open_tcp_pool(const PT_Context_Internal *ctx, int *wanted)
     return i;
 }
 
+/* A block the driver will use, in the system heap if asked and it fits. */
+static void *udp_block(size_t n, int in_sys, unsigned char *survives)
+{
+    Ptr p = in_sys ? NewPtrSysClear((Size)n) : NULL;
+
+    *survives = p != NULL;
+    return p ? p : NewPtrClear((Size)n);
+}
+
+/* What the writes touch must survive us; the receive buffer for messages does
+   so too where the system heap has room to spare. */
 static int alloc_udp_memory(void)
 {
-    g_mactcp.udp_mem = (UDPMemory *)NewPtrSysClear(sizeof(UDPMemory));
-    g_mactcp.udp_mem_survives = g_mactcp.udp_mem != NULL;
-    if (!g_mactcp.udp_mem) {
-        CLOG_WARN("No system heap; quitting waits for UDP writes");
-        g_mactcp.udp_mem = (UDPMemory *)NewPtrClear(sizeof(UDPMemory));
+    UDPStreamSlot *out = &g_mactcp.discovery_udp;
+    int spare;
+
+    g_mactcp.udp_out = (UDPOutMemory *)udp_block(sizeof(UDPOutMemory), 1,
+                                                 &out->survives);
+    if (!g_mactcp.udp_out) return 0;
+    if (!out->survives) {
+        CLOG_WARN("No system heap; quitting may wait for the network");
+        g_mactcp.warn_quit = 1;
     }
-    return g_mactcp.udp_mem != NULL;
+    spare = out->survives &&
+            FreeMemSys() >= (long)sizeof(UDPInMemory) + SYS_HEAP_SPARE;
+    g_mactcp.udp_in = (UDPInMemory *)udp_block(
+        sizeof(UDPInMemory), spare, &g_mactcp.message_udp.survives);
+    return g_mactcp.udp_in != NULL;
 }
 
 /* One UDP stream: 1 if it opened. */
 static int open_udp(UDPStreamSlot *us, int which, unsigned short port)
 {
-    us->buffer = which ? g_mactcp.udp_mem->message_rcv
-                       : g_mactcp.udp_mem->discovery_rcv;
+    us->buffer = which ? g_mactcp.udp_in->rcv : g_mactcp.udp_out->rcv;
     us->buffer_len = which ? UDP_MSG_BUF_SIZE : UDP_BUF_SIZE;
-    us->read_pb = g_mactcp.udp_mem->read_pb[which];
+    us->read_pb = which ? g_mactcp.udp_in->read_pb : g_mactcp.udp_out->read_pb;
     us->port = port;
     us->stream = create_udp_stream(g_mactcp.driver_ref, us->buffer,
                                    us->buffer_len, port);
     return us->stream != 0;
 }
 
-/* Wait, yielding, for every write to finish.  "Before UDPRelease is called,
-   you must make sure that all pending UDPWrite commands have been completed.
-   There is no way to abort a UDPWrite command in progress" (MacTCP
-   Programmer's Guide).  So memory that goes away with us is waited on for as
-   long as it takes; only system heap memory can be walked away from. */
-static void wait_for_writes(void)
+/* Everything on every mounted volume to disk. */
+static void flush_volumes(void)
 {
-    unsigned long start = TickCount();
+    HParamBlockRec pb;
+    short i;
 
-    while ((udp_writing(&g_mactcp.discovery_udp) ||
-            udp_writing(&g_mactcp.message_udp)) &&
-           (TickCount() - start < UDP_QUIT_TICKS ||
-            !g_mactcp.udp_mem_survives)) {
-        /* mull-ignore-next: cxx_remove_void_call, yields to the Mac */
-        SystemTask();
+    /* mull-ignore-next: cxx_lt_to_le, a bound no Mac reaches */
+    for (i = 1; i < 32; i++) {
+        memset(&pb, 0, sizeof(pb));
+        pb.volumeParam.ioVolIndex = i;
+        if (PBHGetVInfoSync(&pb) != noErr) return;
+        FlushVol(NULL, pb.volumeParam.ioVRefNum);
     }
 }
 
-/* Release both UDP streams.  With memory in the system heap, one whose write
-   or release is stuck stays open, and so does the memory: its port is then
-   taken until restart.  Without it, quitting waits for the driver. */
+/* Waiting on the driver for memory that goes when we do: there is no safe way
+   out.  Make switching off harmless, and say so. */
+static void tell_user(void)
+{
+    static unsigned char text[] =
+        "?The network has not finished and this program cannot quit safely. "
+        "Save other work, then restart the Mac.";
+
+    CLOG_ERR("The network driver is stuck; restart the Mac");
+    flush_volumes();
+    text[0] = (unsigned char)(sizeof(text) - 2);
+    g_mactcp.notice.qType = nmType;
+    g_mactcp.notice.nmSound = (Handle)-1L;      /* the Mac's own beep */
+    g_mactcp.notice.nmStr = (StringPtr)text;
+    NMInstall(&g_mactcp.notice);
+    g_mactcp.notice_up = 1;
+}
+
+/* One turn of a wait at quit, begun at the tick given. */
+static void quit_wait(unsigned long start)
+{
+    EventRecord ev;
+
+    if (!g_mactcp.notice_up && TickCount() - start >= UDP_NOTICE_TICKS)
+        tell_user();
+    /* mull-ignore-next: cxx_remove_void_call, yields to the Mac */
+    SystemTask();
+    /* takes no event; the notice shows, and MultiFinder runs the others */
+    if (g_mactcp.notice_up) (void)GetNextEvent(0, &ev);
+}
+
+/* Wait for every write to finish.  "Before UDPRelease is called, you must
+   make sure that all pending UDPWrite commands have been completed.  There is
+   no way to abort a UDPWrite command in progress" (MacTCP Programmer's
+   Guide).  So memory that goes away with us is waited on for as long as it
+   takes; only system heap memory can be walked away from. */
+static void wait_for_writes(void)
+{
+    UDPStreamSlot *us = &g_mactcp.discovery_udp;
+    unsigned long start = TickCount();
+
+    while (udp_writing(us) &&
+           (TickCount() - start < UDP_QUIT_TICKS || !us->survives))
+        quit_wait(start);
+}
+
+/* The release at quit, with the same rule: a driver that stopped sending may
+   not answer this either.  1 if the stream is gone. */
+static int udp_release_at_quit(UDPStreamSlot *us, UDPiopb *pb)
+{
+    unsigned long start = TickCount();
+
+    memset(pb, 0, sizeof(*pb));
+    pb->ioCRefNum = g_mactcp.driver_ref;
+    pb->udpStream = us->stream;
+    pb->csCode = UDPRelease;
+    PBControlAsync((ParmBlkPtr)pb);
+    while (pb->ioResult == inProgress) {
+        if (us->survives && TickCount() - start >= UDP_QUIT_TICKS) return 0;
+        quit_wait(start);
+    }
+    us->stream = 0;
+    return 1;
+}
+
+/* Release both UDP streams.  One whose write or release is stuck stays open if
+   its memory is in the system heap, and its port is then taken until restart;
+   otherwise quitting waits for the driver. */
 static void close_udp(void)
 {
     UDPStreamSlot *both[2];
-    int i, left = 0;
+    int i;
 
-    if (!g_mactcp.udp_mem) return;
-    both[0] = &g_mactcp.discovery_udp;
-    both[1] = &g_mactcp.message_udp;
+    if (!g_mactcp.udp_out) return;
+    /* the reader first: nothing is ever written on it */
+    both[0] = &g_mactcp.message_udp;
+    both[1] = &g_mactcp.discovery_udp;
     wait_for_writes();
     for (i = 0; i < 2; i++) {
         if (!both[i]->stream) continue;
-        if (g_mactcp.udp_mem_survives && udp_writing(both[i])) {
+        if (udp_writing(both[i])) {
             CLOG_WARN("UDPWrite stuck; port %u left open", both[i]->port);
-            left = 1;
-        } else if (!g_mactcp.udp_mem_survives) {
-            udp_release(both[i]);
-        } else if (!udp_release_in_time(both[i])) {
+        } else if (!udp_release_at_quit(both[i],
+                                        &g_mactcp.udp_out->release_pb[i])) {
             CLOG_WARN("UDPRelease stuck; port %u left open", both[i]->port);
-            left = 1;
         }
     }
-    if (!left) DisposePtr((Ptr)g_mactcp.udp_mem);
-    g_mactcp.udp_mem = NULL;
+    if (g_mactcp.notice_up) NMRemove(&g_mactcp.notice);
+    g_mactcp.notice_up = 0;
+    if (!both[0]->stream && g_mactcp.udp_in)
+        DisposePtr((Ptr)g_mactcp.udp_in);
+    /* the release blocks are in here: only when nothing is left */
+    if (!both[0]->stream && !both[1]->stream)
+        DisposePtr((Ptr)g_mactcp.udp_out);
+    g_mactcp.udp_out = NULL;
+    g_mactcp.udp_in = NULL;
 }
 
 /* Release the TCP streams (an implicit abort) and their buffers. */
@@ -762,10 +841,10 @@ static void mactcp_shutdown(PT_Context_Internal *ctx)
 
 /* Queue a datagram without waiting.  With every block still in flight it is
    dropped: UDP traffic is allowed to be lost. */
-static PT_Status udp_write_async(const UDPStreamSlot *us, ip_addr host,
-                                 unsigned short port,
+static PT_Status udp_write_async(ip_addr host, unsigned short port,
                                  const void *data, size_t len, int first)
 {
+    const UDPStreamSlot *us = &g_mactcp.discovery_udp;  /* see UDPOutMemory */
     UDPTxBlock *tx = NULL;
     int i;
 
@@ -773,9 +852,9 @@ static PT_Status udp_write_async(const UDPStreamSlot *us, ip_addr host,
     if (!us->stream || us->restart || len > sizeof(tx->data))
         return PT_ERR_SEND_FAILED;
     for (i = first; i < UDP_TX_BLOCKS; i++) {
-        if (!g_mactcp.udp_mem->tx[i].busy ||
-            g_mactcp.udp_mem->tx[i].pb.ioResult != inProgress) {
-            tx = &g_mactcp.udp_mem->tx[i];
+        if (!g_mactcp.udp_out->tx[i].busy ||
+            g_mactcp.udp_out->tx[i].pb.ioResult != inProgress) {
+            tx = &g_mactcp.udp_out->tx[i];
             break;
         }
     }
@@ -808,14 +887,9 @@ static PT_Status mactcp_udp_broadcast(PT_Context_Internal *ctx,
                                       unsigned short port,
                                       const void *data, size_t len)
 {
-    const UDPStreamSlot *us;
-
     (void)ctx;
 
-    us = (port == PT_DISCOVERY_PORT) ?
-         &g_mactcp.discovery_udp : &g_mactcp.message_udp;
-
-    return udp_write_async(us, 0xFFFFFFFF, port, data, len, 0);
+    return udp_write_async(0xFFFFFFFF, port, data, len, 0);
 }
 
 static PT_Status mactcp_udp_send(PT_Context_Internal *ctx,
@@ -825,8 +899,7 @@ static PT_Status mactcp_udp_send(PT_Context_Internal *ctx,
 {
     (void)ctx;
 
-    return udp_write_async(&g_mactcp.message_udp, peer->ip_addr, port,
-                           data, len, 1);
+    return udp_write_async(peer->ip_addr, port, data, len, 1);
 }
 
 static PT_Status mactcp_udp_listen(PT_Context_Internal *ctx,
@@ -1353,6 +1426,11 @@ __attribute__((noinline))
 static void begin_round(PT_Context_Internal *ctx)
 {
     /* (asked here: a call is dear on a 68000) */
+    if (g_mactcp.warn_quit) {
+        g_mactcp.warn_quit = 0;
+        pt_fire_error(ctx, NULL, PT_ERR_INIT,
+                      "No system heap: quitting may wait for the network");
+    }
     if (g_mactcp.discovery_udp.restart) {
         udp_step(ctx, &g_mactcp.discovery_udp);
     }

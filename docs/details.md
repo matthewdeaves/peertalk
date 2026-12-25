@@ -23,11 +23,30 @@ With under about 300 KB free it also lowers the number of links. A program
 that never needs the eighth may configure with `-DPT_MAC_MAX_PEERS=7`. The stack
 takes some memory of its own on top (Open Transport per endpoint).
 
-On MacTCP the UDP buffers are in the system heap. If the app quits while
-the driver still holds a UDP write (a few seconds are allowed for it), that
-stream and up to 24 KB are left behind until restart, not freed under it.
-Should the system heap be full they come from the application heap, and
-quitting then waits for the write however long it takes.
+### Quitting on MacTCP
+
+A UDPWrite cannot be aborted, and MacTCP may never finish one: it happened on
+an emulated SE with System 6, with no network behind it. What the driver may
+still write to must not be freed, so PeerTalk tries to put it where it can be
+left behind, in the system heap. Every write goes out on the discovery stream,
+so only that stream's memory has to fit:
+
+| Block | Bytes (68000) | System heap |
+|---|---|---|
+| Writes, releases, discovery receive | 10012 | if it fits |
+| Message receive | 9120 | if it fits with 8192 to spare |
+
+An SE with System 6 and 4 MB has about 20,000 bytes free there, not all in one
+piece, and the heap does not grow. The first block fits it and the second goes
+in the application heap. When a write is stuck at quit, PeerTalk waits 3 s,
+leaves the discovery stream open (its port is taken until restart) and quits.
+
+If even the first block does not fit, there is no safe way out while a write is
+pending, and `PT_Shutdown` waits for as long as MacTCP takes. The program hears
+of this beforehand: `PT_OnError` gives `PT_ERR_INIT`, "No system heap: quitting
+may wait for the network", at the first `PT_Poll`. After 10 s of waiting at
+quit, PeerTalk writes the volumes' buffers to disk and posts a Notification
+Manager alert asking the user to restart the Mac.
 
 ## Message rate on a slow Mac
 

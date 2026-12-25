@@ -2617,6 +2617,7 @@ static void t_udp_quit_stalled(void)
     CHECK(fake_udp_misuse == 0, "no UDPRelease with a write pending");
     CHECK(fake_sys_allocated > 0 && fake_open_handles() >= 1,
           "the busy streams and their memory are left");
+    CHECK(fake_udp_left_unsafe() == 0, "nothing the driver holds is ours");
     CHECK(fake_allocated == 0, "nothing left in our own heap");
 }
 
@@ -2633,6 +2634,7 @@ static void t_udp_quit_no_answer(void)
           "each of the two releases is waited for, and no longer");
     CHECK(fake_udp_misuse == 0, "no UDPRelease with a write pending");
     CHECK(fake_sys_allocated > 0, "their memory is left");
+    CHECK(fake_udp_left_unsafe() == 0, "nothing the driver holds is ours");
     CHECK(fake_allocated == 0, "nothing left in our own heap");
 }
 
@@ -2686,17 +2688,92 @@ static void t_recreate_fails(void)
     CHECK(g_conn == 1, "and incoming calls are taken");
 }
 
-/* Without a system heap block the quit waits for the write instead. */
+/* What an emulated SE with System 6 has free in its system heap: the writes'
+   memory fits, the receive buffer for messages stays with us, and a write
+   that never ends does not hold the quit. */
+static void t_udp_tight_sys_heap(void)
+{
+    unsigned long before;
+    fake_sys_free = 20310;
+    start();
+    accept_one(PEER_IP);
+    CHECK(fake_sys_allocated > 0 && fake_sys_allocated < 12 * 1024,
+          "about 10 KB of the system heap");
+    CHECK(g_errs == 0, "nothing to warn of");
+    fake_udp_stall(1);
+    PT_Send(ctx, g_peer, MSG_F, "x", 1);
+    before = fake_ticks;
+    PT_Shutdown(ctx);
+    CHECK(fake_ticks - before <= 4 * 60, "quit is not held long");
+    CHECK(fake_udp_misuse == 0 && fake_udp_left_unsafe() == 0,
+          "nothing the driver holds is ours");
+    CHECK(fake_open_handles() == 1 && fake_allocated == 0,
+          "only the writing stream is left");
+    CHECK(fake_notices == 0, "no notice");
+}
+
+/* The same heap, and a release of the message stream not answered: its
+   buffer is ours, so this one is waited for, and the user told. */
+static void t_udp_release_ours_waits(void)
+{
+    unsigned long before;
+    fake_sys_free = 20310;
+    start();
+    fake_udp_hang_release_for(60 * 60);
+    before = fake_ticks;
+    PT_Shutdown(ctx);
+    CHECK(fake_ticks - before >= 60 * 60, "waited until it was answered");
+    CHECK(fake_notices == 1 && !fake_notice_up, "told once, and taken back");
+    CHECK(fake_udp_left_unsafe() == 0 && fake_allocated == 0,
+          "nothing the driver holds is ours");
+}
+
+/* A roomy system heap takes the receive buffer too, and keeps a spare. */
+static void t_udp_sys_heap_spare(void)
+{
+    fake_sys_free = 26 * 1024;
+    start();
+    CHECK(fake_sys_allocated < 12 * 1024, "8 KB are left to others");
+    PT_Shutdown(ctx);
+    fake_sys_free = 64 * 1024;
+    start();
+    CHECK(fake_sys_allocated > 18 * 1024, "and with room, all of it");
+    PT_Shutdown(ctx);
+    CHECK(fake_sys_allocated == 0, "given back");
+}
+
+/* Without a system heap block the quit waits for the write instead, for as
+   long as that is, having told the program at the start and the user after
+   ten seconds. */
 static void t_udp_no_sys_heap(void)
+{
+    unsigned long before;
+    fake_no_sys_heap = 1;
+    start();
+    CHECK(g_errs == 1 && strstr(g_err_text, "quitting may wait"),
+          "the program is told");
+    accept_one(PEER_IP);
+    CHECK(g_errs == 1, "once");
+    fake_udp_stall_for(60 * 60);
+    PT_Send(ctx, g_peer, MSG_F, "x", 1);
+    before = fake_ticks;
+    PT_Shutdown(ctx);
+    CHECK(fake_ticks - before >= 60 * 60, "waited until the write ended");
+    CHECK(fake_notices == 1 && !fake_notice_up, "told once, and taken back");
+    CHECK(fake_flushed == 6, "every volume is on disk by then");
+    CHECK(fake_udp_misuse == 0, "no write pending at UDPRelease");
+    CHECK(fake_allocated == 0 && fake_open_handles() == 0, "nothing left over");
+}
+
+/* A wait under ten seconds passes without a word. */
+static void t_udp_short_wait(void)
 {
     fake_no_sys_heap = 1;
     start();
-    accept_one(PEER_IP);
-    fake_udp_stall_for(60 * 60);
-    PT_Send(ctx, g_peer, MSG_F, "x", 1);
+    fake_udp_stall_for(9 * 60);
     PT_Shutdown(ctx);
-    CHECK(fake_udp_misuse == 0, "no write pending at UDPRelease");
-    CHECK(fake_allocated == 0 && fake_open_handles() == 0, "nothing left over");
+    CHECK(fake_notices == 0 && fake_flushed == 0, "no notice");
+    CHECK(fake_open_handles() == 0 && fake_allocated == 0, "nothing left over");
 }
 #endif
 
@@ -3104,6 +3181,10 @@ static const Test tests[] = {
     {"udp_restart_stalled", t_udp_restart_stalled},
     {"recreate_fails", t_recreate_fails},
     {"udp_no_sys_heap", t_udp_no_sys_heap},
+    {"udp_short_wait", t_udp_short_wait},
+    {"udp_tight_sys_heap", t_udp_tight_sys_heap},
+    {"udp_release_ours_waits", t_udp_release_ours_waits},
+    {"udp_sys_heap_spare", t_udp_sys_heap_spare},
 #endif
 
 };

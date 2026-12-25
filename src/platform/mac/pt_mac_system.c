@@ -19,8 +19,8 @@
 
 /* Memory the network stack takes for each TCP stream or endpoint, and for
    the two UDP ones, out of what FreeMem() reported (R15).  MacTCP: ~8 KB per
-   stream; UDP memory goes in the system heap, but is budgeted for here in
-   case that is full.  OT: ~4 KB per endpoint. */
+   stream; UDP memory goes in the system heap where it fits, but is all
+   budgeted for here in case it does not.  OT: ~4 KB per endpoint. */
 #if defined(PT_PLATFORM_MACTCP)
 #define PT_STACK_PER_PEER   8192
 #define PT_STACK_FIXED      PT_MACTCP_UDP_BYTES

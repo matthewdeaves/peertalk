@@ -47,6 +47,8 @@ typedef struct {
     int      nread;
     Dgram    held[NREAD];
     int      holding[NREAD];
+    Ptr      rcv;
+    size_t   rcv_len;
 } UStream;
 
 /* Note a request the real driver would not take as meant. */
@@ -165,8 +167,8 @@ static OSErr udp_create(UDPiopb *ub)
         fake_udp_misuse++;
     /* no code in the application may be called at interrupt time,
        and nothing it frees written, if the stream outlives it */
-    if (!fake_no_sys_heap &&
-        (ub->csParam.create.notifyProc ||
+    if (ub->csParam.create.notifyProc ||
+        (ub->csParam.create.localPort == 7353 && !fake_no_sys_heap &&
          !fake_in_sys_heap(ub->csParam.create.rcvBuff,
                            ub->csParam.create.rcvBuffLen)))
         fake_udp_misuse++;
@@ -179,6 +181,8 @@ static OSErr udp_create(UDPiopb *ub)
         memset(&s_udp[i], 0, sizeof(s_udp[i]));
         s_udp[i].used = 1;
         s_udp[i].port = ub->csParam.create.localPort;
+        s_udp[i].rcv = ub->csParam.create.rcvBuff;
+        s_udp[i].rcv_len = ub->csParam.create.rcvBuffLen;
         ub->udpStream = (StreamPtr)i + 1;
         return noErr;
     }
@@ -192,7 +196,8 @@ static OSErr udp_read(UDPiopb *ub, UStream *u)
     for (i = 0; i < u->nread; i++)
         if (u->read_pb[i] == ub) fake_udp_misuse++; /* queued */
     if (u->nread == NREAD) return ub->ioResult = -1;
-    if (!fake_no_sys_heap && !fake_in_sys_heap(ub, sizeof(*ub)))
+    if (u->port == 7353 && !fake_no_sys_heap &&
+        !fake_in_sys_heap(ub, sizeof(*ub)))
         fake_udp_misuse++;
     u->read_pb[u->nread++] = ub;
     ub->ioResult = inProgress;
@@ -200,8 +205,34 @@ static OSErr udp_read(UDPiopb *ub, UStream *u)
     return ub->ioResult == inProgress ? noErr : ub->ioResult;
 }
 
+/* What the driver still has of a stream left open must outlive us. */
+static int stream_unsafe(const UStream *u)
+{
+    int i, n = !fake_in_sys_heap(u->rcv, u->rcv_len);
+
+    for (i = 0; i < u->nread; i++)
+        n += !fake_in_sys_heap(u->read_pb[i], sizeof(*u->read_pb[i]));
+    return n;
+}
+
+int fake_udp_left_unsafe(void)
+{
+    int i, n = 0;
+
+    for (i = 0; i < 4; i++)
+        if (s_udp[i].used) n += stream_unsafe(&s_udp[i]);
+    return n;
+}
+
 static int s_hang_release;     /* UDPRelease never completes */
+static UDPiopb *s_held[2];      /* releases not answered yet */
+static unsigned long s_release_until;
 void fake_udp_hang_release(void) { s_hang_release = 1; }
+void fake_udp_hang_release_for(unsigned long ticks)
+{
+    s_hang_release = 1;
+    s_release_until = fake_ticks + ticks;
+}
 
 static OSErr udp_control(UDPiopb *ub, int code)
 {
@@ -220,6 +251,7 @@ static OSErr udp_control(UDPiopb *ub, int code)
     }
     if (code == UDPRelease) s_udp_releases++;
     if (code == UDPRelease && s_hang_release) {
+        s_held[s_held[0] ? 1 : 0] = ub;
         ub->ioResult = inProgress;
         return noErr;
     }
@@ -411,12 +443,32 @@ static void udpw_complete(void)
     }
 }
 
-/* Time passes while someone waits on a write. */
+/* The driver comes round to the releases it sat on. */
+static void releases_answered(void)
+{
+    int i;
+    s_release_until = 0;
+    s_hang_release = 0;
+    for (i = 0; i < 2; i++) {
+        if (!s_held[i]) continue;
+        s_udp[s_held[i]->udpStream - 1].used = 0;
+        s_udp[s_held[i]->udpStream - 1].nread = 0;
+        s_held[i]->ioResult = noErr;
+        s_held[i] = NULL;
+    }
+}
+
+/* Time passes while someone waits on a write or a release. */
 static void udp_tick(void)
 {
     int i;
+    if (s_release_until && fake_ticks >= s_release_until)
+        releases_answered();
     for (i = 0; i < NPEND && !s_wr[i].pb; i++) {}
-    if (i == NPEND) return;
+    if (i == NPEND) {
+        fake_ticks += s_held[0] != NULL;
+        return;
+    }
     if (s_stall_until && fake_ticks >= s_stall_until) {
         s_stall_until = 0;
         s_udp_stall = 0;

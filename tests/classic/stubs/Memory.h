@@ -6,6 +6,7 @@ Ptr  NewPtrClear(Size n);
 Ptr  NewPtrSysClear(Size n);
 void DisposePtr(Ptr p);
 long FreeMem(void);
+long FreeMemSys(void);
 void MaxApplZone(void);
 void MoreMasters(void);
 #endif

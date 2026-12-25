@@ -10,6 +10,11 @@ extern int           fake_blocked; /* calls that would have hung the Mac */
 extern long          fake_allocated; /* bytes outstanding from NewPtrClear */
 extern long          fake_sys_allocated; /* ... from NewPtrSysClear */
 extern int           fake_no_sys_heap;   /* NewPtrSysClear fails */
+extern long          fake_sys_free;      /* the system heap has this much */
+extern int           fake_flushed;       /* a bit for each volume */
+extern int           fake_notices;       /* shown by the Notification Manager */
+extern int           fake_notice_up;     /* ... and not yet taken back */
+int    fake_udp_left_unsafe(void);  /* MacTCP: the driver holds our own heap */
 /* ExitToShell() ends nothing here: it counts the times it reached the
    system's own, past any patches. */
 extern int           fake_exits;
@@ -40,6 +45,7 @@ void   fake_accept_cookie_opaque(void);      /* cookie = neither */
 void   fake_udp_stall(int on);               /* MacTCP: UDPWrite hangs (ARP) */
 void   fake_udp_stall_for(unsigned long ticks); /* ... then completes */
 void   fake_udp_hang_release(void);         /* MacTCP: no release completes */
+void   fake_udp_hang_release_for(unsigned long ticks); /* ... for so long */
 void   fake_fail_write(void);                /* MacTCP: the next UDPWrite */
 void   fake_lose_fin(int c);                 /* MacTCP: TCPClose unanswered */
 int    fake_sends_pending(int c);            /* MacTCP: TCPSends under way */
