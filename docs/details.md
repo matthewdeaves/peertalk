@@ -53,11 +53,11 @@ quarter more. Times are at 7.83 MHz.
 | `PT_Poll` with nothing to do, no peers | 852 | 0.11 |
 | `PT_Poll` with nothing to do, one peer | 1,212 | 0.15 |
 | `PT_Poll` with nothing to do | 3,424 | 0.44 |
-| `PT_Poll` that sends eight keep-alives (every 2 s when idle) | 51,046 | 6.5 |
-| `PT_Send`, fast, 32 bytes | 2,862 | 0.37 |
-| `PT_Send`, reliable, 32 bytes | 5,406 | 0.69 |
+| `PT_Poll` that sends eight keep-alives (every 2 s when idle) | 49,102 | 6.3 |
+| `PT_Send`, fast, 32 bytes | 2,784 | 0.36 |
+| `PT_Send`, reliable, 32 bytes | 5,328 | 0.68 |
 | `PT_Broadcast`, fast, 32 bytes to eight | 23,056 | 2.9 |
-| a fast message in, 32 bytes, to the end of its callback | 2,186 | 0.28 |
+| a fast message in, 32 bytes, to the end of its callback | 2,098 | 0.27 |
 | `PT_Poll` with one reliable message of 32 bytes in | 5,686 | 0.73 |
 
 MacTCP's share of an empty poll (looking at its blocks and streams) is measured
@@ -78,9 +78,9 @@ keep-alives a second each way, not 3.5. Each machine also sends one
 announcement every 2 s.
 
 A game of four Macs, each sending every other one a 40-byte fast message ten
-times a second and polling every tick, costs about 38 ms of each second in
-PeerTalk's own code, and its longest poll 3.7 ms. The calls that change who is
-there hold an SE for less: a join 1.3 ms, `PT_Disconnect` 0.6 ms, the poll that
+times a second and polling every tick, costs about 37 ms of each second in
+PeerTalk's own code, and its longest poll 3.5 ms. The calls that change who is
+there hold an SE for less: a join 1.2 ms, `PT_Disconnect` 0.6 ms, the poll that
 finds a peer gone silent 6 ms, `PT_Shutdown` 1.9 ms. MacTCP's own work comes on
 top and is the larger part of a game's traffic.
 
