@@ -28,6 +28,7 @@
 #include <string.h>
 #include <unistd.h>   /* dup, close -- real fd for the no-room test */
 #include <poll.h>
+#include <stddef.h>   /* offsetof */
 #include <dlfcn.h>
 #include <ifaddrs.h>
 #include <net/if.h>
@@ -3740,6 +3741,11 @@ int getifaddrs(struct ifaddrs **list)
     }
     mask.sin_family = AF_INET;
     mask.sin_addr.s_addr = inet_addr("255.255.255.0");
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || \
+    defined(__NetBSD__)
+    /* as BSD gives it: ended after the last byte that is set */
+    mask.sin_len = (unsigned char)(offsetof(struct sockaddr_in, sin_addr) + 3);
+#endif
     for (i = 0; i < g_if_count; i++) {
         addr[i].sin_family = AF_INET;
         addr[i].sin_addr.s_addr = inet_addr(g_ifs[i].ip);
@@ -4105,6 +4111,8 @@ static void test_udp_drain_bounded(void)
     reset_recorders();
     msg[0] = 0; msg[1] = 1; msg[2] = MSG_TYPE; msg[3] = 0; msg[4] = 'x';
     for (i = 0; i < 100; i++) send_loopback(PT_UDP_MSG_PORT, msg, 5);
+    /* Mac OS X delivers on loopback after sendto returns */
+    poll(NULL, 0, 20);
     poll_posix_round();
     first = g_messages;
     CHECK(first > 0 && first <= 32, "one poll takes a bounded number");
@@ -6705,13 +6713,15 @@ static void counting_disconnect(PT_Context_Internal *c, PT_Peer_Internal *pe)
     mock_tcp_disconnect(c, pe);
 }
 
-/* Shutting down says goodbye by broadcast and closes what is connected,
-   no more; a new name goes out in the next announcement. */
+/* Shutting down says goodbye by broadcast and leaves the links to the
+   backend, which drops them all; a new name goes out in the next
+   announcement. */
 static void test_shutdown_and_rename(void)
 {
     static PT_PlatformOps ops;
     PT_Context_Internal *c;
     PT_Context *pub;
+    int link;
 
     printf("[shutdown_and_rename]\n");
     if (PT_Init(&pub, "leaver") != PT_OK) {
@@ -6734,6 +6744,11 @@ static void test_shutdown_and_rename(void)
     c->peers[0].in_use = c->peers[1].in_use = 1;
     c->peers[0].state = PT_PEER_CONNECTED;
     c->peers[1].state = PT_PEER_DISCOVERED;
+    /* not address 0: a host with no network would take that for itself */
+    c->peers[0].ip_addr = inet_addr("203.0.113.1");
+    c->peers[1].ip_addr = inet_addr("203.0.113.2");
+    link = dup(1);
+    c->peers[0].platform_peer.tcp_fd = link;
     c->peer_count = c->peer_top = 2;
     c->discovery_listening = 1;
     g_tcp_closes = 0;
@@ -6748,7 +6763,8 @@ static void test_shutdown_and_rename(void)
     PT_Shutdown(pub);
     CHECK(g_udp_last_len > 0 && g_udp_last[5] == PT_DISCOVERY_FLAG_LEAVE,
           "shutdown announces the leave");
-    CHECK(g_tcp_closes == 1, "and closes the one connected link");
+    CHECK(g_tcp_closes == 0, "no link is closed one by one");
+    CHECK(link >= 0 && fcntl(link, F_GETFD) == -1, "the backend drops it");
 }
 
 /* One reliable MSG_TYPE message of len bytes, byte i being i mod 251. */
