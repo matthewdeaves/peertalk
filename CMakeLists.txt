@@ -222,7 +222,9 @@ if(PT_PLATFORM STREQUAL "POSIX")
              COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
                      --target mixed_versions)
     set_tests_properties(mixed_versions_do_not_link PROPERTIES
-                         PASS_REGULAR_EXPRESSION "undefined reference.*PT_Init")
+                         # GNU ld's words, or Apple's.
+                         PASS_REGULAR_EXPRESSION
+                             "undefined reference.*PT_Init|\"_PT_Init\", referenced from")
 
     add_executable(test_seam tests/test_seam.c ${CORE_SOURCES} ${PLATFORM_SOURCES})
     target_include_directories(test_seam PRIVATE include src/core tests)
