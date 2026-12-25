@@ -1,8 +1,8 @@
 # cppcheck suppressions for the PeerTalk SDK.
-#
 # Policy: never silently ignore a static-analysis finding.  Every entry here
 # is a documented rationale for why the finding is not actionable.  Real
 # defects, dead code, and unused variables are NOT suppressed -- fix those.
+# (No line of a lone hash here: cppcheck 2.13, which CI has, takes it for an entry.)
 
 # --- Library analysed without its consumers -------------------------------
 # cppcheck sees only src/ (the library), not tests/ or the demo apps, so:
