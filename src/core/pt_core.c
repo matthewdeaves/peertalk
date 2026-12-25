@@ -1060,9 +1060,10 @@ void pt_mesh_dial_sweep(PT_Context_Internal *ctx)
             continue;
         }
         /* Only idle, dialable peers.  connect_start == 0 means no dial is
-           in flight for this peer. */
-        if (p->connect_start != 0 || (p->state != PT_PEER_DISCOVERED &&
-                                      p->state != PT_PEER_DISCONNECTED)) {
+           in flight; a held one is the app's and still to be made. */
+        if (p->connect_start != 0 || p->dial_held ||
+            (p->state != PT_PEER_DISCOVERED &&
+             p->state != PT_PEER_DISCONNECTED)) {
             continue;
         }
         if (!PT_ShouldInitiate((const PT_Context *)ctx, (const PT_Peer *)p) &&

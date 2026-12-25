@@ -5359,6 +5359,66 @@ static void test_stamps_after_wrap(void)
     reset_all_peers();
 }
 
+/* PT_Connect's dial is the app's, whatever auto-mesh did before. */
+static void test_app_dial_after_auto_mesh(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Peer_Internal *p;
+
+    printf("[app_dial_after_auto_mesh]\n");
+    g_mock_ops.tcp_connect = mock_tcp_connect_fails;
+    reset_all_peers();
+    reset_recorders();
+    p = fresh_peer(PT_PEER_DISCOVERED);
+    p->ip_addr = 0x0A000003UL;
+    p->connect_start = 0;
+    g_ctx->local_ip = 0x0A000002UL;
+    g_ctx->peer_count = 1;
+    g_ctx->current_time = 100;
+    g_ctx->auto_mesh = 1;
+    g_ctx->mesh_dial_timer = 0;
+    pt_mesh_dial_sweep(g_ctx);
+    CHECK(g_errors == 1, "auto-mesh's dial is reported");
+    reset_recorders();
+    PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p);
+    p->connect_start = g_ctx->current_time;
+    pt_complete_connect(g_ctx, p, 0);
+    CHECK(g_errors == 1, "and the app's own, within the same minute");
+    g_ctx->auto_mesh = 0;
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+/* A dial PT_Connect is holding for a closing link is not auto-mesh's to
+   make, or its failure would be muted as auto-mesh's are. */
+static void test_held_dial_is_the_apps(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Peer_Internal *p;
+
+    printf("[held_dial_is_the_apps]\n");
+    g_mock_ops.tcp_connect = mock_tcp_connect_fails;
+    reset_all_peers();
+    reset_recorders();
+    p = fresh_peer(PT_PEER_DISCOVERED);
+    p->ip_addr = 0x0A000003UL;
+    p->connect_start = 0;
+    g_ctx->local_ip = 0x0A000002UL;
+    g_ctx->peer_count = 1;
+    g_ctx->current_time = 100;
+    p->dial_warned = 100;
+    p->dial_held = 1;
+    g_ctx->auto_mesh = 1;
+    g_ctx->mesh_dial_timer = 0;
+    pt_mesh_dial_sweep(g_ctx);
+    CHECK(p->dial_held && !p->auto_dial, "the sweep leaves a held dial");
+    g_ctx->auto_mesh = 0;
+    PT_Poll((PT_Context *)g_ctx);
+    CHECK(g_errors == 1, "its failure is reported");
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
 static void test_failed_dials_reported(void)
 {
     PT_PlatformOps *saved;
@@ -7116,6 +7176,8 @@ static void (*const g_tests[])(void) = {
     test_failed_dials_reported,
     test_mesh_timer_after_wrap,
     test_stamps_after_wrap,
+    test_app_dial_after_auto_mesh,
+    test_held_dial_is_the_apps,
     test_each_dial_reported,
     test_posix_dial_says_refused,
     test_posix_dial_refused_at_once,
