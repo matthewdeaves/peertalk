@@ -49,7 +49,7 @@ static unsigned long g_moves_done_time = 0;
 
 static const char *safe_peer_name(const PT_Peer *peer)
 {
-    const char *n = PT_PeerName(peer);
+    const char *n = PT_GetPeerName(peer);
     return (n && n[0]) ? n : "(unknown)";
 }
 

@@ -40,16 +40,16 @@ static int has_dot(const char *s)
 
 static void on_discovered(PT_Peer *peer, void *data)
 {
-    const char *addr = PT_PeerAddress(peer);
+    const char *addr = PT_GetPeerAddress(peer);
     (void)data;
-    TEST_LOG("[DISCOVERED] %s@%s", PT_PeerName(peer), addr);
+    TEST_LOG("[DISCOVERED] %s@%s", PT_GetPeerName(peer), addr);
 
     if (!addr[0] || !has_dot(addr)) {
-        TEST_FAIL("PT_PeerAddress empty or invalid for discovered peer");
+        TEST_FAIL("PT_GetPeerAddress empty or invalid for discovered peer");
     }
 
     if (test_should_connect(peer)) {
-        TEST_LOG("  -> Connecting to %s...", PT_PeerName(peer));
+        TEST_LOG("  -> Connecting to %s...", PT_GetPeerName(peer));
         PT_Connect(g_ctx, peer);
     }
 }
@@ -58,23 +58,23 @@ static void on_peer_lost(PT_Peer *peer, void *data)
 {
     (void)data;
     g_peers_lost++;
-    TEST_LOG("[PEER LOST] %s (count=%d)", PT_PeerName(peer), g_peers_lost);
+    TEST_LOG("[PEER LOST] %s (count=%d)", PT_GetPeerName(peer), g_peers_lost);
 }
 
 static void on_connected(PT_Peer *peer, void *data)
 {
-    const char *addr = PT_PeerAddress(peer);
+    const char *addr = PT_GetPeerAddress(peer);
     (void)data;
     g_connect_count++;
     g_connect_time = test_time_sec();
     test_mark_connected();
 
     TEST_LOG("[CONNECTED] %s@%s (#%d, state: %s)",
-             PT_PeerName(peer), addr, g_connect_count,
+             PT_GetPeerName(peer), addr, g_connect_count,
              test_state_str(PT_GetPeerState(peer)));
 
     if (!addr[0] || !has_dot(addr)) {
-        TEST_FAIL("PT_PeerAddress empty or invalid for connected peer");
+        TEST_FAIL("PT_GetPeerAddress empty or invalid for connected peer");
     }
 }
 
@@ -85,7 +85,7 @@ static void on_disconnected(PT_Peer *peer,
     (void)data;
     g_disconnect_count++;
     TEST_LOG("[DISCONNECTED] %s (reason: %s, #%d)",
-             PT_PeerName(peer), test_reason_str(reason),
+             PT_GetPeerName(peer), test_reason_str(reason),
              g_disconnect_count);
 
     /* After 2 disconnects, wait for peer-lost */

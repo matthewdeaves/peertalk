@@ -85,8 +85,8 @@ static void poll_a_while(PT_Context *ctx)
 /* Returns 1 if every bad call is refused as the header says. */
 static int error_paths(PT_Context *ctx)
 {
-    const char *here = PT_LocalAddress(ctx);
-    const char *nowhere = PT_LocalAddress(NULL);
+    const char *here = PT_GetLocalAddress(ctx);
+    const char *nowhere = PT_GetLocalAddress(NULL);
 
     CLOG_INFO("=== Error path tests ===");
     check("PT_Send(NULL peer)",
@@ -97,8 +97,8 @@ static int error_paths(PT_Context *ctx)
           PT_Broadcast(ctx, MSG_CHAT, "test", 4) == PT_OK);
     check("PT_Broadcast(NULL ctx)",
           PT_Broadcast(NULL, MSG_CHAT, "test", 4) == PT_ERR_INVALID_ARG);
-    check("PT_LocalAddress", here && here[0] != '\0');
-    check("PT_LocalAddress(NULL)", nowhere && nowhere[0] == '\0');
+    check("PT_GetLocalAddress", here && here[0] != '\0');
+    check("PT_GetLocalAddress(NULL)", nowhere && nowhere[0] == '\0');
     CLOG_INFO("Error paths: %d/%d passed", g_passed, g_tried);
     return g_passed == g_tried;
 }

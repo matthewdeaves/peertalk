@@ -99,7 +99,7 @@ static void send_chat_msg(void)
 static void on_discovered(PT_Peer *peer, void *data)
 {
     (void)data;
-    TEST_LOG("[DISCOVERED] %s", PT_PeerName(peer));
+    TEST_LOG("[DISCOVERED] %s", PT_GetPeerName(peer));
 
     if (test_should_connect(peer)) {
         PT_Connect(g_ctx, peer);
@@ -112,7 +112,7 @@ static void on_connected(PT_Peer *peer, void *data)
     g_connected = 1;
     g_peer = peer;
     test_mark_connected();
-    TEST_LOG("[CONNECTED] %s", PT_PeerName(peer));
+    TEST_LOG("[CONNECTED] %s", PT_GetPeerName(peer));
     TEST_LOG("Sending %d test messages...", NUM_TEST_SIZES);
 }
 
@@ -145,7 +145,7 @@ static void on_disconnected(PT_Peer *peer,
 {
     (void)data;
     TEST_LOG("[DISCONNECTED] %s (%s)",
-             PT_PeerName(peer), test_reason_str(reason));
+             PT_GetPeerName(peer), test_reason_str(reason));
     g_connected = 0;
     g_peer = NULL;
     g_running = 0;

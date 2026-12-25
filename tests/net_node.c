@@ -60,8 +60,8 @@ static Link *link_for(PT_Peer *peer)
 static void on_discovered(PT_Peer *peer, void *ud)
 {
     (void)ud;
-    printf("t=%ld discovered %s %s\n", stamp(), PT_PeerName(peer),
-           PT_PeerAddress(peer));
+    printf("t=%ld discovered %s %s\n", stamp(), PT_GetPeerName(peer),
+           PT_GetPeerAddress(peer));
 }
 
 static void on_connected(PT_Peer *peer, void *ud)
@@ -73,7 +73,7 @@ static void on_connected(PT_Peer *peer, void *ud)
         memset(l, 0, sizeof(*l));
         l->peer = peer;
     }
-    printf("t=%ld connected %s\n", stamp(), PT_PeerName(peer));
+    printf("t=%ld connected %s\n", stamp(), PT_GetPeerName(peer));
 }
 
 static void on_disconnected(PT_Peer *peer, PT_DisconnectReason why, void *ud)
@@ -82,7 +82,7 @@ static void on_disconnected(PT_Peer *peer, PT_DisconnectReason why, void *ud)
 
     (void)ud;
     printf("t=%ld disconnected %s reason=%s received=%lu\n", stamp(),
-           PT_PeerName(peer),
+           PT_GetPeerName(peer),
            why == PT_QUIT ? "quit" : why == PT_TIMEOUT ? "timeout" : "error",
            l ? l->received : 0UL);
 }
@@ -111,7 +111,7 @@ static void on_seq(PT_Peer *peer, unsigned char type,
     }
     if (seq != l->expect) {
         printf("t=%ld GAP from %s: got %lu expected %lu\n", stamp(),
-               PT_PeerName(peer), seq, l->expect);
+               PT_GetPeerName(peer), seq, l->expect);
         g_gaps++;
     }
     l->expect = seq + 1;
@@ -193,7 +193,7 @@ int main(int argc, char **argv)
         PT_Shutdown(ctx);
         return 1;
     }
-    printf("t=0 up %s %s\n", name, PT_LocalAddress(ctx));
+    printf("t=0 up %s %s\n", name, PT_GetLocalAddress(ctx));
 
     while (time(NULL) < end) {
         PT_Poll(ctx);
@@ -217,7 +217,7 @@ int main(int argc, char **argv)
                     PT_GetPeerState(peer) != PT_PEER_CONNECTED) continue;
                 connected++;
                 l = link_for(peer);
-                printf(" %s:rx=%lu,tx=%lu,fast=%lu", PT_PeerName(peer),
+                printf(" %s:rx=%lu,tx=%lu,fast=%lu", PT_GetPeerName(peer),
                        l->received, l->sent, l->fast);
             }
             printf(" connected=%d gaps=%lu corrupt=%lu refused=%lu\n",

@@ -136,21 +136,21 @@ type 'void *' is not a function"), after a warning about the pointer types. A
 cast to `PT_MessageCallback` hides the fault, so do not add one.
 
 What you keep about each machine can hang on its peer, with `PT_SetPeerData`
-and `PT_PeerData`, in place of a table of your own searched by pointer.
+and `PT_GetPeerData`, in place of a table of your own searched by pointer.
 
 New:
 
 - `PT_SetAppID`. A program that does not call it behaves as before.
-- `PT_PeerIP` and `PT_LocalIP`, the addresses as numbers.
-  `PT_LocalIP(ctx, peer)` is this machine's address as that peer sees it.
-- `PT_SetPeerData` and `PT_PeerData`, a pointer of the program's own on a peer.
+- `PT_GetPeerIP` and `PT_GetLocalIP`, the addresses as numbers.
+  `PT_GetLocalIP(ctx, peer)` is this machine's address as that peer sees it.
+- `PT_SetPeerData` and `PT_GetPeerData`, a pointer of the program's own on a peer.
 - `PT_StartDebugBroadcast` and `PT_StopDebugBroadcast`. The old names,
   `PT_EnableDebugBroadcast` and `PT_DisableDebugBroadcast`, still work.
 
 Results that differ:
 
-- With no network, `PT_LocalAddress` is "" (POSIX gave "127.0.0.1").
-- `PT_LocalAddress` is the address the peers see, which is not the default
+- With no network, `PT_GetLocalAddress` is "" (POSIX gave "127.0.0.1").
+- `PT_GetLocalAddress` is the address the peers see, which is not the default
   route's when that leads through a VPN.
 - `PT_Connect` on a connected peer returns `PT_OK` (was
   `PT_ERR_NOT_CONNECTED`).

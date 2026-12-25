@@ -92,7 +92,7 @@ static void on_discovered(PT_Peer *p, void *d)
     g_num_discovered++;
     if (g_first_disc_time == 0) g_first_disc_time = test_time_sec();
     TEST_LOG("[DISC] %s @ %s (discovered=%d)",
-             PT_PeerName(p), PT_PeerAddress(p), g_num_discovered);
+             PT_GetPeerName(p), PT_GetPeerAddress(p), g_num_discovered);
     /* Connect immediately if we're not waiting at the barrier: either barrier
        disabled (threshold 0), or it has already fired (a peer discovered after
        the burst must still be dialed, else a late-booting peer is never
@@ -107,7 +107,7 @@ static void on_connected(PT_Peer *p, void *d)
     (void)d;
     g_connects++;
     TEST_LOG("[CONN] %s @ %s (total=%d)",
-             PT_PeerName(p), PT_PeerAddress(p), g_connects);
+             PT_GetPeerName(p), PT_GetPeerAddress(p), g_connects);
 }
 
 static void on_disconnected(PT_Peer *p, PT_DisconnectReason r, void *d)
@@ -115,7 +115,7 @@ static void on_disconnected(PT_Peer *p, PT_DisconnectReason r, void *d)
     (void)d;
     g_disconnects++;
     TEST_WARN("[DISC-] %s @ %s reason=%s (total=%d)",
-              PT_PeerName(p), PT_PeerAddress(p), test_reason_str(r),
+              PT_GetPeerName(p), PT_GetPeerAddress(p), test_reason_str(r),
               g_disconnects);
     /* Retry: a permanent dead link will keep failing here; a transient
        drop will recover. Both are visible in the final report. */
@@ -127,7 +127,7 @@ static void on_heartbeat(PT_Peer *p, unsigned char type,
 {
     int i;
     (void)data; (void)len; (void)u; (void)type;
-    i = track_index(PT_PeerAddress(p));
+    i = track_index(PT_GetPeerAddress(p));
     if (i >= 0) g_track_hb[i]++;
 }
 
@@ -136,7 +136,7 @@ static void on_error(PT_Peer *p, PT_Status e, const char *desc, void *d)
     (void)d;
     g_errors++;
     TEST_WARN("[ERR] %s code=%d: %s",
-              p ? PT_PeerAddress(p) : "(none)", (int)e, desc ? desc : "");
+              p ? PT_GetPeerAddress(p) : "(none)", (int)e, desc ? desc : "");
 }
 
 /* A run with no connection at all proved nothing. */
@@ -235,14 +235,14 @@ int main(int argc, char **argv)
         for (k = 0; k < pc; k++) {
             PT_Peer *pp = PT_GetPeer(g_ctx, k);
             if (pp && PT_GetPeerState(pp) == PT_PEER_CONNECTED) {
-                int ti = track_index(PT_PeerAddress(pp));
+                int ti = track_index(PT_GetPeerAddress(pp));
                 int hb = (ti >= 0) ? g_track_hb[ti] : 0;
                 if (hb == 0) {
                     TEST_WARN("DEAD LINK: CONNECTED to %s but received 0 "
-                              "heartbeats", PT_PeerAddress(pp));
+                              "heartbeats", PT_GetPeerAddress(pp));
                     dead++;
                 } else {
-                    TEST_LOG("LIVE LINK: %s hb=%d", PT_PeerAddress(pp), hb);
+                    TEST_LOG("LIVE LINK: %s hb=%d", PT_GetPeerAddress(pp), hb);
                     live++;
                 }
             }

@@ -63,7 +63,7 @@ static void on_message(PT_Peer *peer, unsigned char type, const void *data,
 static void on_peer(PT_Peer *peer, void *user)
 {
     (void)user;
-    g_read += (unsigned long)strlen(PT_PeerName(peer));
+    g_read += (unsigned long)strlen(PT_GetPeerName(peer));
 }
 
 static void application(PT_Context_Internal *ctx, const unsigned char *d,

@@ -31,7 +31,7 @@ static const char *safe_peer_name(const PT_Peer *p)
 {
     const char *n;
     if (!p) return "(unknown)";
-    n = PT_PeerName(p);
+    n = PT_GetPeerName(p);
     if (!n || n[0] == '\0') return "(unknown)";
     return n;
 }
@@ -45,7 +45,7 @@ static void on_discovered(PT_Peer *peer, void *data)
     (void)data;
     g_num_discovered++;
     TEST_LOG("[DISCOVERED] %s @ %s (total=%d)",
-             safe_peer_name(peer), PT_PeerAddress(peer),
+             safe_peer_name(peer), PT_GetPeerAddress(peer),
              g_num_discovered);
 
     if (test_should_connect(peer)) {

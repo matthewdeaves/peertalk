@@ -68,7 +68,7 @@ static unsigned long test_time_ms_now(void)
 static void on_discovered(PT_Peer *peer, void *data)
 {
     (void)data;
-    TEST_LOG("[DISCOVERED] %s", PT_PeerName(peer));
+    TEST_LOG("[DISCOVERED] %s", PT_GetPeerName(peer));
     if (g_connected) return;
     PT_Connect(g_ctx, peer);
 }
@@ -80,7 +80,7 @@ static void on_connected(PT_Peer *peer, void *data)
     g_peer = peer;
     g_start_time = test_time_sec();
     test_mark_connected();
-    TEST_LOG("[CONNECTED] %s", PT_PeerName(peer));
+    TEST_LOG("[CONNECTED] %s", PT_GetPeerName(peer));
 
     /* Test oversized message rejection */
     {
@@ -150,7 +150,7 @@ static void on_disconnected(PT_Peer *peer,
 {
     (void)data;
     TEST_LOG("[DISCONNECTED] %s (%s)",
-             PT_PeerName(peer), test_reason_str(reason));
+             PT_GetPeerName(peer), test_reason_str(reason));
     g_connected = 0;
     g_running = 0;
 }

@@ -1192,7 +1192,7 @@ static void null_context_callbacks(void)
           "setters say so");
     CHECK(PT_GetPeerCount(NULL) == 0 && !PT_GetPeer(NULL, 0) &&
           PT_GetPeerRank(NULL, NULL) == -1 &&
-          PT_LocalAddress(NULL)[0] == '\0', "getters give nothing");
+          PT_GetLocalAddress(NULL)[0] == '\0', "getters give nothing");
 }
 
 /* The list of peers, their details, and arguments refused. */
@@ -1213,7 +1213,7 @@ static void test_accessors(void)
     CHECK(PT_GetPeer(pub, 0) == (PT_Peer *)p &&
           PT_GetPeer(pub, 1) == (PT_Peer *)q, "the peers, in turn");
     CHECK(!PT_GetPeer(pub, 2) && !PT_GetPeer(pub, -1), "and no others");
-    CHECK(PT_PeerName(NULL)[0] == '\0' && PT_PeerAddress(NULL)[0] == '\0',
+    CHECK(PT_GetPeerName(NULL)[0] == '\0' && PT_GetPeerAddress(NULL)[0] == '\0',
           "no peer, no name or address");
     CHECK(!PT_ShouldInitiate(pub, NULL) && !PT_ShouldInitiate(NULL, NULL),
           "nobody to dial");
@@ -1227,15 +1227,15 @@ static void test_accessors(void)
 
     p->ip_addr = htonl(0x0A0102FEUL);
     pt_format_ip(p->ip_addr, p->addr_str);
-    CHECK(PT_PeerIP((PT_Peer *)p) == 0x0A0102FEUL &&
-          strcmp(PT_PeerAddress((PT_Peer *)p), "10.1.2.254") == 0,
+    CHECK(PT_GetPeerIP((PT_Peer *)p) == 0x0A0102FEUL &&
+          strcmp(PT_GetPeerAddress((PT_Peer *)p), "10.1.2.254") == 0,
           "a peer's address as a number, first part highest");
     now_local = g_ctx->local_ip;
     g_ctx->local_ip = htonl(0xC0000207UL);
     p->in_use = q->in_use = 0;
-    CHECK(PT_LocalIP(pub, NULL) == 0xC0000207UL &&
-          strcmp(PT_LocalAddress(pub), "192.0.2.7") == 0, "and this one's");
-    CHECK(PT_PeerIP(NULL) == 0, "no peer, no address");
+    CHECK(PT_GetLocalIP(pub, NULL) == 0xC0000207UL &&
+          strcmp(PT_GetLocalAddress(pub), "192.0.2.7") == 0, "and this one's");
+    CHECK(PT_GetPeerIP(NULL) == 0, "no peer, no address");
     p->in_use = q->in_use = 1;
     g_ctx->local_ip = now_local;
 
@@ -1264,15 +1264,15 @@ static void test_peer_data(void)
     reset_all_peers();
     p = pt_alloc_peer(g_ctx);
     pub = (PT_Peer *)p;
-    CHECK(PT_PeerData(pub) == NULL && PT_PeerData(NULL) == NULL,
+    CHECK(PT_GetPeerData(pub) == NULL && PT_GetPeerData(NULL) == NULL,
           "NULL for a new peer and for none");
     PT_SetPeerData(pub, &mine);
     PT_SetPeerData(NULL, &mine);
     p->state = PT_PEER_CONNECTED;
     pt_handle_peer_disconnect(g_ctx, p, PT_QUIT);
-    CHECK(PT_PeerData(pub) == &mine, "it stays through a disconnect");
+    CHECK(PT_GetPeerData(pub) == &mine, "it stays through a disconnect");
     pt_remove_peer(g_ctx, p);
-    CHECK(pt_alloc_peer(g_ctx) == p && PT_PeerData(pub) == NULL,
+    CHECK(pt_alloc_peer(g_ctx) == p && PT_GetPeerData(pub) == NULL,
           "and does not pass to the slot's next peer");
     reset_all_peers();
 }
@@ -3603,7 +3603,7 @@ static void test_peer_changes_name(void)
                           "Robert");
     heard(pkt, len, 0x0A000009UL);
     p = pt_find_peer_by_ip(g_ctx, 0x0A000009UL);
-    CHECK(p && !strcmp(PT_PeerName((PT_Peer *)p), "Robert"), "new name");
+    CHECK(p && !strcmp(PT_GetPeerName((PT_Peer *)p), "Robert"), "new name");
     reset_all_peers();
 }
 
@@ -3835,19 +3835,19 @@ static void test_local_address(void)
     printf("[local_address]\n");
     reset_all_peers();
     broadcast_on(vpn, 2, "100.64.0.9");
-    CHECK(PT_LocalIP(pub, NULL) == 0x0A000002UL &&
-          strcmp(PT_LocalAddress(pub), "10.0.0.2") == 0,
+    CHECK(PT_GetLocalIP(pub, NULL) == 0x0A000002UL &&
+          strcmp(PT_GetLocalAddress(pub), "10.0.0.2") == 0,
           "the LAN's, not the VPN's");
     broadcast_on(only_vpn, 1, "100.64.0.9");
-    CHECK(PT_LocalIP(pub, NULL) == 0x64400009UL, "a VPN alone will do");
+    CHECK(PT_GetLocalIP(pub, NULL) == 0x64400009UL, "a VPN alone will do");
     broadcast_on(two, 0, NULL);
     CHECK(g_sent_to_count == 0, "nothing is announced without an address");
-    CHECK(PT_LocalIP(pub, NULL) == 0 && PT_LocalIP(NULL, NULL) == 0 &&
-          PT_LocalAddress(pub)[0] == '\0', "0 and \"\" with no network");
+    CHECK(PT_GetLocalIP(pub, NULL) == 0 && PT_GetLocalIP(NULL, NULL) == 0 &&
+          PT_GetLocalAddress(pub)[0] == '\0', "0 and \"\" with no network");
 
     far = fresh_peer(PT_PEER_DISCOVERED);
     far->ip_addr = htonl(0x7F000002UL);
-    CHECK(PT_LocalIP(pub, (PT_Peer *)far) == 0x7F000001UL &&
+    CHECK(PT_GetLocalIP(pub, (PT_Peer *)far) == 0x7F000001UL &&
           PT_ShouldInitiate(pub, (PT_Peer *)far) == 1,
           "loopback for a peer that is there");
     reset_all_peers();
@@ -3855,14 +3855,14 @@ static void test_local_address(void)
     broadcast_on(two, 2, "10.0.0.2");
     far = fresh_peer(PT_PEER_DISCOVERED);
     far->ip_addr = htonl(0xC6336407UL);             /* 198.51.100.7 */
-    CHECK(PT_LocalIP(pub, NULL) == 0xC6336405UL &&
-          PT_LocalIP(pub, (PT_Peer *)far) == 0xC6336405UL,
+    CHECK(PT_GetLocalIP(pub, NULL) == 0xC6336405UL &&
+          PT_GetLocalIP(pub, (PT_Peer *)far) == 0xC6336405UL,
           "as a known peer sees us");
     near = pt_alloc_peer(g_ctx);
     near->ip_addr = htonl(0x0A000007UL);
     near->state = PT_PEER_CONNECTED;
-    CHECK(PT_LocalIP(pub, NULL) == 0x0A000002UL &&
-          PT_LocalIP(pub, (PT_Peer *)far) == 0xC6336405UL,
+    CHECK(PT_GetLocalIP(pub, NULL) == 0x0A000002UL &&
+          PT_GetLocalIP(pub, (PT_Peer *)far) == 0xC6336405UL,
           "a connected one comes first");
     reset_all_peers();
     pt_discovery_broadcast(g_ctx);      /* back to the real addresses */
@@ -5424,6 +5424,26 @@ static void test_held_dial_is_the_apps(void)
     reset_all_peers();
 }
 
+/* 1.x code, and code written against main, still says the old names. */
+static void test_old_names(void)
+{
+    PT_Context *pub = (PT_Context *)g_ctx;
+    PT_Peer *p;
+
+    printf("[old_names]\n");
+    reset_all_peers();
+    p = (PT_Peer *)fresh_peer(PT_PEER_DISCOVERED);
+    PT_SetPeerData(p, pub);
+    CHECK(PT_PeerName(p) == PT_GetPeerName(p) &&
+          PT_PeerAddress(p) == PT_GetPeerAddress(p) &&
+          PT_PeerIP(p) == PT_GetPeerIP(p) && PT_PeerData(p) == pub &&
+          PT_LocalIP(pub, p) == PT_GetLocalIP(pub, p) &&
+          PT_LocalAddress(pub) == PT_GetLocalAddress(pub),
+          "the old names are the same calls");
+    PT_SetPeerData(p, NULL);
+    reset_all_peers();
+}
+
 static void test_failed_dials_reported(void)
 {
     PT_PlatformOps *saved;
@@ -6123,7 +6143,7 @@ static void test_new_link_restarts_timers(void)
     incoming.tcp_fd = 42;
     g_ctx->local_ip = 0x0A000001UL;
     p = incoming_from(htonl(0x0A000009UL), &incoming);
-    CHECK(p && strcmp(PT_PeerAddress((PT_Peer *)p), "10.0.0.9") == 0,
+    CHECK(p && strcmp(PT_GetPeerAddress((PT_Peer *)p), "10.0.0.9") == 0,
           "a caller never heard from has an address");
     reset_recorders();
     pt_check_peer_timeouts(g_ctx);
@@ -6296,10 +6316,10 @@ static void test_address_list_bounds(void)
     heard(pkt, n, beyond);
     CHECK(g_ctx->peer_count == 1, "one past the count is not");
     g_ctx->peers[0].ip_addr = beyond;
-    CHECK(strcmp(PT_LocalAddress((PT_Context *)g_ctx), "10.5.5.5") == 0,
+    CHECK(strcmp(PT_GetLocalAddress((PT_Context *)g_ctx), "10.5.5.5") == 0,
           "no address of ours faces one past the count");
     g_ctx->peers[0].ip_addr = ip_from_bytes(10, 1, 2, 9);
-    CHECK(strcmp(PT_LocalAddress((PT_Context *)g_ctx), "10.1.2.3") == 0,
+    CHECK(strcmp(PT_GetLocalAddress((PT_Context *)g_ctx), "10.1.2.3") == 0,
           "the first one faces its own subnet");
 
     g_ctx->other_app[0] = beyond;
@@ -6870,7 +6890,7 @@ static void test_no_peer_past_the_last(void)
     g_ctx->own_mask[0] = ip_from_bytes(255, 255, 255, 0);
     g_ctx->local_ip = ip_from_bytes(10, 9, 9, 9);
     forge_peer_past_the_last(ip_from_bytes(10, 1, 1, 1), PT_PEER_CONNECTED);
-    CHECK(strcmp(PT_LocalAddress(pub), "10.9.9.9") == 0,
+    CHECK(strcmp(PT_GetLocalAddress(pub), "10.9.9.9") == 0,
           "not asked for our own address");
     CHECK(PT_GetPeerRank(pub, NULL) == 0, "not ranked");
     CHECK(PT_Broadcast(pub, MSG_TYPE, "x", 1) == PT_OK && g_tcp_sends == 0,
@@ -7179,6 +7199,7 @@ static void (*const g_tests[])(void) = {
     test_fast_oversize_incoming,
     test_repeated_faults,
     test_failed_dials_reported,
+    test_old_names,
     test_mesh_timer_after_wrap,
     test_stamps_after_wrap,
     test_app_dial_after_auto_mesh,

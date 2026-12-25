@@ -403,11 +403,11 @@ PT_Status PT_SetName(PT_Context *ctx, const char *name);
    machine with a VPN or a second network has several addresses, and only a
    peer settles which is meant. 0 without a context or a network; a loopback
    address only for a peer on loopback. */
-unsigned long    PT_LocalIP(const PT_Context *ctx, const PT_Peer *peer);
+unsigned long    PT_GetLocalIP(const PT_Context *ctx, const PT_Peer *peer);
 
-/* PT_LocalIP(ctx, NULL) as text, "" for 0. One static buffer, overwritten by
+/* PT_GetLocalIP(ctx, NULL) as text, "" for 0. One static buffer, overwritten by
    the next call. */
-const char      *PT_LocalAddress(const PT_Context *ctx);
+const char      *PT_GetLocalAddress(const PT_Context *ctx);
 
 /* ------------------------------------------------------------------ */
 /* Peers                                                               */
@@ -423,9 +423,9 @@ PT_Peer         *PT_GetPeer(PT_Context *ctx, int index);
 /* The peer's own strings: they last as long as the peer, and the name may
    change when it is announced again. The name is "" for a peer that
    connected before being discovered. */
-const char      *PT_PeerName(const PT_Peer *peer);
-const char      *PT_PeerAddress(const PT_Peer *peer);
-unsigned long    PT_PeerIP(const PT_Peer *peer); /* as PT_LocalIP */
+const char      *PT_GetPeerName(const PT_Peer *peer);
+const char      *PT_GetPeerAddress(const PT_Peer *peer);
+unsigned long    PT_GetPeerIP(const PT_Peer *peer); /* as PT_GetLocalIP */
 
 PT_PeerState     PT_GetPeerState(const PT_Peer *peer);
 
@@ -442,7 +442,7 @@ unsigned long    PT_PeerDelay(const PT_Peer *peer);
    at in PT_OnPeerLost, where it can still be read. PT_Shutdown calls nothing:
    free before it. A NULL peer is ignored, and gives NULL. */
 void             PT_SetPeerData(PT_Peer *peer, void *data);
-void            *PT_PeerData(const PT_Peer *peer);
+void            *PT_GetPeerData(const PT_Peer *peer);
 
 /* Position by IP address among this machine and its connected peers, lowest
    first, from 0; NULL asks for this machine's. -1 if peer is not connected.
@@ -462,7 +462,13 @@ PT_Status PT_StartDebugBroadcast(PT_Context *ctx, unsigned short port);
 void      PT_DebugSend(PT_Context *ctx, const char *msg, size_t len);
 void      PT_StopDebugBroadcast(PT_Context *ctx);
 
-/* The names these had up to 1.14.1. */
+/* Older names: those of 1.x, and those main had before 2.0.0. */
+#define PT_PeerName      PT_GetPeerName
+#define PT_PeerAddress   PT_GetPeerAddress
+#define PT_PeerIP        PT_GetPeerIP
+#define PT_PeerData      PT_GetPeerData
+#define PT_LocalAddress  PT_GetLocalAddress
+#define PT_LocalIP       PT_GetLocalIP
 #define PT_EnableDebugBroadcast PT_StartDebugBroadcast
 #define PT_DisableDebugBroadcast PT_StopDebugBroadcast
 

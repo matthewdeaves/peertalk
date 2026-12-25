@@ -848,7 +848,7 @@ static void t_late_address(void)
 
     fake_local_ip = 0;
     start();
-    CHECK(PT_LocalIP(ctx, NULL) == 0 && PT_LocalAddress(ctx)[0] == '\0',
+    CHECK(PT_GetLocalIP(ctx, NULL) == 0 && PT_GetLocalAddress(ctx)[0] == '\0',
           "no address yet");
 #ifdef PT_PLATFORM_OT
     fake_ticks += 180;
@@ -859,11 +859,11 @@ static void t_late_address(void)
     fake_local_ip = 0x0A000002UL;
     fake_ticks += 180; /* past the next discovery broadcast */
     poll_n(2);
-    CHECK(PT_LocalIP(ctx, NULL) != 0, "address once TCP/IP has one");
+    CHECK(PT_GetLocalIP(ctx, NULL) != 0, "address once TCP/IP has one");
     fake_local_ip = 0;                          /* and loses it again */
     fake_ticks += 180;
     poll_n(2);
-    CHECK(PT_LocalIP(ctx, NULL) == 0, "and 0 when it goes");
+    CHECK(PT_GetLocalIP(ctx, NULL) == 0, "and 0 when it goes");
     fake_local_ip = 0x0A000002UL;
     fake_ticks += 180;
     poll_n(2);
@@ -2866,7 +2866,7 @@ static void m_conn(PT_Peer *p, void *u)
     char first[16];
     (void)u;
     pt_format_ip(PEER_IP, first);
-    if (!strcmp(PT_PeerAddress(p), first)) g_a = p;
+    if (!strcmp(PT_GetPeerAddress(p), first)) g_a = p;
     else g_b = p;
     act(IN_CONNECTED, p);
 }

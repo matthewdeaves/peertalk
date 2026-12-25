@@ -127,7 +127,7 @@ static void test_stamp(void)
     GetDateTime(&now);
 #endif
     sprintf(g_test_stamp, "%02lu:%02lu %-15.15s ", now / 60 % 60, now % 60,
-            PT_LocalAddress(g_test_stamp_ctx));
+            PT_GetLocalAddress(g_test_stamp_ctx));
 }
 
 /* Enable the UDP debug-broadcast log sink.  Call once, right after

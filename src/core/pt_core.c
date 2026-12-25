@@ -1262,7 +1262,7 @@ PT_Peer *PT_GetPeer(PT_Context *pub_ctx, int index)
     return NULL;
 }
 
-const char *PT_PeerName(const PT_Peer *pub_peer)
+const char *PT_GetPeerName(const PT_Peer *pub_peer)
 {
     const PT_Peer_Internal *peer = (const PT_Peer_Internal *)pub_peer;
     if (!peer) return "";
@@ -1278,13 +1278,13 @@ unsigned long pt_ip_number(unsigned long ip)
            ((unsigned long)b[2] << 8) | (unsigned long)b[3];
 }
 
-unsigned long PT_PeerIP(const PT_Peer *pub_peer)
+unsigned long PT_GetPeerIP(const PT_Peer *pub_peer)
 {
     const PT_Peer_Internal *peer = (const PT_Peer_Internal *)pub_peer;
     return peer ? pt_ip_number(peer->ip_addr) : 0;
 }
 
-unsigned long PT_LocalIP(const PT_Context *pub_ctx, const PT_Peer *pub_peer)
+unsigned long PT_GetLocalIP(const PT_Context *pub_ctx, const PT_Peer *pub_peer)
 {
     const PT_Context_Internal *ctx = (const PT_Context_Internal *)pub_ctx;
     const PT_Peer_Internal *peer = (const PT_Peer_Internal *)pub_peer;
@@ -1294,7 +1294,7 @@ unsigned long PT_LocalIP(const PT_Context *pub_ctx, const PT_Peer *pub_peer)
                              : pt_self_ip(ctx));
 }
 
-const char *PT_PeerAddress(const PT_Peer *pub_peer)
+const char *PT_GetPeerAddress(const PT_Peer *pub_peer)
 {
     const PT_Peer_Internal *peer = (const PT_Peer_Internal *)pub_peer;
     if (!peer) return "";
@@ -1307,13 +1307,13 @@ void PT_SetPeerData(PT_Peer *pub_peer, void *data)
     if (peer) peer->app_data = data;
 }
 
-void *PT_PeerData(const PT_Peer *pub_peer)
+void *PT_GetPeerData(const PT_Peer *pub_peer)
 {
     const PT_Peer_Internal *peer = (const PT_Peer_Internal *)pub_peer;
     return peer ? peer->app_data : NULL;
 }
 
-const char *PT_LocalAddress(const PT_Context *pub_ctx)
+const char *PT_GetLocalAddress(const PT_Context *pub_ctx)
 {
     static char local_addr_str[16];
     const PT_Context_Internal *ctx = (const PT_Context_Internal *)pub_ctx;

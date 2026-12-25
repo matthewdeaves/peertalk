@@ -35,9 +35,9 @@ static void on_signal(int sig)
 /* A peer that connected before it was discovered has no name yet. */
 static const char *who(const PT_Peer *peer)
 {
-    const char *name = PT_PeerName(peer);
+    const char *name = PT_GetPeerName(peer);
 
-    return name[0] != '\0' ? name : PT_PeerAddress(peer);
+    return name[0] != '\0' ? name : PT_GetPeerAddress(peer);
 }
 
 static void on_connected(PT_Peer *peer, void *user_data)
