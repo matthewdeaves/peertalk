@@ -60,6 +60,43 @@ Only three fast datagrams can be on their way out at once: one more is dropped
 (`PT_ERR_QUEUE_FULL`), so a fast `PT_Broadcast` to more than three peers may
 miss some of them.
 
+### Keep only the newest
+
+Several fast messages of one kind often wait for one `PT_Poll`, and on a slow
+Mac only the last is worth the work. There is no setting for that: let the
+callback copy the message and return, and act after the poll. A second copy
+lands on the first, so the old one costs no work.
+
+```c
+struct pos { unsigned char seq, x, y; };
+static struct pos g_pos[8];         /* one for each player */
+static unsigned char g_fresh;       /* a bit for each */
+
+static void on_pos(PT_Peer *peer, unsigned char type,
+                   const void *data, size_t len, void *user_data)
+{
+    int i = player_of(peer);        /* yours: PT_GetPeerData serves */
+
+    if (len != sizeof(struct pos))
+        return;
+    memcpy(&g_pos[i], data, len);   /* data is gone after this returns */
+    g_fresh |= 1 << i;
+}
+
+/* in the main loop */
+PT_Poll(ctx);
+for (i = 0; i < 8; i++)
+    if (g_fresh & (1 << i))
+        move_player(i, &g_pos[i]);  /* once, however many came */
+g_fresh = 0;
+```
+
+The message itself still costs what it did: about 15 ms of an SE to receive,
+of which PeerTalk's own code is 0.27 ms. To spend less than that, send fewer.
+A fast message may arrive after a later one: where that matters, number them
+and let the callback drop an older one. `examples/classic/main.c` keeps the
+text it is sent and draws it after the poll in the same way.
+
 ## What PeerTalk's own code costs on a 68000
 
 Counted on a simulated 68000 (GameKit's `tools/sim68k`: the manual's cycle

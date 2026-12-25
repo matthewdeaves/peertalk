@@ -30,6 +30,7 @@ static WindowPtr g_window;
 static char      g_said[LINE_MAX] = "Nothing heard yet";
 static int       g_seen = -1;   /* machines shown in the window */
 static int       g_quit = 0;
+static int       g_stale = 0;   /* the window is behind what we know */
 
 #if TARGET_API_MAC_CARBON
 /* The Finder asks a Carbon program to quit with an Apple event. */
@@ -89,10 +90,12 @@ static void draw(void)
     draw_line(48, g_said);
 }
 
+/* Called from callbacks too, so it only keeps the text: the main loop draws
+   after PT_Poll, once for however much came. */
 static void show(const char *text)
 {
     strncpy(g_said, text, LINE_MAX - 1);
-    draw();
+    g_stale = 1;
 }
 
 static void on_connected(PT_Peer *peer, void *user_data)
@@ -218,8 +221,9 @@ int main(void)
         if (!online)
             continue;
         PT_Poll(ctx);       /* on every pass: everything happens in here */
-        if (PT_GetPeerCount(ctx) != g_seen) {
+        if (g_stale || PT_GetPeerCount(ctx) != g_seen) {
             g_seen = PT_GetPeerCount(ctx);
+            g_stale = 0;
             draw();
         }
     }
