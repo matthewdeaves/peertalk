@@ -93,6 +93,13 @@ if(PT_PLATFORM STREQUAL "POSIX")
     target_compile_options(peertalk PRIVATE -Wall -Wextra -Wdeclaration-after-statement)
 endif()
 
+# GCC 16.1 for the 68000 loses the offsets of some stores with
+# -ffold-mem-offsets, which -O2 turns on.
+if(CMAKE_SYSTEM_NAME STREQUAL "Retro68")
+    set(PT_M68K_FLAGS -fno-fold-mem-offsets)
+    target_compile_options(peertalk PRIVATE ${PT_M68K_FLAGS})
+endif()
+
 # Retro68: suppress warnings that Classic Mac headers trigger
 if(PT_PLATFORM STREQUAL "MACTCP" OR PT_PLATFORM STREQUAL "OT")
     target_compile_options(peertalk PRIVATE -Wall -Wextra
@@ -155,6 +162,7 @@ if(NOT PT_PLATFORM STREQUAL "POSIX" AND PEERTALK_BUILD_TESTS
     endif()
     add_application(peertalk_classic examples/classic/main.c ${EXAMPLE_SIZE})
     target_link_libraries(peertalk_classic PRIVATE peertalk clog)
+    target_compile_options(peertalk_classic PRIVATE ${PT_M68K_FLAGS})
 endif()
 
 # cmake --build <dir> --target health: function sizes (lizard), dead code
@@ -291,6 +299,7 @@ if(PT_PLATFORM STREQUAL "MACTCP" OR PT_PLATFORM STREQUAL "OT")
         add_application(${TEST_APP} tests/${TEST_APP}.c tests/status_window.c ${TEST_SIZE})
         target_include_directories(${TEST_APP} PRIVATE include tests)
         target_compile_definitions(${TEST_APP} PRIVATE ${PLATFORM_DEFINE})
+        target_compile_options(${TEST_APP} PRIVATE ${PT_M68K_FLAGS})
         target_link_libraries(${TEST_APP} PRIVATE peertalk clog)
         if(PT_PLATFORM STREQUAL "OT")
             if(OT_APP_LIB)
@@ -313,6 +322,7 @@ if(PT_PLATFORM STREQUAL "MACTCP" OR PT_PLATFORM STREQUAL "OT")
     target_include_directories(test_init_only PRIVATE include tests)
     target_compile_definitions(test_init_only PRIVATE ${PLATFORM_DEFINE})
     target_link_libraries(test_init_only PRIVATE peertalk clog)
+    target_compile_options(test_init_only PRIVATE ${PT_M68K_FLAGS})
     if(PT_PLATFORM STREQUAL "OT")
         if(OT_APP_LIB)
             target_link_libraries(test_init_only PRIVATE ${OT_APP_LIB})
