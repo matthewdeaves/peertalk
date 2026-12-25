@@ -643,11 +643,11 @@ static void ot_shutdown(PT_Context_Internal *ctx)
     release_all();
 }
 
-/* Returns 1 if a pending unit data error was consumed. */
+/* Returns 1 if a pending unit data error was consumed.  Not logged: a log
+   line sent by PT_DebugSend would take the place of the line being sent. */
 static int clear_uderr(EndpointRef ep, OTResult res)
 {
     if (res != kOTLookErr || OTLook(ep) != T_UDERR) return 0;
-    CLOG_DEBUG("Clearing UDP error indication");
     return OTRcvUDErr(ep, NULL) == kOTNoError;
 }
 

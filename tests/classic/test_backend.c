@@ -2096,6 +2096,32 @@ static int log_lines_with(const char *word)
 }
 
 #ifdef PT_PLATFORM_OT
+/* The log wired to the debug broadcast, as games do it. */
+static void debug_line(const char *msg, int len, void *u)
+{
+    (void)u;
+    PT_DebugSend(ctx, msg, (size_t)len);
+}
+
+/* An ICMP error met while sending a debug line does not put another line in
+   its place. */
+static void t_debug_line_past_udp_error(void)
+{
+    static unsigned char got[512];
+    size_t n;
+
+    start();
+    PT_StartDebugBroadcast(ctx, 0);
+    keep_log();
+    clog_set_network_sink(debug_line, NULL);
+    fake_udp_error(7353);
+    fake_udp_error(7355);
+    PT_DebugSend(ctx, "mine", 4);
+    n = fake_udp_last(got, sizeof(got));
+    CHECK(n > 5 && memcmp(got + n - 5, "mine\n", 5) == 0, "the line sent");
+    clog_set_network_sink(NULL, NULL);
+}
+
 /* One accept failing leaves the others under way. */
 static void t_one_accept_of_two_fails(void)
 {
@@ -3224,6 +3250,7 @@ static const Test tests[] = {
     {"state_after_link", t_state_after_link},
     {"callbacks", t_callbacks},
 #ifdef PT_PLATFORM_OT
+    {"debug_line_past_udp_error", t_debug_line_past_udp_error},
     {"one_accept_of_two_fails", t_one_accept_of_two_fails},
     {"accept_fails", t_accept_fails},
     {"accept_fails_listener", t_accept_fails_listener},
