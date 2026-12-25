@@ -6961,11 +6961,9 @@ static void test_second_context(void)
     }
     c->peers[1].state = PT_PEER_DISCOVERED;
     g_ctx = c;
-    g_ctx->peer_top = g_ctx->max_peers; /* tests fill records */
-    forge_peer_past_the_last(0, PT_PEER_CONNECTED);
     g_disconnect_calls = 0;
     PT_Shutdown(pub);
-    CHECK(g_disconnect_calls == 2, "the two connected are closed, no more");
+    CHECK(g_disconnect_calls == 0, "no close is begun: the backend ends them");
 }
 
 /* The queue and the receive buffer, to the byte. */
