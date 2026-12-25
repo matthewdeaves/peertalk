@@ -392,6 +392,15 @@ static PT_Peer_Internal *pt_new_caller(PT_Context_Internal *ctx,
     return peer;
 }
 
+void pt_announce(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
+{
+    peer->linked = 1;
+    if (ctx->callbacks.on_connected) {
+        ctx->callbacks.on_connected((PT_Peer *)peer,
+                                    ctx->callbacks.on_connected_data);
+    }
+}
+
 PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
                                                 unsigned long peer_ip,
                                                 const PT_PlatformPeer *ppeer)
@@ -423,7 +432,6 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
        new one, or left so by pt_handle_peer_disconnect. */
     peer->platform_peer = *ppeer;
     peer->state = PT_PEER_CONNECTED;
-    peer->linked = 1;
     peer->txq_holder = NULL;    /* the new link takes the queue over */
     peer->dial_held = 0;
     peer->inbound = 1;
@@ -434,10 +442,8 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
     peer->held = 0;
 
     CLOG_INFO("Incoming TCP connection from %s accepted", pt_who(peer));
-    if (ctx->callbacks.on_connected) {
-        ctx->callbacks.on_connected((PT_Peer *)peer,
-                                    ctx->callbacks.on_connected_data);
-    }
+    /* a caller never heard or linked: his first frame has his name */
+    if (peer->linked || peer->name[0] != '\0') pt_announce(ctx, peer);
     return peer;
 }
 
@@ -459,7 +465,8 @@ void pt_handle_peer_disconnect(PT_Context_Internal *ctx,
     CLOG_INFO("Peer %s disconnected (reason: %d)",
               pt_who(peer), (int)reason);
 
-    if (ctx->callbacks.on_disconnected) {
+    /* a link that ends before its name came was never told of at all */
+    if (peer->linked && ctx->callbacks.on_disconnected) {
         ctx->callbacks.on_disconnected((PT_Peer *)peer, reason,
                                        ctx->callbacks.on_disconnected_data);
     }
@@ -513,16 +520,12 @@ void pt_complete_connect(PT_Context_Internal *ctx,
 
     if (ok) {
         peer->state = PT_PEER_CONNECTED;
-        peer->linked = 1;
         peer->inbound = 0;
         peer->last_tcp_activity = ctx->current_time;
         peer->last_tcp_send = ctx->current_time;
         CLOG_INFO("TCP connected to %s", pt_who(peer));
-        if (ctx->callbacks.on_connected) {
-            ctx->callbacks.on_connected(
-                (PT_Peer *)peer,
-                ctx->callbacks.on_connected_data);
-        }
+        pt_messaging_send_hello(ctx, peer);
+        pt_announce(ctx, peer);
     } else {
         pt_fail_dial(ctx, peer, PT_ERR_SEND_FAILED);
     }
@@ -890,11 +893,8 @@ void PT_DisconnectAll(PT_Context *pub_ctx)
 
     pt_api_enter(ctx);
     for (i = 0; i < ctx->peer_top; i++) {
-        if (ctx->peers[i].in_use &&
-            ctx->peers[i].state == PT_PEER_CONNECTED) {
-            pt_messaging_send_goodbye(ctx, &ctx->peers[i]);
-            ctx->peers[i].held = 1;
-            pt_handle_peer_disconnect(ctx, &ctx->peers[i], PT_QUIT);
+        if (ctx->peers[i].in_use) {
+            PT_Disconnect(pub_ctx, (PT_Peer *)&ctx->peers[i]);
         }
     }
     pt_api_leave(ctx);

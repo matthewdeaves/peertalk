@@ -52,6 +52,8 @@ typedef struct {
 } UStream;
 
 /* Note a request the real driver would not take as meant. */
+void fake_feed(int c, const void *data, size_t len);
+
 static void require(int ok, const char *what)
 {
     if (ok) return;
@@ -633,6 +635,8 @@ OSErr PBControlAsync(ParmBlkPtr p) { return dispatch(p, 1); }
 
 /* ---- script ---- */
 
+int fake_callers_speak;
+
 int fake_incoming(unsigned long ip)
 {
     int i;
@@ -644,6 +648,7 @@ int fake_incoming(unsigned long ip)
             s->open_pb = NULL;
             s->connected = 1;
             s->remote = ip;
+            if (fake_callers_speak) fake_feed(i, "\0\0\376\0", 4);
             return i;
         }
     }

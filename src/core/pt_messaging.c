@@ -200,6 +200,17 @@ void pt_messaging_send_keepalive(PT_Context_Internal *ctx,
     send_reliable(ctx, peer, PT_MSG_TYPE_KEEPALIVE, p, sizeof(p));
 }
 
+/* The first frame on a link we dialled: a keepalive whose payload is our
+   name, NUL-padded to its full 32 bytes, so that the far end has it though he never heard us.  1.14 skips it.
+   Only the caller sends it: he has the other's name, or he could not have
+   called. */
+void pt_messaging_send_hello(PT_Context_Internal *ctx,
+                             PT_Peer_Internal *peer)
+{
+    send_reliable(ctx, peer, PT_MSG_TYPE_KEEPALIVE, ctx->name,
+                  sizeof(ctx->name));
+}
+
 void pt_messaging_send_goodbye(PT_Context_Internal *ctx,
                                PT_Peer_Internal *peer)
 {
@@ -506,6 +517,20 @@ void pt_messaging_process_tcp_data(PT_Context_Internal *ctx,
             ((unsigned short)frame[0] << 8) |
             (unsigned short)frame[1]);
 
+        /* the first frame of a link whose far end has no name yet: his
+           hello has it, and then the application is told of him */
+        if (!peer->linked && have >= PT_TCP_HEADER_SIZE + payload_len) {
+            /* his hello: a keep-alive the size of a name, with a NUL at
+               the end.  2.0's idle one is 6 bytes and 1.x's is empty. */
+            if (frame[2] == PT_MSG_TYPE_KEEPALIVE &&
+                payload_len == sizeof(peer->name) &&
+                frame[PT_TCP_HEADER_SIZE + PT_NAME_MAX] == 0) {
+                memcpy(peer->name, frame + PT_TCP_HEADER_SIZE, payload_len);
+            }
+            pt_announce(ctx, peer);
+            if (peer->state != PT_PEER_CONNECTED) return;
+        }
+
         if (payload_len > PT_MAX_MESSAGE_SIZE) {
             next = PT_FRAME_OVERSIZE;   /* even where the buffer is larger */
         } else if (frame[3] & PT_CHUNK_FLAG) {
@@ -559,7 +584,9 @@ void pt_messaging_process_udp_data(PT_Context_Internal *ctx,
 
     /* Find sender peer */
     peer = pt_find_peer_by_ip(ctx, source_ip);
-    if (!peer || peer->state != PT_PEER_CONNECTED) return;
+    /* nor from one the application has not been told of: his name may still
+       be on its way, and a fast message may be lost anyway */
+    if (!peer || peer->state != PT_PEER_CONNECTED || !peer->linked) return;
     peer->last_udp = ctx->current_time;
 
     if (payload_len > sizeof(ctx->udp_rx.b)) return;

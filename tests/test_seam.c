@@ -197,6 +197,7 @@ static PT_Peer_Internal *fresh_peer(PT_PeerState state)
     PT_Peer_Internal *p = &g_ctx->peers[0];
 
     p->in_use = 1;
+    p->linked = (state == PT_PEER_CONNECTED);
     p->state = state;
     /* a dial only just begun, unless connected */
     p->connect_start = (state == PT_PEER_CONNECTED) ? 0 :
@@ -271,6 +272,9 @@ static size_t build_discovery(unsigned char *buf, unsigned char version,
 static const unsigned char GOODBYE[4] = { 0x00, 0x00, PT_MSG_TYPE_GOODBYE, 0x00 };
 /* MSG_TYPE frame, 2-byte payload "hi" */
 static const unsigned char MSG_HI[6] = { 0x00, 0x02, MSG_TYPE, 0x00, 'h', 'i' };
+
+/* A 1.x peer's keep-alive: enough for a caller nobody heard to be told of. */
+static const unsigned char ALIVE[4] = { 0x00, 0x00, PT_MSG_TYPE_KEEPALIVE, 0x00 };
 
 /* A packet or a call as it arrives once discovery has started.  Most tests
    keep it unstarted, so that nothing times out under them. */
@@ -804,6 +808,7 @@ static void test_incoming_reentrant_dial(void)
     g_reent_b = &g_ctx->peers[1];
     g_reent_a->in_use = 1; g_reent_a->state = PT_PEER_DISCOVERED;
     g_reent_a->ip_addr = 0x0A000001UL; g_reent_a->platform_peer.tcp_fd = -1;
+    strcpy(g_reent_a->name, "a");   /* heard: told of at once */
     g_reent_b->in_use = 1; g_reent_b->state = PT_PEER_DISCOVERED;
     g_reent_b->ip_addr = 0x0A000003UL; g_reent_b->platform_peer.tcp_fd = -1;
     g_ctx->peer_count = 2;
@@ -845,6 +850,7 @@ static void test_posix_accept_fd_reuse(void)
     }
     a->in_use = 1; a->state = PT_PEER_DISCOVERED;
     a->ip_addr = htonl(0x7F000001UL); a->platform_peer.tcp_fd = -1;
+    strcpy(a->name, "a");
     b->in_use = 1; b->state = PT_PEER_DISCOVERED;
     b->ip_addr = htonl(0x7F000002UL); b->platform_peer.tcp_fd = -1;
     g_ctx->peer_count = 2;
@@ -998,6 +1004,7 @@ static void test_auto_mesh_sweep(void)
 
     /* A connected peer is left alone. */
     hi->state = PT_PEER_CONNECTED; hi->connect_start = 0;
+    hi->linked = 1;
     g_ctx->current_time += PT_MESH_RETRY_INTERVAL;
     pt_mesh_dial_sweep(g_ctx);
     CHECK(g_connect_calls == 2, "connected peer not re-dialed");
@@ -1249,6 +1256,7 @@ static void test_accessors(void)
           "a peer not connected has no rank and takes none");
     q->in_use = 0;
     q->state = PT_PEER_CONNECTED;
+    q->linked = 1;
     CHECK(PT_GetPeerRank(pub, NULL) == 0, "nor does a free slot");
     reset_all_peers();
 }
@@ -1269,6 +1277,7 @@ static void test_peer_data(void)
     PT_SetPeerData(pub, &mine);
     PT_SetPeerData(NULL, &mine);
     p->state = PT_PEER_CONNECTED;
+    p->linked = 1;
     pt_handle_peer_disconnect(g_ctx, p, PT_QUIT);
     CHECK(PT_GetPeerData(pub) == &mine, "it stays through a disconnect");
     pt_remove_peer(g_ctx, p);
@@ -1811,6 +1820,7 @@ static void test_broadcast_results(void)
     q = &g_ctx->peers[1];
     q->in_use = 1;
     q->state = PT_PEER_CONNECTED;
+    q->linked = 1;
     g_ctx->peer_top = 2;
     q->txq_len = q->txq_size;
     g_tcp_window = 0;
@@ -2070,9 +2080,14 @@ static void test_udp_message(void)
     p = &g_ctx->peers[0];
     p->in_use = 1;
     p->state = PT_PEER_CONNECTED;
+    p->linked = 1;
     p->ip_addr = 0x0A000005UL;
+    p->linked = 0;
 
     reset_recorders();
+    pt_messaging_process_udp_data(g_ctx, PKT, sizeof(PKT), 0x0A000005UL);
+    CHECK(g_messages == 0, "none before the application is told of him");
+    p->linked = 1;
     pt_messaging_process_udp_data(g_ctx, PKT, sizeof(PKT), 0x0A000005UL);
     CHECK(g_messages == 1 && g_last_type == MSG_TYPE,
           "valid UDP message dispatched, with its type");
@@ -2390,6 +2405,8 @@ static void test_discovery_leave_connected(void)
     p = &g_ctx->peers[0];
     p->in_use = 1;
     p->state = PT_PEER_CONNECTED;
+    p->linked = 1;
+    p->linked = 1;
     p->ip_addr = 0x0A000009UL;
     strcpy(p->name, "Bob");
     g_ctx->peer_count = 1;
@@ -2473,6 +2490,7 @@ static void test_removal_callback_reconnect(void)
         p = &g_ctx->peers[0];
         p->in_use = 1;
         p->state = (phase == 0) ? PT_PEER_CONNECTED : PT_PEER_DISCOVERED;
+        p->linked = (phase == 0);
         p->connect_start = (phase == 0) ? 0 : 5;
         p->ip_addr = 0x0A000009UL;
         p->last_seen = 1;
@@ -2928,6 +2946,7 @@ static void test_discovery_timeout(void)
     live = &g_ctx->peers[1];
     live->in_use = 1;
     live->state = PT_PEER_CONNECTED;
+    live->linked = 1;
     live->ip_addr = 0x0A00000AUL;
     live->last_seen = 100;
 
@@ -2988,6 +3007,7 @@ static void test_peer_timeouts(void)
     p = &g_ctx->peers[0];
     p->in_use = 1;
     p->state = PT_PEER_CONNECTED;
+    p->linked = 1;
     p->connect_start = 0;
     p->last_tcp_send = 1000;
     p->last_tcp_activity = 1000 + PT_KEEPALIVE_INTERVAL; /* recent RX */
@@ -3006,6 +3026,7 @@ static void test_peer_timeouts(void)
     p = &g_ctx->peers[0];
     p->in_use = 1;
     p->state = PT_PEER_CONNECTED;
+    p->linked = 1;
     p->connect_start = 0;
     p->last_tcp_activity = 1000;
     p->last_tcp_send = 1000 + PT_TCP_TIMEOUT; /* recent TX: no keepalive due */
@@ -3135,6 +3156,7 @@ static void test_udp_keeps_link(void)
     p = &g_ctx->peers[0];
     p->in_use = 1;
     p->state = PT_PEER_CONNECTED;
+    p->linked = 1;
     p->connect_start = 0;
     p->ip_addr = 0x0A000005UL;
     p->last_tcp_activity = 1000;
@@ -3159,6 +3181,7 @@ static void test_udp_keeps_link(void)
     p = &g_ctx->peers[0];
     p->in_use = 1;
     p->state = PT_PEER_CONNECTED;
+    p->linked = 1;
     p->connect_start = 0;
     p->last_tcp_activity = 1000;
     p->last_udp = 1002;
@@ -3178,6 +3201,7 @@ static void test_udp_keeps_link(void)
     p = &g_ctx->peers[0];
     p->in_use = 1;
     p->state = PT_PEER_CONNECTED;
+    p->linked = 1;
     p->connect_start = 0;
     p->last_tcp_send = 1000;
     p->last_tcp_activity = 1000;
@@ -3368,6 +3392,7 @@ static void test_clock_step_back(void)
     reset_recorders();
     p = &g_ctx->peers[0];
     p->in_use = 1; p->state = PT_PEER_CONNECTED;
+    p->linked = 1;
     p->connect_start = 1000;
     p->last_tcp_send = 1000;
     p->last_tcp_activity = 1000;
@@ -3381,6 +3406,7 @@ static void test_clock_step_back(void)
     reset_recorders();
     p = &g_ctx->peers[0];
     p->in_use = 1; p->state = PT_PEER_CONNECTED;
+    p->linked = 1;
     p->last_tcp_send = 1000;
     p->last_tcp_activity = 1000;
     g_ctx->current_time = 990;
@@ -3453,6 +3479,7 @@ static void test_clock_step_back_recovers(void)
     reset_recorders();
     p = &g_ctx->peers[0];
     p->in_use = 1; p->state = PT_PEER_CONNECTED;
+    p->linked = 1;
     p->last_tcp_send = 1000;
     p->last_tcp_activity = 1000;
     g_ctx->peer_count = 1;
@@ -3530,6 +3557,7 @@ static void test_send_error_paths(void)
     p = &g_ctx->peers[0];
     p->in_use = 1;
     p->state = PT_PEER_CONNECTED;
+    p->linked = 1;
     pt_peer_reset_rx(p);
     p->last_tcp_send = 5;
     g_tcp_send_fail = 1;
@@ -3548,6 +3576,7 @@ static void test_send_error_paths(void)
     p = &g_ctx->peers[0];
     p->in_use = 1;
     p->state = PT_PEER_CONNECTED;
+    p->linked = 1;
     pt_peer_reset_rx(p);
     g_tcp_window = 3;
     st = PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, TCP_TYPE, big, 10);
@@ -3564,6 +3593,7 @@ static void test_send_error_paths(void)
     p = &g_ctx->peers[0];
     p->in_use = 1;
     p->state = PT_PEER_CONNECTED;
+    p->linked = 1;
     pt_peer_reset_rx(p);
     p->tcp_send_size = 20;             /* max_chunk_payload = 12 -> 3 chunks/30B */
     st = PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, TCP_TYPE, big, 30);
@@ -3935,6 +3965,7 @@ static void test_local_address(void)
     near = pt_alloc_peer(g_ctx);
     near->ip_addr = htonl(0x0A000007UL);
     near->state = PT_PEER_CONNECTED;
+    near->linked = 1;
     CHECK(PT_GetLocalIP(pub, NULL) == 0x0A000002UL &&
           PT_GetLocalIP(pub, (PT_Peer *)far) == 0xC6336405UL,
           "a connected one comes first");
@@ -4778,13 +4809,14 @@ static void test_posix_leave_on_accept(void)
     sa.sin_port = htons(PT_TCP_PORT);
     sa.sin_addr.s_addr = htonl(0x7F000001UL);
     CHECK(connect(client, (struct sockaddr *)&sa, sizeof(sa)) == 0, "a caller");
+    CHECK(write(client, ALIVE, sizeof(ALIVE)) == sizeof(ALIVE), "it speaks");
     fcntl(client, F_SETFL, fcntl(client, F_GETFL, 0) | O_NONBLOCK);
 
     PT_OnConnected((PT_Context *)g_ctx, on_conn_leave, NULL);
     g_left_fd = -1;
     deadline = now_ms() + WAIT_MS;
     while (g_left_fd < 0 && now_ms() < deadline) {
-        poll_posix_round();
+        PT_Poll((PT_Context *)g_ctx);
         wait_fd(client, POLLIN, 1);
     }
     CHECK(g_left_fd >= 0 && fcntl(g_left_fd, F_GETFD) != -1,
@@ -4825,8 +4857,9 @@ static void leave_then_end(int reset)
     } else {
         to.sin_port = htons(PT_TCP_PORT);
         CHECK(connect(tcp, (struct sockaddr *)&to, sizeof(to)) == 0, "a caller");
+        CHECK(write(tcp, ALIVE, sizeof(ALIVE)) == sizeof(ALIVE), "it speaks");
         deadline = now_ms() + WAIT_MS;
-        while (g_ctx->peer_count == 0 && now_ms() < deadline) {
+        while (g_connected == 0 && now_ms() < deadline) {
             PT_Poll((PT_Context *)g_ctx);
             wait_fd(tcp, POLLIN, 1);
         }
@@ -4875,6 +4908,7 @@ static int call_from(unsigned long ip)
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     a.sin_port = htons(PT_TCP_PORT);
     CHECK(connect(fd, (struct sockaddr *)&a, sizeof(a)) == 0, "a caller");
+    CHECK(write(fd, ALIVE, sizeof(ALIVE)) == sizeof(ALIVE), "it speaks");
     fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
     return fd;
 }
@@ -5573,6 +5607,7 @@ static void test_failed_dials_reported(void)
           "held dial: the failure is reported");
 
     p->state = PT_PEER_CONNECTED;
+    p->linked = 1;
     CHECK(PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p) == PT_OK &&
           p->connect_start == 0, "PT_Connect on a connected peer: PT_OK");
 
@@ -6253,7 +6288,7 @@ static void test_new_link_restarts_timers(void)
     reset_recorders();
     pt_complete_connect(g_ctx, p, 1);
     pt_check_peer_timeouts(g_ctx);
-    CHECK(g_disconnected == 0 && g_tcp_sends == 0,
+    CHECK(g_disconnected == 0 && g_tcp_sends == 1,     /* the hello */
           "no timeout or keepalive is due on a link just dialled");
 
     reset_all_peers();
@@ -6353,6 +6388,7 @@ static void test_nothing_past_the_last_slot(void)
 
     ghost->in_use = 1;
     ghost->state = PT_PEER_CONNECTED;
+    ghost->linked = 1;
     ghost->ip_addr = away;
     strcpy(ghost->name, "ghost");
     ghost->connect_start = 0;
@@ -6393,6 +6429,7 @@ static void test_nothing_past_the_last_slot(void)
     pt_discovery_broadcast(g_ctx);
     CHECK(ghost->in_use == 1, "not removed as ourselves");
     ghost->state = PT_PEER_CONNECTED;
+    ghost->linked = 1;
     ghost->ip_addr = away;
     g_ctx->discovery_listening = 1;
     g_ghost_cleanups = 0;
@@ -7183,7 +7220,124 @@ static void test_link_table(void)
     reset_all_peers();
 }
 
+/* A dialler's hello: a keep-alive whose payload is his name field.  Without
+   the NUL the whole field is filled with the name's first letter. */
+static size_t hello(unsigned char *to, const char *name, size_t with_nul)
+{
+    const size_t len = PT_NAME_MAX + 1;
+
+    to[0] = 0;
+    to[1] = (unsigned char)len;
+    to[2] = PT_MSG_TYPE_KEEPALIVE;
+    to[3] = 0;
+    memset(to + PT_TCP_HEADER_SIZE, with_nul ? 0 : name[0], len);
+    memcpy(to + PT_TCP_HEADER_SIZE, name, strlen(name));
+    return PT_TCP_HEADER_SIZE + len;
+}
+
+/* A call from an address never heard of, then these bytes on it. */
+static PT_Peer_Internal *called_by_stranger(const unsigned char *b, size_t n)
+{
+    PT_PlatformPeer link;
+    PT_Peer_Internal *p;
+
+    reset_all_peers();
+    reset_recorders();
+    memset(&link, 0, sizeof(link));
+    link.tcp_fd = -1;
+    p = incoming_from(inet_addr("10.1.2.3"), &link);
+    if (!p) return NULL;
+    CHECK(g_connected == 0, "no on_connected before the name is there");
+    stage_bytes(p, b, n);
+    pt_messaging_process_tcp_data(g_ctx, p);
+    return p;
+}
+
+/* PT_OnConnected names the peer, though it never announced itself to us. */
+static void test_name_comes_with_the_link(void)
+{
+    unsigned char b[64];
+    PT_Peer_Internal *p;
+    size_t n;
+
+    printf("[name_comes_with_the_link]\n");
+    n = hello(b, "Zed", 1);
+    p = called_by_stranger(b, n);
+    CHECK(p && g_connected == 1 && strcmp(p->name, "Zed") == 0,
+          "his name, then on_connected, once");
+
+    p = called_by_stranger(b, n - 1);
+    CHECK(p && g_connected == 0, "half a frame tells nothing yet");
+
+    n = hello(b, "a-name-of-thirty-one-bytes-long", 1);
+    p = called_by_stranger(b, n);
+    CHECK(p && strlen(p->name) == PT_NAME_MAX, "31 bytes are taken");
+    n = hello(b, "a-name-of-thirty-two-bytes-long!", 1);
+    p = called_by_stranger(b, n);
+    CHECK(p && g_connected == 1 && p->name[0] == '\0', "32 are not");
+    n = hello(b, "Zed", 0);
+    p = called_by_stranger(b, n);
+    CHECK(p && g_connected == 1 && p->name[0] == '\0', "nor without a NUL");
+
+    /* what a 2.0 peer says while idle is no name */
+    memset(b, 0, 10);
+    b[1] = PT_KEEPALIVE_SIZE;
+    b[2] = PT_MSG_TYPE_KEEPALIVE;
+    p = called_by_stranger(b, 4 + PT_KEEPALIVE_SIZE);
+    CHECK(p && g_connected == 1 && p->name[0] == '\0', "zeros are no name");
+
+    /* 1.x: an empty keepalive, or a message straight away */
+    memset(b, 0, 4);
+    b[2] = PT_MSG_TYPE_KEEPALIVE;
+    p = called_by_stranger(b, 4);
+    CHECK(p && g_connected == 1 && p->name[0] == '\0',
+          "a 1.x peer is announced by his first frame, without a name");
+    p = called_by_stranger(MSG_HI, sizeof(MSG_HI));
+    CHECK(p && strcmp(g_order, "CM") == 0, "on_connected before his message");
+    p = called_by_stranger(GOODBYE, sizeof(GOODBYE));
+    CHECK(p && g_connected == 1 && g_disconnected == 1,
+          "a goodbye at once: both are told");
+
+    /* gone before anything came: the application never heard of him */
+    p = called_by_stranger(b, 0);
+    if (p) pt_handle_peer_disconnect(g_ctx, p, PT_DISCONNECT_ERROR);
+    CHECK(g_connected == 0 && g_disconnected == 0, "neither callback");
+    CHECK(p && PT_GetPeerState((PT_Peer *)p) == PT_PEER_DISCOVERED,
+          "and he was never connected");
+}
+
+/* The one who dials says who he is, first thing on the link. */
+static void test_link_begins_with_the_name(void)
+{
+    PT_PlatformPeer link;
+    PT_Peer_Internal *p;
+    const size_t len = PT_NAME_MAX + 1;
+
+    printf("[link_begins_with_the_name]\n");
+    PT_PlatformOps *saved = install_mock_ops();
+
+    p = fresh_peer(PT_PEER_DISCONNECTED);
+    reset_recorders();
+    pt_complete_connect(g_ctx, p, 1);
+    CHECK(g_tcp_last_frame_len == PT_TCP_HEADER_SIZE + len &&
+          g_tcp_last_frame[2] == PT_MSG_TYPE_KEEPALIVE &&
+          memcmp(g_tcp_last_frame + 4, "seam-test", sizeof("seam-test")) == 0,
+          "the one who dialled");
+
+    reset_all_peers();
+    reset_recorders();
+    memset(&link, 0, sizeof(link));
+    link.tcp_fd = -1;
+    g_tcp_sends = 0;
+    CHECK(incoming_from(inet_addr("10.1.2.3"), &link) != NULL &&
+          g_tcp_sends == 0, "the one who was called has nothing to say");
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
 static void (*const g_tests[])(void) = {
+    test_name_comes_with_the_link,
+    test_link_begins_with_the_name,
     test_announces_own_name,
     test_callback_user_data,
     test_debug_datagram,

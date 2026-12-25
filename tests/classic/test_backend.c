@@ -3413,6 +3413,7 @@ int main(int argc, char **argv)
     size_t i;
 
     setvbuf(stdout, NULL, _IONBF, 0);
+    fake_callers_speak = 1;
     if (argc < 2) {
         for (i = 0; i < sizeof(tests) / sizeof(tests[0]); i++)
             printf("%s\n", tests[i].name);

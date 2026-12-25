@@ -583,22 +583,6 @@ void fake_dial_result(int c, int ok)
     }
 }
 
-void fake_feed(int c, const void *data, size_t len)
-{
-    EndpointRef ep = conn(c);
-    const unsigned char *p = (const unsigned char *)data;
-    while (len > 0 && ep->nseg < NSEG) {
-        size_t n = len > SEG ? SEG : len;
-        memcpy(ep->seg[ep->nseg], p, n);
-        ep->seglen[ep->nseg++] = n;
-        p += n;
-        len -= n;
-    }
-    if (!ep->armed) {
-        ep->armed = 1;
-        notify(ep, T_DATA);
-    }
-}
 
 void fake_close(int c, int orderly)
 {
@@ -696,6 +680,29 @@ void fake_late_accept_error(int hung)
     accept_error(hung ? s_hung_ep : s_last_ep);
 }
 
+static void ep_feed(EndpointRef ep, const void *data, size_t len)
+{
+    const unsigned char *p = (const unsigned char *)data;
+    while (len > 0 && ep->nseg < NSEG) {
+        size_t n = len > SEG ? SEG : len;
+        memcpy(ep->seg[ep->nseg], p, n);
+        ep->seglen[ep->nseg++] = n;
+        p += n;
+        len -= n;
+    }
+    if (!ep->armed) {
+        ep->armed = 1;
+        notify(ep, T_DATA);
+    }
+}
+
+void fake_feed(int c, const void *data, size_t len)
+{
+    ep_feed(conn(c), data, len);
+}
+
+int fake_callers_speak;
+
 void fake_advance(void)
 {
     int i, failed = 0;
@@ -717,6 +724,7 @@ void fake_advance(void)
             } else {
                 ep->connected = 1;
                 notify(ep, T_PASSCON);
+                if (fake_callers_speak) ep_feed(ep, "\0\0\376\0", 4);
             }
         }
         if (ep->used && ep->flow_blocked && !ep->dead && ep->window != 0) {

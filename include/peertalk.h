@@ -348,7 +348,7 @@ void PT_Poll(PT_Context *ctx);
    connection ended or a dial to it failed: it is then reported again without
    having been lost.
    A machine that connects to us before we hear it gets PT_OnConnected
-   first, with an empty name, and may never be reported here. */
+   first, and may never be reported here. */
 void PT_OnPeerDiscovered(PT_Context *ctx, PT_PeerCallback cb,
                          void *user_data);
 
@@ -360,7 +360,14 @@ void PT_OnPeerLost(PT_Context *ctx, PT_PeerCallback cb,
                    void *user_data);
 
 /* A connection is up, whether you dialled or they did. PT_Send works from
-   now until PT_OnDisconnected. */
+   now until PT_OnDisconnected.
+
+   The peer has its name here: the one who dials says it on the link. A
+   1.x peer does not. If he dials before we have heard him, this runs when
+   his first frame arrives (up to about 2 s later) and his name is "" until
+   he is heard. Until then PT_GetPeer lists him as connected, fast messages
+   from him are dropped, and a link that ends is told of by neither
+   callback. */
 void PT_OnConnected(PT_Context *ctx, PT_PeerCallback cb,
                     void *user_data);
 
@@ -437,8 +444,8 @@ int              PT_GetPeerCount(const PT_Context *ctx);
 PT_Peer         *PT_GetPeer(PT_Context *ctx, int index);
 
 /* The peer's own strings: they last as long as the peer, and the name may
-   change when it is announced again. The name is "" for a peer that
-   connected before being discovered. */
+   change when it is announced again. The name is "" for a 1.x peer that
+   connected before being discovered (and see PT_OnConnected). */
 const char      *PT_GetPeerName(const PT_Peer *peer);
 const char      *PT_GetPeerAddress(const PT_Peer *peer);
 unsigned long    PT_GetPeerIP(const PT_Peer *peer); /* as PT_GetLocalIP */

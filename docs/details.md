@@ -74,13 +74,13 @@ quarter more. Times are at 7.83 MHz.
 | `PT_Poll` with nothing to do, one peer | 1,118 | 0.14 |
 | `PT_Poll` with nothing to do | 2,000 | 0.26 |
 | `PT_Poll` that sends eight keep-alives (every 2 s when idle) | 46,660 | 6.0 |
-| `PT_Poll` with one keep-alive in | 4,078 | 0.52 |
+| `PT_Poll` with one keep-alive in | 4,160 | 0.53 |
 | `PT_Send`, fast, 32 bytes | 2,740 | 0.35 |
 | `PT_Send`, reliable, 32 bytes | 5,128 | 0.65 |
 | `PT_Broadcast`, fast, 32 bytes to eight | 22,682 | 2.9 |
-| a fast message in, 32 bytes, to the end of its callback | 2,098 | 0.27 |
-| `PT_Poll` with one reliable message of 32 bytes in | 4,440 | 0.57 |
-| `PT_Poll` with twenty reliable messages of 8 bytes in one read | 16,532 | 2.1 |
+| a fast message in, 32 bytes, to the end of its callback | 2,122 | 0.27 |
+| `PT_Poll` with one reliable message of 32 bytes in | 4,482 | 0.57 |
+| `PT_Poll` with twenty reliable messages of 8 bytes in one read | 16,612 | 2.1 |
 
 MacTCP's share of an empty poll (looking at its blocks and streams) is measured
 on an emulated Mac SE at its own speed: 0.69 ms with nobody there, 0.8 ms with
@@ -93,7 +93,8 @@ before it for the first program to use it), `PT_StartDiscovery` 33 ms,
 
 On the wire a 32-byte message is a 35-byte datagram or 36 bytes of the stream.
 A keep-alive is 10 bytes each way (6 of them say the sender is 2.0, and an
-older peer skips them), every 2 s on a
+older peer skips them; the first on a link, from the one who dialled, is
+36 bytes and holds his name), every 2 s on a
 link with nothing else to send, and every 5 s while fast messages go to a
 2.0 peer: seven links of a game that sends fast messages all the time cost 1.4
 keep-alives a second each way, not 3.5. Each machine also sends one
@@ -197,6 +198,9 @@ Results that differ:
 - A fast message over 1400 bytes is refused with `PT_ERR_NO_ROOM` (was
   `PT_ERR_SEND_FAILED`), by `PT_Broadcast` even with nobody connected.
 - No peer is reported and no connection taken before `PT_StartDiscovery`.
+- A peer that dials before it is heard has its name in `PT_OnConnected`: it
+  sends its name first on the link. A 1.x peer sends none, so
+  `PT_OnConnected` waits for his first frame and shows "" for his name.
 - After `PT_Disconnect` or `PT_DisconnectAll`, auto-mesh on neither machine
   dials the other until its app calls `PT_Connect` or
   `PT_EnableAutoMesh(ctx, 1)` (was redialled within about 2 s).

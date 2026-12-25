@@ -260,7 +260,8 @@ typedef struct PT_Peer_Internal {
     const void    *txq_holder;  /* the PT_Parting reading the queue (or send
                                    buffer) in the background; do not reuse */
     int            dial_held;   /* PT_Connect waits for that close */
-    int           linked;      /* has been connected at least once */
+    int           linked;      /* the app has been told of a link to it: 0
+                                  on a CONNECTED peer until his name comes */
     int           auto_dial;   /* the dial is auto-mesh's, not the app's */
     int           held;        /* an app disconnected: auto-mesh leaves it */
     int           dial_why;    /* PT_WHY_* of the last dial */
@@ -480,6 +481,9 @@ void      pt_link_service(const PT_LinkPool *pool, int i,
 
 void      pt_messaging_send_goodbye(PT_Context_Internal *ctx,
                                     PT_Peer_Internal *peer);
+void      pt_messaging_send_hello(PT_Context_Internal *ctx,
+                                  PT_Peer_Internal *peer);
+void      pt_announce(PT_Context_Internal *ctx, PT_Peer_Internal *peer);
 void      pt_messaging_send_keepalive(PT_Context_Internal *ctx,
                                       PT_Peer_Internal *peer);
 void      pt_messaging_process_tcp_data(PT_Context_Internal *ctx,
