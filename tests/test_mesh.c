@@ -139,10 +139,12 @@ static void on_error(PT_Peer *p, PT_Status e, const char *desc, void *d)
               p ? PT_GetPeerAddress(p) : "(none)", (int)e, desc ? desc : "");
 }
 
-/* A run with no connection at all proved nothing. */
-static int mesh_failed(int dead)
+/* A run that ends with no live link proved nothing, or lost the mesh.  A node
+   started late is given a shorter --secs, so that the others are still there
+   when it ends. */
+static int mesh_failed(int dead, int live)
 {
-    return dead > 0 || g_connects == 0;
+    return dead > 0 || live == 0;
 }
 
 int main(int argc, char **argv)
@@ -256,10 +258,10 @@ int main(int argc, char **argv)
     } else if (live > 0) {
         TEST_LOG("*** PASS ***");
     } else {
-        TEST_LOG("*** INCONCLUSIVE: no peers connected ***");
+        TEST_LOG("*** FAIL: no live link at the end ***");
     }
 
     PT_Shutdown(g_ctx);
     test_shutdown_logging();
-    return mesh_failed(dead) ? 1 : 0;
+    return mesh_failed(dead, live) ? 1 : 0;
 }

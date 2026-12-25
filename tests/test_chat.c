@@ -7,7 +7,7 @@
  * messages of increasing sizes (10B to 4KB on Mac, 10B to 65KB on POSIX)
  * with 1s spacing. Both validate integrity of received messages.
  *
- * PASS: sent > 0, received >= 1, integrity OK
+ * PASS: every size sent, every size received, in order and intact
  * Auto-exit: After all sizes sent + grace period, or solo timeout
  */
 
@@ -125,7 +125,10 @@ static void on_chat(PT_Peer *peer, unsigned char type, const void *data,
     (void)user; (void)type;
     (void)peer;
 
-    for (i = 0; i < len; i++) {
+    if (g_msgs_received >= NUM_TEST_SIZES ||
+        len != test_sizes[g_msgs_received]) valid = 0;
+
+    for (i = 0; valid && i < len; i++) {
         if (msg[i] != (char)('A' + (i % 26))) {
             valid = 0;
             break;
@@ -207,8 +210,8 @@ int main(int argc, char **argv)
     TEST_LOG("Sent: %d, Received: %d", g_msgs_sent, g_msgs_received);
     TEST_LOG("Integrity: %s", g_integrity_ok ? "ok" : "CORRUPT");
 
-    passed = test_verdict(g_integrity_ok && (g_msgs_sent > 0) &&
-                          (g_msgs_received >= 1));
+    passed = test_verdict(g_integrity_ok && (g_msgs_sent == NUM_TEST_SIZES) &&
+                          (g_msgs_received == NUM_TEST_SIZES));
 
     if (passed) {
         TEST_LOG("*** PASS ***");
