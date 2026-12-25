@@ -69,7 +69,9 @@ int pt_parting_over(PT_Parting *p, const PT_Context_Internal *ctx)
     return p->left > 0 && p->peer->txq_holder != p;
 }
 
-/* Append to the ring.  The caller has checked the space. */
+/* Append to the ring.  The caller has checked the space.  (gcc -fanalyzer
+   calls data unset here: it loses that a frame with no payload, whose
+   pointer is NULL, has left at len == 0.) */
 static void txq_put(PT_Peer_Internal *peer, const void *data, size_t len)
 {
     size_t tail = peer->txq_head + peer->txq_len;

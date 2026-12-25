@@ -277,7 +277,9 @@ static int usable_iface(const struct ifaddrs *ifa)
 }
 
 /* Record an interface's address, and its broadcast address unless one on
-   the same subnet is listed already (net[] holds those subnets). */
+   the same subnet is listed already (net[] holds those subnets, the first
+   bcast_count of it: gcc -fanalyzer's "uninitialized" is a false alarm,
+   both start at nothing in scan_interfaces). */
 static void add_iface(PT_Context_Internal *ctx, const struct ifaddrs *ifa,
                       in_addr_t ip, in_addr_t *net, int primary)
 {
@@ -551,6 +553,7 @@ static PT_Status posix_tcp_listen(PT_Context_Internal *ctx)
 
     if (g_posix.listening) return PT_OK;
 
+    /* kept until posix_shutdown closes it (no leak, as -fanalyzer has it) */
     if (listen(g_posix.tcp_listen_fd, 8) < 0) {
         log_port_failure("TCP", PT_TCP_PORT);
         return PT_ERR_INIT;
