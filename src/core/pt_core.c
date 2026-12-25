@@ -182,7 +182,7 @@ static const char *pt_dial_text(const PT_Peer_Internal *peer,
         "Connection failed", "Connection refused", "Peer unreachable",
         "Connection timed out"
     };
-    return status == PT_ERR_NO_ROOM ? "No free connection"
+    return status == PT_ERR_NO_ROOM ? PT_NO_ROOM_TEXT
                                     : why[peer->dial_why];
 }
 
@@ -214,7 +214,7 @@ static void pt_silent_dial(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
     peer->silent_at = ctx->current_time;
     peer->backoff = (unsigned char)(peer->backoff == 0 ? 2 :
         pt_at_most(peer->backoff * 2, PT_BACKOFF_MAX));
-    pt_report_dial(ctx, peer, PT_ERR_SEND_FAILED);
+    pt_report_dial(ctx, peer, PT_ERR_DIAL_FAILED);
 }
 
 PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx)
@@ -363,16 +363,14 @@ static int pt_dial_gives_way(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
     return 1;
 }
 
-/* Buffers for a caller, or a warning that every link is taken. */
-static int pt_link_room(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
+/* Every link is taken: tell the network, and the app once a minute. */
+static void pt_no_link(PT_Context_Internal *ctx)
 {
-    if (pt_memory_lend(ctx, peer)) return 1;
     pt_discovery_broadcast_flag(ctx, PT_DISCOVERY_FLAG_FULL);
     if (pt_warn_due(ctx, &ctx->slots_warned)) {
         pt_fire_error(ctx, NULL, PT_ERR_NO_ROOM,
-                      "No free link for incoming connection");
+                      PT_NO_ROOM_TEXT);
     }
-    return 0;
 }
 
 /* A slot for a caller never heard of; NULL if every one is taken, or no
@@ -394,12 +392,13 @@ static PT_Peer_Internal *pt_new_caller(PT_Context_Internal *ctx,
            platform seam. */
         if (pt_warn_due(ctx, &ctx->slots_warned)) {
             pt_fire_error(ctx, NULL, PT_ERR_NO_ROOM,
-                          "No peer slots for incoming connection");
+                          PT_NO_ROOM_TEXT);
         }
         return NULL;
     }
-    if (!pt_link_room(ctx, peer)) {
-        peer->in_use = 0;       /* a stranger we cannot hold is not kept */
+    if (!pt_memory_lend(ctx, peer)) {
+        peer->in_use = 0;   /* before the app looks at its peer list */
+        pt_no_link(ctx);       /* a stranger we cannot hold is not kept */
         return NULL;
     }
     peer->ip_addr = peer_ip;
@@ -442,7 +441,10 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
         !pt_dial_gives_way(ctx, peer, peer_ip)) return NULL;
 
     if (!peer) peer = pt_new_caller(ctx, peer_ip);
-    else if (!pt_link_room(ctx, peer)) return NULL;
+    else if (!pt_memory_lend(ctx, peer)) {
+        pt_no_link(ctx);
+        return NULL;
+    }
     if (!peer) return NULL;
 
     /* Accept the connection.  A slot without a link has empty buffers: a
@@ -513,7 +515,9 @@ static void pt_release_transport(PT_Context_Internal *ctx,
 void pt_remove_peer(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
 {
     pt_release_transport(ctx, peer);
-    if (ctx->callbacks.on_peer_lost) {
+    /* A caller who never sent his name goes as he came: unannounced */
+    if (ctx->callbacks.on_peer_lost &&
+        (peer->linked || peer->name[0] != '\0')) {
         ctx->callbacks.on_peer_lost((PT_Peer *)peer,
                                     ctx->callbacks.on_peer_lost_data);
     }
@@ -545,7 +549,7 @@ void pt_complete_connect(PT_Context_Internal *ctx,
         CLOG_INFO("TCP connected to %s", pt_who(peer));
         pt_messaging_send_hello(ctx, peer);
     } else {
-        pt_fail_dial(ctx, peer, PT_ERR_SEND_FAILED);
+        pt_fail_dial(ctx, peer, PT_ERR_DIAL_FAILED);
     }
 }
 
@@ -1020,7 +1024,7 @@ void pt_check_peer_timeouts(PT_Context_Internal *ctx)
                 PT_CONNECT_TIMEOUT) {
             CLOG_WARN("Connect timeout for %s", pt_who(&ctx->peers[i]));
             ctx->peers[i].dial_why = PT_WHY_TIMEOUT;
-            pt_fail_dial(ctx, &ctx->peers[i], PT_ERR_SEND_FAILED);
+            pt_fail_dial(ctx, &ctx->peers[i], PT_ERR_DIAL_FAILED);
         }
 
         /* TCP keepalive — send if no TCP data sent recently */
@@ -1119,6 +1123,7 @@ static void pt_flush_peers(PT_Context_Internal *ctx)
     /* nothing left queued, and so no send failed: no peer to look at */
     if (!ctx->tx_dirty) return;
     ctx->tx_dirty = 0;                  /* pt_txq_flush sets it again */
+    /* mull-ignore-next: cxx_lt_to_le, the slot past the last is free */
     for (i = 0; i < ctx->peer_top; i++) {
         PT_Peer_Internal *p = &ctx->peers[i];
         if (!p->in_use || p->state != PT_PEER_CONNECTED) continue;
@@ -1195,6 +1200,7 @@ void PT_Poll(PT_Context *pub_ctx)
        68000 5 % of an empty poll, hence this test.  Unsigned: true at or
        past the timer, and for one more than an interval ahead, armed before
        the clock wrapped. */
+    /* mull-ignore-next: cxx_sub_to_add, the sweep asks again */
     if (ctx->mesh_dial_timer - ctx->current_time - 1 >=
         PT_MESH_RETRY_INTERVAL) pt_mesh_dial_sweep(ctx);
 
@@ -1261,15 +1267,6 @@ void PT_OnError(PT_Context *pub_ctx, PT_ErrorCallback cb,
     if (!ctx) return;
     ctx->callbacks.on_error = cb;
     ctx->callbacks.on_error_data = user_data;
-}
-
-void PT_OnOtherApp(PT_Context *pub_ctx, PT_OtherAppCallback cb,
-                   void *user_data)
-{
-    PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
-    if (!ctx) return;
-    ctx->callbacks.on_other_app = cb;
-    ctx->callbacks.on_other_app_data = user_data;
 }
 
 /* ------------------------------------------------------------------ */

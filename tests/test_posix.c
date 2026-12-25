@@ -68,6 +68,7 @@ static struct {
     struct sockaddr_in to[16];  /* sendto's destinations */
     int to_fd[16], sends_to;
     int sendto_fails;           /* bit n: the nth call fails */
+    int sendto_errno;           /* what with; 0: no way there */
     struct sockaddr_in dialled;
     int nfds;
     struct timeval wait;
@@ -163,7 +164,7 @@ static ssize_t t_sendto(int fd, const void *p, size_t n, int flags,
         t.to_fd[i] = fd;
     }
     if (t.sendto_fails & (1 << i)) {
-        errno = ENETUNREACH;
+        errno = t.sendto_errno ? t.sendto_errno : ENETUNREACH;
         return -1;
     }
     return (ssize_t)n;
@@ -524,6 +525,21 @@ static void test_ports_taken(void)
     port_taken(2, "UDP", EADDRINUSE);
 }
 
+/* One context a program: a second one would take the first one's sockets. */
+static void test_second_init(void)
+{
+    PT_Context *ctx = NULL;
+
+    start();
+    g_log[0] = '\0';
+    CHECK(PT_Init(&ctx, "x") == PT_ERR_INIT && !ctx, "no second one");
+    CHECK(logged("already running"), "and the log says why");
+    CHECK(t.closes == 0, "the first keeps its sockets");
+    stop();
+    start();            /* after PT_Shutdown it may be asked for again */
+    stop();
+}
+
 static void test_fd_beyond_select(void)
 {
     PT_Context *ctx = NULL;
@@ -769,10 +785,13 @@ static int went(int i, const char *ip, unsigned short port, int fd)
 
 static PT_Status broadcast(unsigned short port, int primary, int fails)
 {
+    int why = t.sendto_errno;           /* net() starts afresh */
+
     net(primary ? "10.0.0.1" : NULL);
     add_if("10.0.0.1", UP);
     add_if("10.0.1.1", UP);
     t.sendto_fails = fails;
+    t.sendto_errno = why;
     if (port != PT_DISCOVERY_PORT) scan_interfaces(g_ctx);
     return posix_udp_broadcast(g_ctx, port, "x", 1);
 }
@@ -793,6 +812,11 @@ static void test_broadcast(void)
           "unless that failed");
     CHECK(broadcast(9, 0, 3) == PT_OK, "one way out is enough");
     CHECK(broadcast(9, 0, 7) == PT_ERR_SEND_FAILED, "none is a failure");
+    t.sendto_errno = EAGAIN;
+    CHECK(broadcast(9, 0, 7) == PT_ERR_QUEUE_FULL, "no room is not a break");
+    t.sendto_errno = ENOBUFS;
+    CHECK(broadcast(9, 0, 7) == PT_ERR_QUEUE_FULL, "nor no buffers");
+    t.sendto_errno = 0;
     stop();
 }
 
@@ -807,6 +831,11 @@ static void test_udp_send(void)
     t.sendto_fails = 2;
     CHECK(posix_udp_send(g_ctx, p, 9, "x", 1) == PT_ERR_SEND_FAILED,
           "or says it failed");
+    t.sendto_errno = EWOULDBLOCK;
+    t.sends_to = 0;
+    t.sendto_fails = 1;
+    CHECK(posix_udp_send(g_ctx, p, 9, "x", 1) == PT_ERR_QUEUE_FULL,
+          "a full buffer: try later");
     peer_out(p);
     stop();
 }
@@ -861,7 +890,7 @@ static void dial_fails(PT_Peer_Internal *p, int err, int why)
 {
     t_reset();
     t_fail(S_CONNECT, err, 1);
-    CHECK(posix_tcp_connect(g_ctx, p) == PT_ERR_SEND_FAILED, "dial failed");
+    CHECK(posix_tcp_connect(g_ctx, p) == PT_ERR_DIAL_FAILED, "dial failed");
     CHECK(p->dial_why == why && t.closes == 1, "why, and closed");
     CHECK(p->platform_peer.tcp_fd == -1, "no socket kept");
 }
@@ -900,10 +929,10 @@ static void test_dial(void)
     dial_fails(p, EPERM, PT_WHY_UNKNOWN);
     t_reset();
     t_fail(S_SOCKET, EMFILE, 1);
-    CHECK(posix_tcp_connect(g_ctx, p) == PT_ERR_SEND_FAILED, "no socket");
+    CHECK(posix_tcp_connect(g_ctx, p) == PT_ERR_DIAL_FAILED, "no socket");
     t_reset();
     t.socket_returns = FD_SETSIZE;
-    CHECK(posix_tcp_connect(g_ctx, p) == PT_ERR_SEND_FAILED &&
+    CHECK(posix_tcp_connect(g_ctx, p) == PT_ERR_DIAL_FAILED &&
           was_closed(FD_SETSIZE) && t.calls[S_CONNECT] == 0,
           "nor one select cannot watch");
     peer_out(p);
@@ -1411,6 +1440,7 @@ int main(void)
     free_ports();
 
     test_ports_taken();
+    test_second_init();
     test_fd_beyond_select();
     test_socket_setup();
     test_descriptor_zero();

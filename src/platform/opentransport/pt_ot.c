@@ -119,6 +119,7 @@ typedef struct {
 
     /* Event-iterator state (next_event) */
     int             ev_cursor;   /* next TCP endpoint; 0 starts a round */
+    int             open;       /* between PT_Init and PT_Shutdown */
 } OTState;
 
 static OTState g_ot;
@@ -577,6 +578,11 @@ static PT_Status ot_init(PT_Context_Internal *ctx)
     int count;
     InetInterfaceInfo info;
 
+    if (g_ot.open) {
+        CLOG_ERR("%s", PT_RUNNING_TEXT);
+        return PT_ERR_INIT;
+    }
+
     /* every endpoint invalid (kOTInvalidEndpointRef is 0), every link free */
     memset(&g_ot, 0, sizeof(g_ot));
 
@@ -623,6 +629,7 @@ static PT_Status ot_init(PT_Context_Internal *ctx)
               ctx->local_ip & 0xFF);
 
     pt_mac_leave_watch(ctx);
+    g_ot.open = 1;
     return PT_OK;
 
 fail:
@@ -641,6 +648,7 @@ static void ot_shutdown(PT_Context_Internal *ctx)
         }
     }
     release_all();
+    g_ot.open = 0;
 }
 
 /* Returns 1 if a pending unit data error was consumed.  Not logged: a log
@@ -667,6 +675,7 @@ static PT_Status send_datagram(EndpointRef ep, InetHost host,
 
     res = OTSndUData(ep, &udata);
     if (clear_uderr(ep, res)) res = OTSndUData(ep, &udata);
+    if (res == kOTFlowErr) return PT_ERR_QUEUE_FULL;
     return (res == kOTNoError) ? PT_OK : PT_ERR_SEND_FAILED;
 }
 
@@ -768,7 +777,7 @@ static PT_Status ot_tcp_connect(PT_Context_Internal *ctx,
     /* Async connect returns kOTNoDataErr (not yet complete) */
     if (res != kOTNoError && res != kOTNoDataErr) {
         CLOG_DEBUG("OTConnect failed: %d", (int)res);
-        return PT_ERR_SEND_FAILED;
+        return PT_ERR_DIAL_FAILED;
     }
 
     pt_link_to(&slot->link, PT_LINK_DIALING);
@@ -1018,7 +1027,7 @@ static void accept_listening(PT_Context_Internal *ctx)
             OTSndDisconnect(g_ot.listener_ep, &call);
             if (pt_warn_due(ctx, &ctx->slots_warned)) {
                 pt_fire_error(ctx, NULL, PT_ERR_NO_ROOM,
-                              "No endpoint slots for incoming");
+                              PT_NO_ROOM_TEXT);
             }
             continue;
         }

@@ -222,7 +222,7 @@ typedef struct PT_Callbacks {
     void                 *on_message_data[256];
     PT_ErrorCallback      on_error;
     void                 *on_error_data;
-    PT_OtherAppCallback   on_other_app;
+    int                 (*on_other_app)(const char *app_id, void *user_data);
     void                 *on_other_app_data;
 } PT_Callbacks;
 
@@ -289,6 +289,10 @@ typedef struct PT_Peer_Internal {
 
 /* A link the application has been told of: connected, and he has been heard.
    Nothing is sent over, or counted on, any other. */
+/* One sentence for a user, whichever table or pool is full. */
+#define PT_RUNNING_TEXT "PeerTalk is already running: one context a program"
+#define PT_NO_ROOM_TEXT "Too many machines: no room for another"
+
 #define PT_LINK_UP(p) ((p)->state == PT_PEER_CONNECTED && (p)->linked)
 
 /* ------------------------------------------------------------------ */

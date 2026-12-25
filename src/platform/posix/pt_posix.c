@@ -9,6 +9,7 @@
 #endif
 
 #include "pt_internal.h"  /* IWYU pragma: keep: used under the #ifdef */
+#include "pt_other_app.h"
 
 #ifdef PT_PLATFORM_POSIX
 
@@ -78,6 +79,7 @@ typedef struct {
     int    ev_cursor;       /* next peer index to examine */
 
     PosixClosing closing[PT_MAX_PEERS]; /* by peer slot */
+    int             open;       /* between PT_Init and PT_Shutdown */
 } PosixState;
 
 #define UDP_DRAIN_MAX 32 /* datagrams per socket per poll */
@@ -370,6 +372,10 @@ static void scan_interfaces(PT_Context_Internal *ctx)
 
 static PT_Status posix_init(PT_Context_Internal *ctx)
 {
+    if (g_posix.open) {
+        CLOG_ERR("%s", PT_RUNNING_TEXT);
+        return PT_ERR_INIT;
+    }
     memset(&g_posix, 0, sizeof(g_posix));
     g_posix.discovery_fd = -1;
     g_posix.tcp_listen_fd = -1;
@@ -418,6 +424,8 @@ static PT_Status posix_init(PT_Context_Internal *ctx)
         CLOG_INFO("Initialized (IP: %s)", inet_ntoa(addr));
         (void)addr;     /* unused when CLOG_MIN_LEVEL strips the line */
     }
+
+    g_posix.open = 1;
 
     return PT_OK;
 }
@@ -500,6 +508,7 @@ static void posix_shutdown(PT_Context_Internal *ctx)
     close_fd(&g_posix.discovery_fd);
     close_fd(&g_posix.tcp_listen_fd);
     close_fd(&g_posix.udp_msg_fd);
+    g_posix.open = 0;
 }
 
 static int send_datagram(int fd, in_addr_t ip, unsigned short port,
@@ -513,6 +522,13 @@ static int send_datagram(int fd, in_addr_t ip, unsigned short port,
     addr.sin_addr.s_addr = ip;
     return sendto(fd, data, len, 0,
                   (struct sockaddr *)&addr, sizeof(addr)) >= 0;
+}
+
+/* What a refused datagram was: no room for it now, or no way out. */
+static PT_Status refused(void)
+{
+    return (errno == EAGAIN || errno == EWOULDBLOCK || errno == ENOBUFS) ?
+        PT_ERR_QUEUE_FULL : PT_ERR_SEND_FAILED;
 }
 
 /* 255.255.255.255 leaves by one interface (the default route's) and is
@@ -539,7 +555,7 @@ static PT_Status posix_udp_broadcast(PT_Context_Internal *ctx,
     for (i = first; i < g_posix.bcast_count; i++) {
         sent |= send_datagram(fd, g_posix.bcast[i], port, data, len);
     }
-    return sent ? PT_OK : PT_ERR_SEND_FAILED;
+    return sent ? PT_OK : refused();
 }
 
 static PT_Status posix_udp_send(PT_Context_Internal *ctx,
@@ -550,7 +566,7 @@ static PT_Status posix_udp_send(PT_Context_Internal *ctx,
     (void)ctx;
 
     return send_datagram(g_posix.udp_msg_fd, peer->ip_addr, port, data, len) ?
-        PT_OK : PT_ERR_SEND_FAILED;
+        PT_OK : refused();
 }
 
 static PT_Status posix_udp_listen(PT_Context_Internal *ctx,
@@ -602,8 +618,8 @@ static PT_Status posix_tcp_connect(PT_Context_Internal *ctx,
     (void)ctx;
 
     fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) return PT_ERR_SEND_FAILED;
-    if (!fd_fits_select(fd)) return PT_ERR_SEND_FAILED;
+    if (fd < 0) return PT_ERR_DIAL_FAILED;
+    if (!fd_fits_select(fd)) return PT_ERR_DIAL_FAILED;
 
     make_nonblocking(fd);
     set_nosigpipe(fd);
@@ -619,7 +635,7 @@ static PT_Status posix_tcp_connect(PT_Context_Internal *ctx,
         if (errno != EINPROGRESS && errno != EINTR) {
             peer->dial_why = dial_why(errno);
             close(fd);
-            return PT_ERR_SEND_FAILED;
+            return PT_ERR_DIAL_FAILED;
         }
     }
 
@@ -912,3 +928,14 @@ PT_PlatformOps *posix_get_ops(void)
 }
 
 #endif /* PT_PLATFORM_POSIX */
+
+/* ---- for a hub (pt_other_app.h) ---- */
+
+void PT_OnOtherApp(PT_Context *pub_ctx, PT_OtherAppCallback cb,
+                   void *user_data)
+{
+    PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
+    if (!ctx) return;
+    ctx->callbacks.on_other_app = cb;
+    ctx->callbacks.on_other_app_data = user_data;
+}

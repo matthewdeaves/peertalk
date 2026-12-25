@@ -170,6 +170,7 @@ typedef struct {
     /* next_event() iterator state: UDP + accepts handled once per round,
        then one per-stream lifecycle event handed back per call. */
     int           ev_cursor;   /* next TCP stream index to examine */
+    int             open;       /* between PT_Init and PT_Shutdown */
 } MacTCPState;
 
 static MacTCPState g_mactcp;
@@ -711,6 +712,10 @@ static PT_Status mactcp_init(PT_Context_Internal *ctx)
     int count;
     OSErr err;
 
+    if (g_mactcp.open) {
+        CLOG_ERR("%s", PT_RUNNING_TEXT);
+        return PT_ERR_INIT;
+    }
     memset(&g_mactcp, 0, sizeof(g_mactcp));
 
     /* Open MacTCP driver */
@@ -757,6 +762,7 @@ static PT_Status mactcp_init(PT_Context_Internal *ctx)
 
     init_param_blocks();
     pt_mac_leave_watch(ctx);
+    g_mactcp.open = 1;
     return PT_OK;
 
 fail:
@@ -851,6 +857,7 @@ static void mactcp_shutdown(PT_Context_Internal *ctx)
     pt_mac_leave_unwatch();
     send_leave_first();
     release_all();
+    g_mactcp.open = 0;
 }
 
 /* Queue a datagram without waiting.  With every block still in flight it is
@@ -1451,7 +1458,7 @@ static void begin_round(PT_Context_Internal *ctx)
     /* (asked here: a call is dear on a 68000) */
     if (g_mactcp.warn_quit) {
         g_mactcp.warn_quit = 0;
-        pt_fire_error(ctx, NULL, PT_ERR_INIT,
+        pt_fire_error(ctx, NULL, PT_ERR_SLOW_QUIT,
                       "No system heap: quitting may wait for the network");
     }
     if (g_mactcp.discovery_udp.restart) {

@@ -56,9 +56,8 @@ typedef enum {
     PT_ERR_INIT,          /* no memory or no network at start-up, or a port
                              is taken; the log says which */
     PT_ERR_NOT_CONNECTED, /* PT_Send: no connection to this peer */
-    PT_ERR_SEND_FAILED,   /* the network would not take it (PT_Send: a
-                             broken link, or no network), or (PT_Connect,
-                             PT_OnError) a dial failed */
+    PT_ERR_SEND_FAILED,   /* a send: the link is broken, or there is no
+                             network */
     PT_ERR_INVALID_ARG,   /* NULL, a name over 31 bytes, a reserved message
                              type, PT_Connect to a lost peer, or an identity
                              PT_SetAppID will not take */
@@ -66,8 +65,11 @@ typedef enum {
                              PT_MAX_FAST_SIZE fast), no free connection for a
                              dial, here or (PT_OnError) at the far end, or
                              (PT_OnError) no free peer slot */
-    PT_ERR_QUEUE_FULL     /* a send: nothing was taken and nothing is wrong
+    PT_ERR_QUEUE_FULL,    /* a send: nothing was taken and nothing is wrong
                              with the link.  Try later, after PT_Poll */
+    PT_ERR_DIAL_FAILED,   /* (PT_Connect, PT_OnError) a dial failed */
+    PT_ERR_SLOW_QUIT      /* (PT_OnError, classic Mac) a warning at the first
+                             PT_Poll: PT_Shutdown may wait for the network */
 } PT_Status;
 
 typedef enum {
@@ -145,7 +147,9 @@ PT_Status PT_Init(PT_Context **ctx, const char *name);
 
 /* PT_Shutdown tells the other machines this one is leaving, fires no
    callbacks and frees ctx. The others report it as PT_QUIT and drop whatever
-   of yours they have not read yet.
+   of yours they have not read yet. It says so in one datagram before it
+   drops the links: a machine that loses that one may see its link end as
+   PT_DISCONNECT_ERROR instead.
 
    On MacTCP and Open Transport streams and endpoints left open keep calling
    into memory that is gone, so call it on every way out. A program forced to
@@ -202,14 +206,6 @@ void      PT_StopDiscovery(PT_Context *ctx);
 #define PT_APP_ID_MAX 15
 PT_Status PT_SetAppID(PT_Context *ctx, const char *app_id);
 
-/* For a program that serves several identities on one machine, a context for
-   each.  Called as PeerTalk notes a machine running another program than
-   this context's: nonzero says "that one is served", and no "Ignoring" line
-   is logged.  It must not call PeerTalk.  cb NULL ends it. */
-typedef int (*PT_OtherAppCallback)(const char *app_id, void *user_data);
-void      PT_OnOtherApp(PT_Context *ctx, PT_OtherAppCallback cb,
-                        void *user_data);
-
 /* ------------------------------------------------------------------ */
 /* Connections                                                         */
 /* ------------------------------------------------------------------ */
@@ -236,11 +232,11 @@ void      PT_OnOtherApp(PT_Context *ctx, PT_OtherAppCallback cb,
    that takes the call and closes without a word (it has no free link, or
    has stopped answering) is a failed dial, and neither PT_OnConnected nor
    PT_OnDisconnected runs. It is PT_ERR_NO_ROOM where the far end said it
-   is full, PT_ERR_SEND_FAILED otherwise. After such a dial auto-mesh waits
+   is full, PT_ERR_DIAL_FAILED otherwise. After such a dial auto-mesh waits
    2 s before the next, then twice as long each time up to 60 s, until a
-   link to that peer is heard from; PT_Connect dials at once. A dial is given up after 15 s; one asked for while
-   the last link to that peer is still closing waits for that first (up to
-   8 s more). PT_OK also means a dial is already under way, or the peer is
+   link to that peer is heard from; PT_Connect dials at once. A dial is
+   given up after 15 s; one asked for while the last link to that peer is
+   still closing waits for that first (up to 8 s more). PT_OK also means a dial is already under way, or the peer is
    already connected (then nothing is done and nothing fires). Any other
    status means no dial was started.
 
@@ -317,9 +313,9 @@ void      PT_RegisterMessage(PT_Context *ctx, unsigned char type,
 
    Reliable messages wait in a queue for each link. One of
    PT_MAX_MESSAGE_SIZE always fits an empty queue. It holds about 73 KB on
-   Mac OS X and POSIX and on a classic Mac with 8 MB free at PT_Init, 19 KB
-   with 2 MB free, and 5.5 KB with less: there, a second long message sent
-   before a PT_Poll may well be refused. */
+   Mac OS X and POSIX. A classic Mac sizes it from the memory free at
+   PT_Init (the table in docs/details.md); with the least, a second long
+   message sent before a PT_Poll may well be refused. */
 PT_Status PT_Send(PT_Context *ctx, PT_Peer *peer,
                   unsigned char type, const void *data, size_t len);
 
@@ -363,7 +359,8 @@ void PT_OnPeerDiscovered(PT_Context *ctx, PT_PeerCallback cb,
 /* The peer is gone: it quit, or was not connected and not heard for 15 s. A
    connected peer gets PT_OnDisconnected first. A dial still under way is
    dropped without PT_OnError. peer is good until this returns: drop every
-   copy you kept. Not called by PT_Shutdown. */
+   copy you kept. Not called by PT_Shutdown, nor for a caller who never
+   sent his name. */
 void PT_OnPeerLost(PT_Context *ctx, PT_PeerCallback cb,
                    void *user_data);
 
@@ -404,15 +401,16 @@ void PT_OnMessage(PT_Context *ctx, unsigned char type,
      (PT_OnMessage)((ctx), (type), (cb), (user_data)))
 
 /* error and description say which:
-     PT_ERR_SEND_FAILED  a dial failed (peer set): "Connection refused",
+     PT_ERR_DIAL_FAILED  a dial failed (peer set): "Connection refused",
                          "Peer unreachable", "Connection timed out", or
                          "Connection failed" when the system gives no reason
-     PT_ERR_NO_ROOM      "No free connection" for a dial (peer set);
+     PT_ERR_NO_ROOM      "Too many machines: no room for another", for a
+                         dial (peer set) or for a peer or caller there is no
+                         room for (peer NULL, at most once a minute); or
                          "Incoming ... too large" (peer set; a message from a
                          build with a larger limit is reported at most once a
-                         minute); or no room for another peer or caller (peer
-                         NULL, at most once a minute)
-     PT_ERR_INIT         "No system heap: quitting may wait for the network"
+                         minute)
+     PT_ERR_SLOW_QUIT    "No system heap: quitting may wait for the network"
                          (MacTCP only, peer NULL, once, at the first PT_Poll).
                          PeerTalk works; PT_Shutdown may not return until the
                          user restarts, so warn them if that matters
@@ -488,13 +486,10 @@ PT_Status PT_StartDebugBroadcast(PT_Context *ctx, unsigned short port);
 void      PT_DebugSend(PT_Context *ctx, const char *msg, size_t len);
 void      PT_StopDebugBroadcast(PT_Context *ctx);
 
-/* Older names: those of 1.x, and those main had before 2.0.0. */
+/* The names 1.x had. */
 #define PT_PeerName      PT_GetPeerName
 #define PT_PeerAddress   PT_GetPeerAddress
-#define PT_PeerIP        PT_GetPeerIP
-#define PT_PeerData      PT_GetPeerData
 #define PT_LocalAddress  PT_GetLocalAddress
-#define PT_LocalIP       PT_GetLocalIP
 #define PT_EnableDebugBroadcast PT_StartDebugBroadcast
 #define PT_DisableDebugBroadcast PT_StopDebugBroadcast
 

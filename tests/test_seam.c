@@ -22,6 +22,7 @@
 #include "peertalk.h"
 #include "clog.h"
 #include "../src/core/pt_internal.h"
+#include "../src/platform/posix/pt_other_app.h"
 
 #include <stdio.h>
 #include <stdlib.h>   /* malloc, free */
@@ -145,6 +146,23 @@ static void on_err(PT_Peer *peer, PT_Status error, const char *desc, void *ud)
     g_errors++;
     g_last_error = error;
     strncpy(g_last_desc, desc ? desc : "", sizeof(g_last_desc) - 1);
+}
+
+static int g_list_whole;
+static const PT_Context_Internal *g_listed;
+
+/* What the app sees of the peer list from inside PT_OnError. */
+static void note_list(PT_Peer *peer, PT_Status error, const char *desc,
+                      void *ud)
+{
+    const PT_Context_Internal *ctx;
+    int i;
+    int used = 0;
+
+    on_err(peer, error, desc, ud);
+    ctx = g_listed;
+    for (i = 0; i < ctx->max_peers; i++) used += ctx->peers[i].in_use;
+    g_list_whole = used == ctx->peer_count;
 }
 
 static void on_disc_found(PT_Peer *peer, void *ud)
@@ -483,7 +501,7 @@ static PT_Status mock_udp_broadcast_fails(PT_Context_Internal *c,
 
 static PT_Status mock_tcp_connect_fails(PT_Context_Internal *c,
                                         PT_Peer_Internal *pe)
-{ (void)c; (void)pe; return PT_ERR_SEND_FAILED; }
+{ (void)c; (void)pe; return PT_ERR_DIAL_FAILED; }
 
 /* Install a fully-wired mock backend (all no-ops) and return the ops that
    were in place, so the caller can restore them. */
@@ -1834,9 +1852,13 @@ static void test_broadcast_results(void)
     q->tx_failed = 1;               /* its link is going: not waited for */
     CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2) == PT_OK && p->txq_len > 0,
           "a broken one does not hold up the rest");
-    g_tcp_window = -1;
     q->tx_failed = 0;
     q->txq_len = 0;
+    p->txq_len = p->txq_size;       /* and the first one full */
+    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2) == PT_ERR_QUEUE_FULL &&
+          q->txq_len == 0, "the first counts too");
+    g_tcp_window = -1;
+    p->txq_len = 0;
 
     g_ctx->platform_ops = saved;
     reset_all_peers();
@@ -3005,7 +3027,7 @@ static void test_peer_timeouts(void)
     CHECK(g_disconnect_calls == 1, "connect-timeout: backend disconnect called");
     CHECK(p->state == PT_PEER_DISCONNECTED, "connect-timeout: state stays DISCONNECTED");
     CHECK(p->connect_start == 0, "connect-timeout: connect_start cleared");
-    CHECK(g_errors == 1 && g_last_error == PT_ERR_SEND_FAILED,
+    CHECK(g_errors == 1 && g_last_error == PT_ERR_DIAL_FAILED,
           "connect-timeout: on_error fired");
 
     /* --- keepalive: connected, TX idle >= interval, RX recent --- */
@@ -3520,6 +3542,7 @@ static void test_clock_step_back_recovers(void)
     p = &g_ctx->peers[0];
     p->in_use = 1; p->state = PT_PEER_DISCOVERED; p->ip_addr = 1;
     p->last_seen = 1000;
+    strcpy(p->name, "Ben");     /* a discovered peer has one */
     g_ctx->peer_count = 1;
     g_ctx->discovery_listening = 1;
     g_ctx->current_time = 900;
@@ -5560,7 +5583,7 @@ static void test_held_dial_is_the_apps(void)
     reset_all_peers();
 }
 
-/* 1.x code, and code written against main, still says the old names. */
+/* 1.x code still says the old names. */
 static void test_old_names(void)
 {
     PT_Context *pub = (PT_Context *)g_ctx;
@@ -5569,14 +5592,10 @@ static void test_old_names(void)
     printf("[old_names]\n");
     reset_all_peers();
     p = (PT_Peer *)fresh_peer(PT_PEER_DISCOVERED);
-    PT_SetPeerData(p, pub);
     CHECK(PT_PeerName(p) == PT_GetPeerName(p) &&
           PT_PeerAddress(p) == PT_GetPeerAddress(p) &&
-          PT_PeerIP(p) == PT_GetPeerIP(p) && PT_PeerData(p) == pub &&
-          PT_LocalIP(pub, p) == PT_GetLocalIP(pub, p) &&
           PT_LocalAddress(pub) == PT_GetLocalAddress(pub),
           "the old names are the same calls");
-    PT_SetPeerData(p, NULL);
     reset_all_peers();
 }
 
@@ -5599,7 +5618,7 @@ static void test_failed_dials_reported(void)
     g_ctx->auto_mesh = 1;
     g_ctx->mesh_dial_timer = 0;
     pt_mesh_dial_sweep(g_ctx);
-    CHECK(g_errors == 1 && g_last_error == PT_ERR_SEND_FAILED,
+    CHECK(g_errors == 1 && g_last_error == PT_ERR_DIAL_FAILED,
           "auto-mesh: the failure reaches PT_OnError");
     g_ctx->current_time += PT_MESH_RETRY_INTERVAL;
     pt_mesh_dial_sweep(g_ctx);
@@ -5713,7 +5732,7 @@ static void test_posix_dial_refused_at_once(void)
     p = fresh_peer(PT_PEER_DISCOVERED);
     p->connect_start = 0;
     p->ip_addr = htonl(0xFFFFFFFFUL);   /* no TCP to the broadcast address */
-    CHECK(posix_get_ops()->tcp_connect(g_ctx, p) == PT_ERR_SEND_FAILED,
+    CHECK(posix_get_ops()->tcp_connect(g_ctx, p) == PT_ERR_DIAL_FAILED,
           "it says so");
     CHECK(p->platform_peer.tcp_fd == -1, "and keeps no socket");
     reset_all_peers();
@@ -5879,9 +5898,14 @@ static void test_spare_records(void)
     g_ctx->slots_warned = 0;
     g_ctx->current_time = 1000;
     pt_platform_peer_clear(&call);
+    g_list_whole = 0;
+    g_listed = g_ctx;
+    PT_OnError(pub, note_list, NULL);
     CHECK(incoming_from(ip_from_bytes(10, 0, 3, 9), &call) == NULL &&
           g_errors == 1 && g_last_error == PT_ERR_NO_ROOM,
           "a caller with no link to give it is told of");
+    CHECK(g_list_whole, "no record of his in the list meanwhile");
+    PT_OnError(pub, on_err, NULL);
     CHECK(!p[2].in_use && g_ctx->peer_count == 2, "and not kept");
     incoming_from(ip_from_bytes(10, 0, 3, 10), &call);
     CHECK(g_errors == 1, "told once, not at every call");
@@ -6864,6 +6888,64 @@ static void test_queue_wraps(void)
     reset_all_peers();
 }
 
+/* A message that wraps into a queue nearly full overwrites nothing. */
+static void test_queue_wraps_full(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Context *pub = (PT_Context *)g_ctx;
+    PT_Peer_Internal *p = connected_mock();
+    size_t was = p->txq_size;
+
+    printf("[queue_wraps_full]\n");
+    p->txq_size = 24;
+    g_tcp_window = 0;
+    PT_Send(pub, (PT_Peer *)p, MSG_TYPE, counted(9), 9);    /* [0, 13) */
+    g_tcp_window = 10;
+    pt_txq_flush(g_ctx, p);                     /* 3 left, at [10, 13) */
+    g_tcp_window = 0;
+    CHECK(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, counted(13), 13) == PT_OK,
+          "17 more wrap round");
+    g_tcp_window = -1;
+    pt_txq_flush(g_ctx, p);
+    CHECK(g_wire_len == 30 && memcmp(g_wire + 4, counted(9), 9) == 0 &&
+          memcmp(g_wire + 17, counted(13), 13) == 0, "both arrive whole");
+    p->txq_size = was;
+    g_wire_on = 0;
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+/* A record that borrowed its link's buffers takes a chunked message. */
+static void test_borrowed_buffers_serve(void)
+{
+    static PT_Peer_Internal was[PT_MAX_PEERS];
+    PT_Peer_Internal *p;
+    int i;
+
+    printf("[borrowed_buffers_serve]\n");
+    reset_all_peers();
+    for (i = 0; i < g_ctx->max_peers; i++) was[i] = g_ctx->peers[i];
+    p = fresh_peer(PT_PEER_CONNECTED);
+    p->tcp_recv_buf = p->tcp_send_buf = NULL;
+    p->reassembly_buf = p->txq = NULL;
+    CHECK(pt_memory_lend(g_ctx, p), "another's are idle");
+    if (p->tcp_recv_buf) {
+        stage_chunk(p, 0, 2, "AAAA");
+        stage_chunk(p, 1, 2, "BB");
+        reset_recorders();
+        pt_messaging_process_tcp_data(g_ctx, p);
+        CHECK(g_messages == 1 && g_last_msg_len == 6 &&
+              memcmp(g_last_msg, "AAAABB", 6) == 0, "put together");
+    }
+    for (i = 0; i < g_ctx->max_peers; i++) {
+        g_ctx->peers[i].tcp_recv_buf = was[i].tcp_recv_buf;
+        g_ctx->peers[i].tcp_send_buf = was[i].tcp_send_buf;
+        g_ctx->peers[i].reassembly_buf = was[i].reassembly_buf;
+        g_ctx->peers[i].txq = was[i].txq;
+    }
+    reset_all_peers();
+}
+
 /* A close in the background reads the queue the same way, and is given up
    at PT_TCP_TIMEOUT or when the memory has gone to another. */
 static void test_parting_reads_the_ring(void)
@@ -7395,7 +7477,7 @@ static void test_dialler_waits_to_be_heard(void)
     p = dialled();
     pt_handle_peer_disconnect(g_ctx, p, PT_DISCONNECT_ERROR);
     CHECK(g_connected == 0 && g_disconnected == 0, "neither callback");
-    CHECK(g_errors == 1 && g_last_error == PT_ERR_SEND_FAILED,
+    CHECK(g_errors == 1 && g_last_error == PT_ERR_DIAL_FAILED,
           "PT_Connect is told its dial failed");
 
     p = dialled();
@@ -7454,6 +7536,151 @@ static void test_silent_links_back_off(void)
     reset_all_peers();
 }
 
+/* A link goes, the peer announces again, the redial is refused: it stays
+   DISCOVERED, not DISCONNECTED and back every 2 s. */
+static void test_state_holds_after_refused_redial(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Peer_Internal *p;
+    const PT_Peer *pub;
+    unsigned char pkt[PT_DISCOVERY_MAX];
+    size_t n;
+
+    printf("[state_holds_after_refused_redial]\n");
+    reset_all_peers();
+    g_ctx->local_ip = 0x0A000001UL;
+    p = fresh_peer(PT_PEER_CONNECTED);
+    pub = (const PT_Peer *)p;
+    p->ip_addr = 0x0A000009UL;
+    g_ctx->peer_count = 1;
+    pt_handle_peer_disconnect(g_ctx, p, PT_DISCONNECT_ERROR);
+    CHECK(PT_GetPeerState(pub) == PT_PEER_DISCONNECTED, "just gone");
+    n = build_discovery(pkt, PT_WIRE_VERSION, PT_DISCOVERY_FLAG_ANNOUNCE,
+                        "mock");
+    heard(pkt, n, p->ip_addr);
+    CHECK(PT_GetPeerState(pub) == PT_PEER_DISCOVERED, "heard again");
+    PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p);
+    pt_complete_connect(g_ctx, p, 0);
+    CHECK(PT_GetPeerState(pub) == PT_PEER_DISCOVERED, "refused: the same");
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+/* A port scan, say: a caller who never sent his name is forgotten without a
+   word.  One whose link was heard is told of, name or none. */
+static void test_nameless_caller_forgotten(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Peer_Internal *p;
+    PT_PlatformPeer link;
+    int heard_him;
+
+    printf("[nameless_caller_forgotten]\n");
+    for (heard_him = 0; heard_him < 2; heard_him++) {
+        reset_all_peers();
+        reset_recorders();
+        memset(&link, 0, sizeof(link));
+        p = (PT_Peer_Internal *)pt_handle_incoming_connection(
+            g_ctx, 0x0A000009UL, &link);
+        if (!p) { CHECK(0, "taken"); break; }
+        p->linked = heard_him;          /* a 1.x caller's frame has no name */
+        pt_handle_peer_disconnect(g_ctx, p, PT_DISCONNECT_ERROR);
+        pt_remove_peer(g_ctx, p);
+        CHECK(g_lost == heard_him && g_ctx->peer_count == 0,
+              "forgotten, and said only if he was");
+    }
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+static void test_chunk_of_another_type(void)
+{
+    static const unsigned char C0[10] = {
+        0x00, 0x02, MSG_TYPE + 1, PT_CHUNK_FLAG, 0x00, 0x00, 0x00, 0x02,
+        'A', 'A' };
+    static const unsigned char C1[10] = {
+        0x00, 0x02, MSG_TYPE, PT_CHUNK_FLAG, 0x00, 0x01, 0x00, 0x02,
+        'B', 'B' };
+    PT_Peer_Internal *p = fresh_peer(PT_PEER_CONNECTED);
+
+    printf("[chunk_of_another_type]\n");
+    reset_recorders();
+    feed_bytes(p, C0, sizeof(C0));
+    feed_bytes(p, C1, sizeof(C1));
+    CHECK(g_messages == 0 && p->reassembly_total == 0,
+          "two types make no message");
+    reset_all_peers();
+}
+
+/* The end of the queue is kept free for the goodbye. */
+static void test_room_for_the_goodbye(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Context *pub = (PT_Context *)g_ctx;
+    PT_Peer_Internal *p = connected_mock();
+    size_t was = p->txq_size;
+
+    printf("[room_for_the_goodbye]\n");
+    p->txq_size = 9 + PT_TCP_HEADER_SIZE;
+    g_tcp_window = 0;
+    CHECK(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, counted(9), 9) ==
+          PT_ERR_QUEUE_FULL, "a message leaves room for a goodbye");
+    p->txq_size = PT_TCP_HEADER_SIZE;
+    pt_messaging_send_goodbye(g_ctx, p);
+    CHECK(p->txq_len == PT_TCP_HEADER_SIZE, "and the goodbye takes it");
+    CHECK(PT_Broadcast(pub, MSG_TYPE, NULL, 0) != PT_ERR_INVALID_ARG,
+          "nothing may be sent from nowhere");
+    p->txq_size = was;
+    g_tcp_window = -1;
+    g_wire_on = 0;
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+/* A queue with nothing left is not looked at again. */
+static void test_empty_queue_is_done_with(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+
+    printf("[empty_queue_is_done_with]\n");
+    connected_mock();
+    g_ctx->tx_dirty = 1;
+    PT_Poll((PT_Context *)g_ctx);
+    CHECK(!g_ctx->tx_dirty, "an empty queue is done with");
+    g_wire_on = 0;
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+/* A timer more than an interval ahead was armed before the clock wrapped:
+   the first second past the interval counts. */
+static void test_mesh_timer_just_past_an_interval(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Peer_Internal *p;
+    unsigned long now;
+
+    printf("[mesh_timer_just_past_an_interval]\n");
+    reset_all_peers();
+    reset_recorders();
+    p = fresh_peer(PT_PEER_DISCOVERED);
+    p->ip_addr = 0x0A000003UL;
+    g_ctx->local_ip = 0x0A000002UL;
+    g_ctx->peer_count = 1;
+    g_ctx->auto_mesh = 1;
+    do {    /* again if the second turned under us */
+        p->state = PT_PEER_DISCOVERED;
+        p->connect_start = 0;
+        now = pt_platform_time();
+        g_ctx->mesh_dial_timer = now + PT_MESH_RETRY_INTERVAL + 1;
+        PT_Poll((PT_Context *)g_ctx);
+    } while (pt_platform_time() != now);
+    CHECK(p->connect_start > 0, "dials");
+    g_ctx->auto_mesh = 0;
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
 /* A full Mac says so before it closes, and the dial that failed says it. */
 static void test_full_is_said(void)
 {
@@ -7477,7 +7704,7 @@ static void test_full_is_said(void)
     PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p);
     pt_complete_connect(g_ctx, p, 1);
     pt_handle_peer_disconnect(g_ctx, p, PT_DISCONNECT_ERROR);
-    CHECK(g_errors == 1 && g_last_error == PT_ERR_SEND_FAILED,
+    CHECK(g_errors == 1 && g_last_error == PT_ERR_DIAL_FAILED,
           "said of that dial only");
     g_ctx->platform_ops = saved;
     reset_all_peers();
@@ -7535,6 +7762,14 @@ static void (*const g_tests[])(void) = {
     test_dialler_waits_to_be_heard,
     test_silent_links_back_off,
     test_full_is_said,
+    test_nameless_caller_forgotten,
+    test_queue_wraps_full,
+    test_borrowed_buffers_serve,
+    test_chunk_of_another_type,
+    test_room_for_the_goodbye,
+    test_empty_queue_is_done_with,
+    test_mesh_timer_just_past_an_interval,
+    test_state_holds_after_refused_redial,
     test_the_called_answers,
     test_name_comes_with_the_link,
     test_caller_without_a_name,

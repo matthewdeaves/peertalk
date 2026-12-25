@@ -51,10 +51,12 @@ static void on_msg(PT_Peer *p, unsigned char type,
     }
 }
 static char g_err_text[64];
+static PT_Status g_err_code;
 static void on_err(PT_Peer *p, PT_Status e, const char *d, void *u)
 {
-    (void)p; (void)e; (void)u;
+    (void)p; (void)u;
     g_errs++;
+    g_err_code = e;
     strncpy(g_err_text, d, sizeof(g_err_text) - 1);
 }
 
@@ -1056,6 +1058,17 @@ static void t_udp_burst_late(void)
     CHECK(fake_udp_misuse == 0, "buffers returned once, blocks not reissued");
 }
 #endif
+
+/* One context a program: a second PT_Init would take the first one's. */
+static void t_second_init(void)
+{
+    PT_Context *other = NULL;
+    start();
+    CHECK(PT_Init(&other, "again") == PT_ERR_INIT && !other, "no second one");
+    accept_one(PEER_IP);
+    CHECK(PT_Send(ctx, g_peer, MSG_F, "x", 1) == PT_OK, "the first goes on");
+    PT_Shutdown(ctx);
+}
 
 /* Goodbye right behind a message still reaches the peer. */
 static void t_send_then_disconnect(void)
@@ -2577,7 +2590,8 @@ static void t_udp_send_limits(void)
     CHECK(PT_Send(ctx, g_peer, MSG_F, big, sizeof(big)) == PT_OK &&
           fake_udp_last(out, sizeof(out)) == sizeof(big) + 3, "the largest");
     fake_fail_write();
-    CHECK(PT_Send(ctx, g_peer, MSG_F, "x", 1) != PT_OK, "a refused write");
+    CHECK(PT_Send(ctx, g_peer, MSG_F, "x", 1) == PT_ERR_SEND_FAILED,
+          "a refused write");
 }
 
 /* Both send blocks are used, half the buffer each, and freed ones are
@@ -2630,6 +2644,26 @@ static void t_stream_reused_clean(void)
     accept_one(OTHER_IP);
     poll_n(3);
     CHECK(g_conn == 2 && g_disc == 1, "the next link stays");
+}
+
+/* A stream that has closed in order closes in order the next time too. */
+static void t_stream_closes_twice(void)
+{
+    static unsigned char w[4096];
+    int c, turn;
+    size_t n;
+    fake_fail_create = FIRST_POOL_CREATE + 2;   /* two: each serves twice */
+    start();
+    for (turn = 0; turn < 4; turn++) {
+        c = accept_one(PEER_IP);
+        PT_Disconnect(ctx, g_peer);
+        poll_n(3);
+        n = fake_sent(c, w, sizeof(w));
+        CHECK(n >= 4 && w[n - 2] == 255, "the goodbye went");
+        CHECK(fake_closed_orderly(c) && !fake_aborted(c), "closed in order");
+        fake_close(c, 1);
+        poll_n(3);
+    }
 }
 
 /* Our FIN unanswered, the stream waits though the peer has closed. */
@@ -2955,6 +2989,7 @@ static void t_udp_no_sys_heap(void)
     start();
     CHECK(g_errs == 1 && strstr(g_err_text, "quitting may wait"),
           "the program is told");
+    CHECK(g_err_code == PT_ERR_SLOW_QUIT, "by a name of its own");
     accept_one(PEER_IP);
     CHECK(g_errs == 1, "once");
     fake_udp_stall_for(60 * 60);
@@ -3047,6 +3082,19 @@ static void t_leave_mid_round(void)
 
 
 #ifdef PT_PLATFORM_OT
+/* A datagram Open Transport has no room for is no broken link. */
+static void t_udp_flow(void)
+{
+    start();
+    accept_one(PEER_IP);
+    poll_n(2);
+    fake_udp_flow();
+    CHECK(PT_Send(ctx, g_peer, MSG_F, "x", 1) == PT_ERR_QUEUE_FULL,
+          "flow control: try later");
+    CHECK(PT_Send(ctx, g_peer, MSG_F, "x", 1) == PT_OK, "and it goes");
+    PT_Shutdown(ctx);
+}
+
 /* A datagram and a call that are waiting the moment a port is bound. */
 static void t_events_at_bind(void)
 {
@@ -3257,6 +3305,7 @@ static const Test tests[] = {
     {"two_sends", t_two_sends},
     {"send_fails_at_once", t_send_fails_at_once},
     {"stream_reused_clean", t_stream_reused_clean},
+    {"stream_closes_twice", t_stream_closes_twice},
     {"close_waits_for_ack", t_close_waits_for_ack},
     {"stream_heals", t_stream_heals},
     {"restart_one_listener", t_restart_one_listener},
@@ -3285,6 +3334,7 @@ static const Test tests[] = {
     {"held_dial_fails", t_held_dial_fails},
 #ifdef PT_PLATFORM_OT
     {"udp_error", t_udp_error},
+    {"udp_flow", t_udp_flow},
     {"godata_race", t_godata_race},
     {"late_address", t_late_address},
     {"listen_across_restart", t_listen_across_restart},
@@ -3295,6 +3345,7 @@ static const Test tests[] = {
     {"stale_terminate", t_stale_terminate},
     {"restart_in_datagram", t_restart_in_datagram},
 #endif
+    {"second_init", t_second_init},
     {"send_then_disconnect", t_send_then_disconnect},
     {"disconnect_backlog", t_disconnect_backlog},
     {"disconnect_silent", t_disconnect_silent},

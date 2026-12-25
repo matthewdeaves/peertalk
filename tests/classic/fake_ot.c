@@ -54,6 +54,7 @@ static int           s_no_orderly, s_fail_accept, s_fail_bind, s_opens;
 static EndpointRef   s_listener;
 static int           s_hang_accept;
 static InetHost      s_early_call;
+static int s_udp_flow;
 static int           s_sync_fail;
 static enum { COOKIE_EP, COOKIE_LISTENER, COOKIE_OPAQUE } s_cookie;
 static EndpointRef   s_hung_ep, s_last_ep;  /* named by a late failure */
@@ -428,6 +429,10 @@ OSStatus OTSndUData(EndpointRef ep, TUnitData *u)
 {
     IN_POLL_MODE(ep);
     if (ep->uderr) return kOTLookErr;
+    if (s_udp_flow) {
+        s_udp_flow = 0;
+        return kOTFlowErr;
+    }
     require_address(&u->addr);
     if (((InetAddress *)u->addr.buf)->fHost == 0xFFFFFFFFUL) s_broadcasts++;
     REQUIRE(!u->opt.len && u->udata.buf && u->udata.len > 0 &&
@@ -622,6 +627,7 @@ OTResult OTGetEndpointState(EndpointRef ep)
 {
     return ep->connected ? T_DATAXFER : T_IDLE;
 }
+void fake_udp_flow(void) { s_udp_flow = 1; }
 void fake_fail_accept(void) { s_fail_accept = 1; }
 void fake_fail_accept_sync(void) { s_sync_fail = 1; }
 void fake_accept_cookie_listener(void) { s_cookie = COOKIE_LISTENER; }

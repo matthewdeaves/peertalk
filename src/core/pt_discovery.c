@@ -226,6 +226,7 @@ static void refresh_peer(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
     /* Re-fire on_discovered for disconnected peers (R43) */
     if (peer->state == PT_PEER_DISCONNECTED) {
         peer->state = PT_PEER_DISCOVERED;
+        peer->linked = 0;   /* a redial that fails leaves it so */
         CLOG_INFO("Re-discovered disconnected peer: %s", pt_who(peer));
         notify_discovered(ctx, peer);
     }
@@ -286,7 +287,7 @@ static void add_peer(PT_Context_Internal *ctx, unsigned long source_ip,
     if (!peer) {
         if (pt_warn_due(ctx, &ctx->slots_warned)) {
             pt_fire_error(ctx, NULL, PT_ERR_NO_ROOM,
-                          "No peer slots for discovered peer");
+                          PT_NO_ROOM_TEXT);
         }
         return;
     }

@@ -508,6 +508,7 @@ void pt_messaging_process_tcp_data(PT_Context_Internal *ctx,
         /* A game may lay a struct over what it is given, which a 68000
            reads only from an even address: a frame that would start off a
            4-byte boundary is moved to the front first. */
+        /* mull-ignore-next: cxx_and_to_or, moving one needlessly is only slower */
         if (at & 3) {
             consume_frames(peer, at);
             at = 0;
