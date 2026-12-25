@@ -322,10 +322,10 @@ static void deliver(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
     }
 }
 
-/* Add the chunk at the front of the receive buffer to the message being
-   reassembled, and deliver it when complete. */
+/* Add the chunk in `frame` to the message being reassembled, and deliver
+   it when complete. */
 static void append_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
-                        unsigned char msg_type, unsigned short seq,
+                        const unsigned char *frame, unsigned short seq,
                         unsigned short total, size_t chunk_payload)
 {
     /* Per-chunk bounds check against reassembly buffer */
@@ -334,7 +334,7 @@ static void append_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
     if (offset + chunk_payload <=
         peer->reassembly_buf_size) {
         memcpy(peer->reassembly_buf + offset,
-               peer->tcp_recv_buf + PT_TCP_CHUNK_HEADER,
+               frame + PT_TCP_CHUNK_HEADER,
                chunk_payload);
         peer->reassembly_received++;
     } else {
@@ -357,7 +357,7 @@ static void append_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
                            peer->reassembly_stride +
                            chunk_payload;
 
-        deliver(ctx, peer, msg_type, peer->reassembly_buf, total_len);
+        deliver(ctx, peer, frame[2], peer->reassembly_buf, total_len);
         peer->reassembly_total = 0;
     }
 }
@@ -393,24 +393,25 @@ static void check_chunk_order(PT_Context_Internal *ctx,
 
 /* One chunk of a large message (8-byte header). */
 static int process_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
+                         unsigned char *frame, size_t have,
                          size_t chunk_payload, size_t *frame_size)
 {
-    unsigned char msg_type = peer->tcp_recv_buf[2];
+    unsigned char msg_type = frame[2];
     unsigned short seq, total;
 
-    if (peer->tcp_recv_len < PT_TCP_CHUNK_HEADER) return PT_FRAME_STOP;
+    if (have < PT_TCP_CHUNK_HEADER) return PT_FRAME_STOP;
 
     seq = (unsigned short)(
-        ((unsigned short)peer->tcp_recv_buf[4] << 8) |
-        (unsigned short)peer->tcp_recv_buf[5]);
+        ((unsigned short)frame[4] << 8) |
+        (unsigned short)frame[5]);
     total = (unsigned short)(
-        ((unsigned short)peer->tcp_recv_buf[6] << 8) |
-        (unsigned short)peer->tcp_recv_buf[7]);
+        ((unsigned short)frame[6] << 8) |
+        (unsigned short)frame[7]);
 
     *frame_size = PT_TCP_CHUNK_HEADER + chunk_payload;
 
     if (*frame_size > peer->tcp_recv_size) return PT_FRAME_OVERSIZE;
-    if (peer->tcp_recv_len < *frame_size) return PT_FRAME_STOP;
+    if (have < *frame_size) return PT_FRAME_STOP;
 
     if (seq == 0) {
         /* First chunk -- record stride (the first chunk's
@@ -427,29 +428,31 @@ static int process_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
 
     if (peer->reassembly_total > 0 &&
         msg_type == peer->reassembly_type) {
-        append_chunk(ctx, peer, msg_type, seq, total, chunk_payload);
+        append_chunk(ctx, peer, frame, seq, total, chunk_payload);
     }
     return PT_FRAME_CONSUME;
 }
 
-/* Drop the frame at the front of the receive buffer. */
-static void consume_frame(PT_Peer_Internal *peer, size_t frame_size)
+/* Drop the frames before `at`, once for all that one read brought.  A
+   callback that disconnected has already emptied the buffer. */
+static void consume_frames(PT_Peer_Internal *peer, size_t at)
 {
-    size_t remaining = peer->tcp_recv_len - frame_size;
-    memmove(peer->tcp_recv_buf, peer->tcp_recv_buf + frame_size, remaining);
-    peer->tcp_recv_len = remaining;
+    if (at == 0 || peer->tcp_recv_len < at) return;
+    peer->tcp_recv_len -= at;
+    memmove(peer->tcp_recv_buf, peer->tcp_recv_buf + at, peer->tcp_recv_len);
 }
 
 /* One ordinary frame (4-byte header). */
 static int process_frame(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
+                         unsigned char *frame, size_t have,
                          size_t payload_len, size_t *frame_size)
 {
-    unsigned char msg_type = peer->tcp_recv_buf[2];
+    unsigned char msg_type = frame[2];
 
     *frame_size = PT_TCP_HEADER_SIZE + payload_len;
 
     if (*frame_size > peer->tcp_recv_size) return PT_FRAME_OVERSIZE;
-    if (peer->tcp_recv_len < *frame_size) return PT_FRAME_STOP;
+    if (have < *frame_size) return PT_FRAME_STOP;
 
     /* Internal frame types: keepalive (254) has no callback and is
        silently consumed (receipt already updated last_tcp_activity; the
@@ -466,7 +469,7 @@ static int process_frame(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
         return PT_FRAME_STOP;
     }
 
-    deliver(ctx, peer, msg_type, peer->tcp_recv_buf + PT_TCP_HEADER_SIZE,
+    deliver(ctx, peer, msg_type, frame + PT_TCP_HEADER_SIZE,
             payload_len);
     return PT_FRAME_CONSUME;
 }
@@ -474,24 +477,41 @@ static int process_frame(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
 void pt_messaging_process_tcp_data(PT_Context_Internal *ctx,
                                    PT_Peer_Internal *peer)
 {
-    while (peer->tcp_recv_len >= PT_TCP_HEADER_SIZE) {
+    size_t at = 0;      /* where the next frame starts */
+
+    for (;;) {
         /* set by whichever reads it */
         size_t payload_len, frame_size = 0;   /* mull-ignore: cxx_init_const */
         int next;
+        unsigned char *frame;
+        size_t have;
+
+        /* A game may lay a struct over what it is given, which a 68000
+           reads only from an even address: a frame that would start off a
+           4-byte boundary is moved to the front first. */
+        if (at & 3) {
+            consume_frames(peer, at);
+            at = 0;
+        }
+        have = peer->tcp_recv_len - at;
+        if (have < PT_TCP_HEADER_SIZE) break;
+        frame = peer->tcp_recv_buf + at;
 
         payload_len = (size_t)(unsigned short)(
-            ((unsigned short)peer->tcp_recv_buf[0] << 8) |
-            (unsigned short)peer->tcp_recv_buf[1]);
+            ((unsigned short)frame[0] << 8) |
+            (unsigned short)frame[1]);
 
         if (payload_len > PT_MAX_MESSAGE_SIZE) {
             next = PT_FRAME_OVERSIZE;   /* even where the buffer is larger */
-        } else if (peer->tcp_recv_buf[3] & PT_CHUNK_FLAG) {
-            next = process_chunk(ctx, peer, payload_len, &frame_size);
+        } else if (frame[3] & PT_CHUNK_FLAG) {
+            next = process_chunk(ctx, peer, frame, have, payload_len,
+                                 &frame_size);
         } else {
-            next = process_frame(ctx, peer, payload_len, &frame_size);
+            next = process_frame(ctx, peer, frame, have, payload_len,
+                                 &frame_size);
         }
 
-        if (next == PT_FRAME_STOP) return;
+        if (next == PT_FRAME_STOP) break;
         if (next == PT_FRAME_OVERSIZE) {
             /* no sender of ours does this, and on a small buffer the
                stream would stall here for ever */
@@ -505,9 +525,10 @@ void pt_messaging_process_tcp_data(PT_Context_Internal *ctx,
         /* A message callback may have called PT_Disconnect, which clears
            the receive buffer: stop rather than subtract a frame that is
            no longer there (size_t underflow) or dispatch stale frames. */
-        if (peer->tcp_recv_len < frame_size) return;
-        consume_frame(peer, frame_size);
+        if (peer->tcp_recv_len < at + frame_size) return;
+        at += frame_size;
     }
+    consume_frames(peer, at);
 }
 
 /* ------------------------------------------------------------------ */

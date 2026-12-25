@@ -1442,6 +1442,50 @@ static void test_frame_two_back_to_back(void)
     CHECK(p->tcp_recv_len == 0, "buffer fully consumed");
 }
 
+/* Frames of every length, read at once: each is delivered whole, and on a
+   4-byte boundary, which a 68000 needs of whatever the game lays over it. */
+static int g_batch_ok;
+
+static void on_msg_batch(PT_Peer *peer, unsigned char type,
+                         const void *data, size_t len, void *ud)
+{
+    const unsigned char *d = (const unsigned char *)data;
+    size_t i;
+
+    on_msg(peer, type, data, len, ud);
+    if (((size_t)data & 3) != 0 || len != (size_t)g_messages) g_batch_ok = 0;
+    for (i = 0; i < len; i++) {
+        if (d[i] != (unsigned char)(len * 16 + i)) g_batch_ok = 0;
+    }
+}
+
+static void test_frame_batch(void)
+{
+    PT_Peer_Internal *p = fresh_peer(PT_PEER_CONNECTED);
+    unsigned char frame[4 + 9];
+    size_t len, i;
+
+    printf("[frame_batch]\n");
+    reset_recorders();
+    for (len = 1; len <= 9; len++) {
+        frame[0] = 0;
+        frame[1] = (unsigned char)len;
+        frame[2] = MSG_TYPE;
+        frame[3] = 0;
+        for (i = 0; i < len; i++) frame[4 + i] = (unsigned char)(len * 16 + i);
+        stage_bytes(p, frame, 4 + len);
+    }
+    stage_bytes(p, MSG_HI, 3);              /* and the start of one more */
+    g_batch_ok = 1;
+    PT_OnMessage((PT_Context *)g_ctx, MSG_TYPE, on_msg_batch, NULL);
+    pt_messaging_process_tcp_data(g_ctx, p);
+    PT_OnMessage((PT_Context *)g_ctx, MSG_TYPE, on_msg, NULL);
+    CHECK(g_messages == 9, "nine frames from one read, nine messages");
+    CHECK(g_batch_ok, "each in order, intact and aligned");
+    CHECK(p->tcp_recv_len == 3 && memcmp(p->tcp_recv_buf, MSG_HI, 3) == 0,
+          "the unfinished one is kept, at the front");
+}
+
 /* A keepalive (type 254, zero payload) has no callback and must be
    consumed silently -- and consuming exactly 4 bytes is what lets the
    real frame right behind it still parse. */
@@ -7120,6 +7164,7 @@ static void (*const g_tests[])(void) = {
     test_frame_single,
     test_frame_partial_then_rest,
     test_frame_two_back_to_back,
+    test_frame_batch,
     test_frame_keepalive_consumed,
     test_chunked_reassembly,
     test_chunked_many,
