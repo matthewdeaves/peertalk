@@ -305,6 +305,14 @@ void      PT_RegisterMessage(PT_Context *ctx, unsigned char type,
    lately as perhaps not arrived. peer must still be good: drop kept
    pointers in PT_OnPeerLost.
 
+   Anything but PT_OK: the message is NOT sent. PeerTalk keeps no copy and
+   will not try again, so look at the answer. A fast message can usually be
+   let go, as the next one replaces it. A reliable one is yours to send
+   again: keep it and offer it after a later PT_Poll, or, where one cannot
+   be kept, note the peer, and from your main loop PT_Disconnect him,
+   PT_Connect him, and when he is connected tell him everything, as you
+   would somebody who has just come.
+
    PT_ERR_QUEUE_FULL: nothing was taken and the link is as it was. The peer
    takes data more slowly than it is sent, or on MacTCP the three fast
    datagrams that can be on their way at once are (so a fast PT_Broadcast
@@ -468,7 +476,9 @@ PT_PeerState     PT_GetPeerState(const PT_Peer *peer);
 void             PT_SetPeerData(PT_Peer *peer, void *data);
 void            *PT_GetPeerData(const PT_Peer *peer);
 
-/* Position by IP address among this machine and its connected peers, lowest
+/* For what a game must settle without sending a word, such as who takes
+   which seat: every machine works it out alike. It is the position by IP
+   address among this machine and its connected peers, lowest
    first, from 0; NULL asks for this machine's. -1 if peer is not connected.
    Machines agree once all are connected to each other. */
 int              PT_GetPeerRank(const PT_Context *ctx,

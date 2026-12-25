@@ -21,6 +21,17 @@ estimates what it took. For 8 links and 15 known peers:
 
 A link's send queue holds the reliable messages the network has not taken yet;
 one it has no room for is refused (`PT_ERR_QUEUE_FULL`) and the link is kept.
+
+**A refused message is not sent.** PeerTalk keeps no copy and does not try again,
+and a `CLOG_WARN` alone leaves the two machines disagreeing. So look at what
+`PT_Send` and `PT_Broadcast` return. A fast message can usually be let go. A
+reliable one is the game's to send again: keep it and offer it after a later
+`PT_Poll`. A game that cannot keep it, such as one that tells a table or a score
+only once, makes the link anew: it notes the peer, and from its main loop (not
+from where the send was refused, in the middle of something) calls
+`PT_Disconnect` and then `PT_Connect`. When he is connected again it tells him
+everything, as it would somebody who has just come. He sees a quit and then a
+new connection, and what was still queued may not arrive.
 With under 240 KB free (MacTCP; Open Transport: 208 KB) PeerTalk also lowers
 the number of links. A program
 that never needs the eighth may configure with `-DPT_MAC_MAX_PEERS=7`. The stack
