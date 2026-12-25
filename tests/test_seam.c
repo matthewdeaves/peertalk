@@ -1653,7 +1653,7 @@ static void test_incoming_size_limit(void)
 
 static void test_fast_size_limit(void)
 {
-    static unsigned char big[PT_UDP_MTU_SAFE + 1];
+    static unsigned char big[PT_MAX_FAST_SIZE + 1];
     PT_Peer_Internal *p;
     PT_PlatformOps *saved;
 
@@ -1664,10 +1664,10 @@ static void test_fast_size_limit(void)
     g_ctx->message_types[MSG_TYPE] = PT_FAST;
 
     CHECK(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, big,
-                  PT_UDP_MTU_SAFE + 1) == PT_ERR_NO_ROOM,
+                  PT_MAX_FAST_SIZE + 1) == PT_ERR_NO_ROOM,
           "fast: one byte too many is refused");
     CHECK(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, big,
-                  PT_UDP_MTU_SAFE) == PT_OK, "fast: the limit itself is sent");
+                  PT_MAX_FAST_SIZE) == PT_OK, "fast: the limit itself is sent");
 
     g_ctx->message_types[MSG_TYPE] = PT_RELIABLE;
     g_ctx->platform_ops = saved;
@@ -1692,7 +1692,7 @@ static void test_broadcast_results(void)
     CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2) == PT_OK,
           "nobody connected: PT_OK");
     g_ctx->message_types[MSG_TYPE] = PT_FAST;
-    CHECK(PT_Broadcast(pub, MSG_TYPE, big, PT_UDP_MTU_SAFE + 1) ==
+    CHECK(PT_Broadcast(pub, MSG_TYPE, big, PT_MAX_FAST_SIZE + 1) ==
           PT_ERR_NO_ROOM, "oversize fast, nobody connected: PT_ERR_NO_ROOM");
     g_ctx->message_types[MSG_TYPE] = PT_RELIABLE;
     CHECK(PT_Broadcast(pub, MSG_TYPE, big, sizeof(big)) == PT_ERR_NO_ROOM,
@@ -5241,7 +5241,7 @@ static void test_nothing_before_start(void)
 /* A fast datagram longer than the receive buffer is not copied into it. */
 static void test_fast_oversize_incoming(void)
 {
-    static unsigned char pkt[3 + PT_UDP_MTU_SAFE + 1];
+    static unsigned char pkt[3 + PT_MAX_FAST_SIZE + 1];
     PT_Peer_Internal *p;
 
     printf("[fast_oversize_incoming]\n");
@@ -5249,13 +5249,13 @@ static void test_fast_oversize_incoming(void)
     reset_recorders();
     p = fresh_peer(PT_PEER_CONNECTED);
     p->ip_addr = 0x0A000005UL;
-    pkt[0] = (unsigned char)((PT_UDP_MTU_SAFE + 1) >> 8);
-    pkt[1] = (unsigned char)((PT_UDP_MTU_SAFE + 1) & 0xFF);
+    pkt[0] = (unsigned char)((PT_MAX_FAST_SIZE + 1) >> 8);
+    pkt[1] = (unsigned char)((PT_MAX_FAST_SIZE + 1) & 0xFF);
     pkt[2] = MSG_TYPE;
     pt_messaging_process_udp_data(g_ctx, pkt, sizeof(pkt), 0x0A000005UL);
     CHECK(g_messages == 0, "one byte over the limit is dropped");
-    pkt[0] = (unsigned char)(PT_UDP_MTU_SAFE >> 8);
-    pkt[1] = (unsigned char)(PT_UDP_MTU_SAFE & 0xFF);
+    pkt[0] = (unsigned char)(PT_MAX_FAST_SIZE >> 8);
+    pkt[1] = (unsigned char)(PT_MAX_FAST_SIZE & 0xFF);
     pt_messaging_process_udp_data(g_ctx, pkt, sizeof(pkt) - 1, 0x0A000005UL);
     CHECK(g_messages == 1, "the limit itself is delivered");
     reset_all_peers();
@@ -5560,7 +5560,7 @@ static void test_posix_dial_refused_at_once(void)
 /* The largest and smallest of everything is taken, one more is not. */
 static void test_exact_limits(void)
 {
-    static unsigned char big[PT_UDP_MTU_SAFE + 1];
+    static unsigned char big[PT_MAX_FAST_SIZE + 1];
     static const unsigned char EMPTY[3] = { 0x00, 0x00, MSG_TYPE };
     static const unsigned char FRAME[8] = {
         0x00, 0x04, MSG_TYPE, 0x00, 'A', 'B', 'C', 'D' };
@@ -5585,10 +5585,10 @@ static void test_exact_limits(void)
           "no data and no length is a message");
 
     g_ctx->message_types[MSG_TYPE] = PT_FAST;
-    CHECK(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, big, PT_UDP_MTU_SAFE) == PT_OK
-          && PT_Broadcast(pub, MSG_TYPE, big, PT_UDP_MTU_SAFE) == PT_OK,
+    CHECK(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, big, PT_MAX_FAST_SIZE) == PT_OK
+          && PT_Broadcast(pub, MSG_TYPE, big, PT_MAX_FAST_SIZE) == PT_OK,
           "the largest fast message goes");
-    CHECK(PT_Broadcast(pub, MSG_TYPE, big, PT_UDP_MTU_SAFE + 1) ==
+    CHECK(PT_Broadcast(pub, MSG_TYPE, big, PT_MAX_FAST_SIZE + 1) ==
           PT_ERR_NO_ROOM, "one byte more does not");
     g_ctx->message_types[MSG_TYPE] = PT_RELIABLE;
 
@@ -5638,7 +5638,7 @@ static void test_memory_layout(void)
 
     printf("[memory_layout]\n");
     CHECK(pt_memory_allocate(&c) == 0, "allocated");
-    CHECK(c.max_peers == PT_DEFAULT_MAX_PEERS &&
+    CHECK(c.max_peers == PT_MAX_PEERS &&
           (void *)c.peers == c.memory_block, "the default peers, first");
     end = (unsigned char *)(c.peers + c.max_peers);
     for (i = 0; i < c.max_peers; i++) {
@@ -6613,7 +6613,7 @@ static void test_shutdown_and_rename(void)
 /* One reliable MSG_TYPE message of len bytes, byte i being i mod 251. */
 static const unsigned char *counted(size_t len)
 {
-    static unsigned char data[PT_UDP_MTU_SAFE];
+    static unsigned char data[PT_MAX_FAST_SIZE];
     size_t i;
 
     for (i = 0; i < len; i++) data[i] = (unsigned char)(i % 251);

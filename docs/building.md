@@ -40,6 +40,9 @@ cmake --build build-68k
 
 ## Running it on a classic Mac
 
+- **Your own 68000 code** needs `-fno-fold-mem-offsets` too: GCC 16.1 loses the
+  offsets of some stores when `-O2` folds them, and PeerTalk's own option does
+  not reach your files.
 - **Memory.** Give your application a `SIZE` resource of its own. Retro68's
   default of 1 MB is too small once PeerTalk and the network drivers are in;
   the examples ask for 2.5 MB, and 1.5 MB at least

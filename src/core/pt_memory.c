@@ -18,7 +18,7 @@ int pt_memory_allocate(PT_Context_Internal *ctx)
     int records;
     int i;
 
-    sz.max_peers = PT_DEFAULT_MAX_PEERS;
+    sz.max_peers = PT_MAX_PEERS;
     sz.max_known = 0;   /* mull-ignore: cxx_assign_const, under max_peers either way */
     sz.tcp_recv = PT_DEFAULT_TCP_RECV;
     sz.tcp_send = PT_DEFAULT_TCP_SEND;

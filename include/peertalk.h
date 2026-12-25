@@ -42,6 +42,9 @@ extern "C" {
 typedef struct PT_Context PT_Context;
 typedef struct PT_Peer    PT_Peer;
 
+/* No machine knows more peers than this (a classic Mac, 15). */
+#define PT_MAX_PEERS 32
+
 /* ------------------------------------------------------------------ */
 /* Enums                                                               */
 /* ------------------------------------------------------------------ */
@@ -59,7 +62,7 @@ typedef enum {
     PT_ERR_INVALID_ARG,   /* NULL, a name over 31 bytes, a reserved message
                              type, or PT_Connect to a lost peer */
     PT_ERR_NO_ROOM        /* message too long (PT_MAX_MESSAGE_SIZE reliable,
-                             1400 bytes fast), no free connection for a
+                             PT_MAX_FAST_SIZE fast), no free connection for a
                              dial, or (PT_OnError) no free peer slot */
 } PT_Status;
 
@@ -221,8 +224,9 @@ PT_Status PT_SetAppID(PT_Context *ctx, const char *app_id);
    A classic Mac knows up to 15 peers and links up to 8 of them (eight
    players and a server; fewer with little memory), whichever it heard
    first. With every link taken PT_Connect returns PT_ERR_NO_ROOM,
-   auto-mesh leaves the rest alone and a ninth caller is refused. So an
-   array indexed by PT_GetPeerCount needs 15 places. */
+   auto-mesh leaves the rest alone and a ninth caller is refused. Other
+   machines know up to PT_MAX_PEERS, so size an array indexed by
+   PT_GetPeerCount with that. */
 PT_Status PT_Connect(PT_Context *ctx, PT_Peer *peer);
 void      PT_Disconnect(PT_Context *ctx, PT_Peer *peer);
 void      PT_DisconnectAll(PT_Context *ctx);
@@ -273,9 +277,10 @@ void      PT_WantPeer(PT_Context *ctx, PT_Peer *peer, int want);
 
 /* The largest reliable message, the same between any two peers: a 4 MB
    Mac has to be able to receive it. PT_Send and PT_Broadcast refuse a
-   longer one with PT_ERR_NO_ROOM and queue nothing. Fast messages are
-   limited to 1400 bytes, refused the same way. */
+   longer one with PT_ERR_NO_ROOM and queue nothing. */
 #define PT_MAX_MESSAGE_SIZE 4096
+/* The largest fast message, refused the same way. */
+#define PT_MAX_FAST_SIZE    1400
 
 /* type is yours to choose, 0 to 253. 254 and 255 are PeerTalk's own:
    registering one does nothing and sending one returns PT_ERR_INVALID_ARG.
@@ -290,7 +295,10 @@ void      PT_RegisterMessage(PT_Context *ctx, unsigned char type,
    the peer stops keeping up and the send queue fills, the link is dropped
    rather than a reliable message lost. PT_OK is not delivery: when
    PT_OnDisconnected fires, take anything sent lately as perhaps not
-   arrived. peer must still be good: drop kept pointers in PT_OnPeerLost. */
+   arrived. peer must still be good: drop kept pointers in PT_OnPeerLost.
+   On MacTCP only three fast datagrams can be on their way out at once:
+   one more is dropped, with PT_ERR_SEND_FAILED and nothing wrong with the
+   link. So a fast PT_Broadcast to more than three peers may miss some. */
 PT_Status PT_Send(PT_Context *ctx, PT_Peer *peer,
                   unsigned char type, const void *data, size_t len);
 
@@ -307,7 +315,8 @@ PT_Status PT_Broadcast(PT_Context *ctx, unsigned char type,
 
 /* Does all the work and runs all the callbacks. Call it on every pass of
    your main loop: on a classic Mac nothing moves between calls, and a peer
-   silent for 8 s is dropped. Not from inside a callback: that call does
+   silent for 8 s is dropped. It never waits, so a loop with nothing else to
+   do needs a pause of its own. Not from inside a callback: that call does
    nothing and logs an error, so a loop there that waits for a PeerTalk
    event never ends. */
 void PT_Poll(PT_Context *ctx);

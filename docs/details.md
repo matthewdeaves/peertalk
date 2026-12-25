@@ -37,6 +37,8 @@ of it inside MacTCP. The size (14 or 60 bytes) and the checksum make no
 difference. At 20 datagrams a second that is a third of the machine, so put
 several things in one datagram and send slow peers fewer of them. Up to 16 can
 wait between two calls of `PT_Poll`; beyond that, or beyond 8 KB, they are lost.
+Only three fast datagrams can be on their way out at once: one more is dropped,
+so a fast `PT_Broadcast` to more than three peers may miss some of them.
 
 ## What PeerTalk's own code costs on a 68000
 

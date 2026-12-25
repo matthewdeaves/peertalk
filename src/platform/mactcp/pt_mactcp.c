@@ -105,7 +105,7 @@ typedef struct {
 typedef struct {
     UDPiopb     pb;
     wdsEntry    wds[2];
-    unsigned char data[PT_UDP_HEADER_SIZE + PT_UDP_MTU_SAFE];
+    unsigned char data[PT_UDP_HEADER_SIZE + PT_MAX_FAST_SIZE];
     unsigned char busy;
 } UDPTxBlock;
 

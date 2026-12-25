@@ -67,11 +67,9 @@
 #define PT_MESH_FALLBACK        10  /* then the higher IP dials too */
 #define PT_DIAL_STUCK           4   /* then a pending dial yields to theirs */
 
-#define PT_UDP_MTU_SAFE         1400 /* max fast message payload */
 #define PT_DEBUG_PORT           7356 /* default debug broadcast port */
 
 /* POSIX defaults */
-#define PT_DEFAULT_MAX_PEERS    32
 #define PT_DEFAULT_TCP_RECV     8192
 #define PT_DEFAULT_TCP_SEND     4096
 #define PT_DEFAULT_BACKLOG      65536 /* sizes the send queue */
@@ -355,13 +353,13 @@ typedef struct PT_Context_Internal {
 
     /* UDP send buffer (R48: moved from PT_Send stack to avoid
        68k stack overflow on Mac SE with ~8KB stack) */
-    unsigned char udp_send_buf[PT_UDP_MTU_SAFE + PT_UDP_HEADER_SIZE];
+    unsigned char udp_send_buf[PT_MAX_FAST_SIZE + PT_UDP_HEADER_SIZE];
 
     /* Inbound PT_FAST payloads are handed to callbacks from here: they sit
        at an odd offset in the datagram, which faults a 68000. */
     union {
         long          align;
-        unsigned char b[PT_UDP_MTU_SAFE];
+        unsigned char b[PT_MAX_FAST_SIZE];
     } udp_rx;
 
     /* Debug broadcast (Option C: network pipe, no clog coupling) */

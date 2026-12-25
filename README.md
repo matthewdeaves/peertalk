@@ -46,6 +46,7 @@ for up to four players across four decades of Macs.
 ## A quick look
 
 ```c
+#include <unistd.h>    /* usleep */
 #include <clog.h>
 #include <peertalk.h>
 
@@ -66,11 +67,15 @@ PT_EnableAutoMesh(ctx, 1);   /* stay connected to everyone we discover */
 
 while (running) {
     PT_Poll(ctx);            /* everything happens in here */
+    usleep(10000);           /* your game's frame, or a pause */
 }
 
 PT_Shutdown(ctx);
 clog_shutdown();
 ```
+
+`PT_Poll` never waits, so a loop with nothing else to do needs a pause, or it
+takes a whole processor. On a classic Mac `WaitNextEvent` is the pause.
 
 Two complete programs: [`examples/classic/`](examples/classic) is a classic Mac
 application with its event loop, and [`examples/chat.c`](examples/chat.c) is a
@@ -125,6 +130,9 @@ FetchContent_Declare(peertalk
 set(PEERTALK_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(peertalk)
 target_link_libraries(myapp PRIVATE peertalk clog)
+if(CMAKE_SYSTEM_NAME STREQUAL "Retro68")   # see docs/building.md
+    target_compile_options(myapp PRIVATE -fno-fold-mem-offsets)
+endif()
 ```
 
 ## Read more

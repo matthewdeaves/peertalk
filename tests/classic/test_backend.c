@@ -2422,7 +2422,7 @@ static void t_quit_waits_for_a_message(void)
 /* The largest fast message is sent, and one the driver refuses is said. */
 static void t_udp_send_limits(void)
 {
-    static unsigned char big[PT_UDP_MTU_SAFE];
+    static unsigned char big[PT_MAX_FAST_SIZE];
     unsigned char out[1500];
     start();
     accept_one(PEER_IP);

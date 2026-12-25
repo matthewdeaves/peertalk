@@ -478,7 +478,7 @@ static void free_ports(void)
 static int no_socket_left(void)
 {
     int i;
-    for (i = 0; i < PT_DEFAULT_MAX_PEERS; i++) {
+    for (i = 0; i < PT_MAX_PEERS; i++) {
         if (g_posix.closing[i].fd != -1) return 0;
     }
     return g_posix.discovery_fd == -1 && g_posix.tcp_listen_fd == -1 &&
@@ -585,8 +585,8 @@ static void test_shutdown_closes_all(void)
     peer_in(1, sv[0], PT_PEER_CONNECTED);
     g_posix.closing[0].fd = sc[0];
     g_posix.closing[0].out.peer = &g_ctx->peers[2];
-    g_posix.closing[PT_DEFAULT_MAX_PEERS - 1].fd = sw[0];
-    g_posix.closing[PT_DEFAULT_MAX_PEERS - 1].out.peer = &g_ctx->peers[2];
+    g_posix.closing[PT_MAX_PEERS - 1].fd = sw[0];
+    g_posix.closing[PT_MAX_PEERS - 1].out.peer = &g_ctx->peers[2];
     t_reset();
     posix_shutdown(g_ctx);
     CHECK(!is_open(fds[0]) && !is_open(fds[1]) && !is_open(fds[2]),
@@ -993,9 +993,9 @@ static void test_fd_held(void)
 {
     start();
     CHECK(!fd_held_by_peer(g_ctx, 77), "nobody's");
-    g_posix.closing[PT_DEFAULT_MAX_PEERS - 1].fd = 77;
+    g_posix.closing[PT_MAX_PEERS - 1].fd = 77;
     CHECK(fd_held_by_peer(g_ctx, 77), "the background close's");
-    g_posix.closing[PT_DEFAULT_MAX_PEERS - 1].fd = -1;
+    g_posix.closing[PT_MAX_PEERS - 1].fd = -1;
     peer_in(g_ctx->max_peers - 1, 77, PT_PEER_CONNECTED);
     CHECK(fd_held_by_peer(g_ctx, 77), "the last peer's");
     CHECK(!fd_held_by_peer(g_ctx, 78), "not another number");

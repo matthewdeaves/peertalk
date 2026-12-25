@@ -77,7 +77,7 @@ typedef struct {
     int    ev_have_select;  /* select() done for this round? */
     int    ev_cursor;       /* next peer index to examine */
 
-    PosixClosing closing[PT_DEFAULT_MAX_PEERS]; /* by peer slot */
+    PosixClosing closing[PT_MAX_PEERS]; /* by peer slot */
 } PosixState;
 
 #define UDP_DRAIN_MAX 32 /* datagrams per socket per poll */
@@ -379,7 +379,7 @@ static PT_Status posix_init(PT_Context_Internal *ctx)
     g_posix.listening = 0;
     {
         int i;
-        for (i = 0; i < PT_DEFAULT_MAX_PEERS; i++) g_posix.closing[i].fd = -1;
+        for (i = 0; i < PT_MAX_PEERS; i++) g_posix.closing[i].fd = -1;
     }
 
     /* Discovery UDP socket (port 7353) */
@@ -473,7 +473,7 @@ static void service_closing(const PT_Context_Internal *ctx)
 {
     int i;
 
-    for (i = 0; i < ctx->max_peers && i < PT_DEFAULT_MAX_PEERS; i++) {
+    for (i = 0; i < ctx->max_peers && i < PT_MAX_PEERS; i++) {
         PosixClosing *c = &g_posix.closing[i];
         if (c->fd < 0) continue;
         if (pt_parting_over(&c->out, ctx) || !closing_send(c) ||
@@ -487,7 +487,7 @@ static void posix_shutdown(PT_Context_Internal *ctx)
 {
     int i;
 
-    for (i = 0; i < PT_DEFAULT_MAX_PEERS; i++) {
+    for (i = 0; i < PT_MAX_PEERS; i++) {
         closing_abort(&g_posix.closing[i]);
     }
 
@@ -662,7 +662,7 @@ static void posix_tcp_disconnect(PT_Context_Internal *ctx,
     /* A healthy link is closed in the background; a dial or a broken link
        is dropped. */
     if (peer->state != PT_PEER_CONNECTED || peer->tx_failed ||
-        slot >= PT_DEFAULT_MAX_PEERS) {
+        slot >= PT_MAX_PEERS) {
         close(fd);
         return;
     }
@@ -681,7 +681,7 @@ static int fd_held_by_peer(const PT_Context_Internal *ctx, int fd)
 {
     int i;
     /* or by the background close, if on_connected already disconnected */
-    for (i = 0; i < PT_DEFAULT_MAX_PEERS; i++) {
+    for (i = 0; i < PT_MAX_PEERS; i++) {
         if (g_posix.closing[i].fd == fd) return 1;
     }
     for (i = 0; i < ctx->max_peers; i++) {

@@ -171,7 +171,7 @@ static void send_something(int i)
     if (!p->in_use || p->state != PT_PEER_CONNECTED) return;
     to = machine_of((const PT_Peer *)p);
     if (sim_rand(3) == 0) {
-        len = 5 + sim_rand(PT_UDP_MTU_SAFE - 5);
+        len = 5 + sim_rand(PT_MAX_FAST_SIZE - 5);
         fill(m, len, i, sim_rand(1000));
         PT_Send((PT_Context *)ctx, (PT_Peer *)p, FAST_MSG, m, len);
         return;

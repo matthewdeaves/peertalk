@@ -204,7 +204,7 @@ static PT_Status send_fast(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
 {
     unsigned char *buf = ctx->udp_send_buf;
 
-    if (len > PT_UDP_MTU_SAFE) return PT_ERR_NO_ROOM;
+    if (len > PT_MAX_FAST_SIZE) return PT_ERR_NO_ROOM;
 
     buf[0] = (unsigned char)((len >> 8) & 0xFF);
     buf[1] = (unsigned char)(len & 0xFF);
@@ -261,7 +261,7 @@ PT_Status PT_Broadcast(PT_Context *pub_ctx, unsigned char type,
     }
     /* said here too, or it is PT_OK with nobody connected */
     if (len > (size_t)(ctx->message_types[type] == PT_RELIABLE ?
-                       PT_MAX_MESSAGE_SIZE : PT_UDP_MTU_SAFE)) {
+                       PT_MAX_MESSAGE_SIZE : PT_MAX_FAST_SIZE)) {
         return PT_ERR_NO_ROOM;
     }
 
