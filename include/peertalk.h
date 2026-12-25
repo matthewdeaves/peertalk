@@ -9,9 +9,9 @@
  * PT_Poll(), PT_Send(), or callback registration from different threads.
  *
  * Do not call PT_Poll() from inside a callback (it does nothing there but
- * log an error). PT_Shutdown() may be called from one: it takes effect when the PT_ call that ran the
- * callback returns, so do not use ctx afterwards, and do not quit the
- * application from inside that same callback.
+ * log an error). PT_Shutdown() may be called from one: it takes effect when
+ * the PT_ call that ran the callback returns, so do not use ctx afterwards,
+ * and do not quit the application from inside that same callback.
  *
  * Peer pointers: a PT_Peer * stays good until the PT_OnPeerLost callback for
  * it returns (or PT_Shutdown). After that its slot may be given to another
@@ -126,9 +126,16 @@ typedef void (*PT_ErrorCallback)(
    one (here or in PT_SetName) is replaced with "peer". One context per
    application, one application using PeerTalk per machine. All memory is
    taken here: on a classic Mac allocate what your application must have
-   before this call, as PeerTalk sizes itself from what is left. A call that fails sets *ctx to NULL. PeerTalk logs through the
-   logging library it is built with; initialise that first to see why a call
-   failed (see docs/troubleshooting.md). */
+   before this call, as PeerTalk sizes itself from what is left. A call that
+   fails sets *ctx to NULL. PeerTalk logs through the logging library it is
+   built with; initialise that first to see why a call failed (see
+   docs/troubleshooting.md). */
+
+/* The release is in the linked name, so that a program built from objects of
+   two releases does not link (and does not jump into nothing when run). */
+#define PT_Init PT_Init_2_0
+PT_Status PT_Init(PT_Context **ctx, const char *name);
+
 /* PT_Shutdown tells the other machines this one is leaving, fires no
    callbacks and frees ctx. The others report it as PT_QUIT and drop whatever
    of yours they have not read yet.
@@ -138,11 +145,6 @@ typedef void (*PT_ErrorCallback)(
    quit, or one that calls ExitToShell itself, is caught: PeerTalk patches
    that trap and shuts down on the way through. Not on Carbon, which has no
    trap patches: there, call it yourself. */
-
-/* The release is in the linked name, so that a program built from objects of
-   two releases does not link (and does not jump into nothing when run). */
-#define PT_Init PT_Init_2_0
-PT_Status PT_Init(PT_Context **ctx, const char *name);
 void      PT_Shutdown(PT_Context *ctx);
 
 /* ------------------------------------------------------------------ */
@@ -399,8 +401,8 @@ const char      *PT_LocalAddress(const PT_Context *ctx);
 /* Peers                                                               */
 /* ------------------------------------------------------------------ */
 
-/* Every peer known, connected or not: at most 32 on Mac OS X and POSIX, 7
-   on classic Macs and Carbon (fewer when short of memory, never under 2).
+/* Every peer known, connected or not: at most 32 on Mac OS X and POSIX, 15
+   on classic Macs and Carbon (PT_Connect says how many can be linked).
    Index 0 to count-1, NULL outside that; an index is not a lasting handle,
    as it moves when a peer is lost. */
 int              PT_GetPeerCount(const PT_Context *ctx);

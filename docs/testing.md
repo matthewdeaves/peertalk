@@ -139,3 +139,6 @@ Emulated Macs with 1.14, each talking to a Linux peer:
   reconnection after both.
 
 Emulators say nothing about speed on the real machines.
+
+Not measured: the time from `PT_Send` on one Mac SE to the callback on
+another.

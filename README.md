@@ -25,7 +25,7 @@ for up to four players across four decades of Macs.
 - **No conversion of your data.** Byte order is yours to handle between
   68k/PPC (big-endian) and Intel/ARM.
 - **No big transfers.** A message is at most 4096 bytes; split anything longer.
-- **No large crowds.** A classic Mac knows at most 7 other machines.
+- **No large crowds.** A classic Mac links to at most 8 other machines.
 - **One program per machine** can use it at a time.
 - **No matching of programs unless you ask.** Name yours with `PT_SetAppID`, as
   below, or every PeerTalk program on the network joins every other.

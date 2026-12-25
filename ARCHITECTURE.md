@@ -8,7 +8,7 @@
 ```mermaid
 graph TB
     Dev["App Developer<br/><i>Games and chat apps</i>"]
-    SDK["<b>PeerTalk SDK</b><br/>C89 LAN peer-to-peer networking<br/>C89, one public header"]
+    SDK["<b>PeerTalk SDK</b><br/>LAN peer-to-peer networking<br/>C89, one public header"]
     LAN["LAN<br/><i>Ethernet</i>"]
     Clog["clog<br/><i>Logging library</i>"]
 
@@ -99,7 +99,7 @@ graph TB
     end
 
     subgraph MacTCP ["MacTCP"]
-        m1["TCP Streams<br/><i>8 async, two sends in flight</i>"]
+        m1["TCP Streams<br/><i>9 async: 8 links and a listener<br/>two sends in flight</i>"]
         m2["ASR Callbacks<br/><i>Interrupt-safe flags</i>"]
         m3["UDP Streams<br/><i>Async read + return</i>"]
     end
@@ -172,33 +172,6 @@ graph LR
     style tcp fill:#438dd5,stroke:#2e6295,color:#fff
     style chunk fill:#438dd5,stroke:#2e6295,color:#fff
     style udp fill:#438dd5,stroke:#2e6295,color:#fff
-```
-
-## Test Suite
-
-```mermaid
-graph LR
-    subgraph tests ["Test Apps"]
-        t1["<b>test_lifecycle</b><br/><i>Connect/disconnect cycles</i>"]
-        t2["<b>test_fast</b><br/><i>60Hz UDP — Bomberman</i>"]
-        t3["<b>test_reliable</b><br/><i>TCP moves — Chess</i>"]
-        t4["<b>test_chat</b><br/><i>Bidirectional TCP chat</i>"]
-        t5["<b>test_multi</b><br/><i>2-4 peer broadcast</i>"]
-        t6["<b>test_init_only</b><br/><i>Init + error paths</i>"]
-        t8["<b>test_mesh</b><br/><i>Mesh stability</i>"]
-        t9["<b>net_node</b><br/><i>Auto-mesh, kill and restart</i>"]
-        t10["<b>test_seam</b><br/><i>Core logic, mock backend</i>"]
-    end
-
-    style t1 fill:#438dd5,stroke:#2e6295,color:#fff
-    style t2 fill:#438dd5,stroke:#2e6295,color:#fff
-    style t3 fill:#438dd5,stroke:#2e6295,color:#fff
-    style t4 fill:#438dd5,stroke:#2e6295,color:#fff
-    style t5 fill:#438dd5,stroke:#2e6295,color:#fff
-    style t6 fill:#438dd5,stroke:#2e6295,color:#fff
-    style t8 fill:#438dd5,stroke:#2e6295,color:#fff
-    style t9 fill:#438dd5,stroke:#2e6295,color:#fff
-    style t10 fill:#438dd5,stroke:#2e6295,color:#fff
 ```
 
 ## Discovery and Connection Sequence
@@ -423,6 +396,11 @@ If an application needs to reject a peer that claims another peer's identity, th
 - **Discovery stopped on both sides.** After `PT_StopDiscovery` on both ends, a link cut for more than 15 s does not come back: neither side announces, so the peer records expire. It returns when one of them calls `PT_StartDiscovery` again.
 - **Cross builds and hardware.** What has and has not been run on real Macs is
   listed in [docs/testing.md](docs/testing.md).
+
+## Asked for, not in 2.0.0
+
+Bytes of the application's own in the announcement, so that a program can show
+what a machine offers before connecting to it (`PT_SetNotice`).
 
 ## Layering
 
