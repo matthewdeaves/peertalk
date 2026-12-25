@@ -49,6 +49,7 @@ void   fake_udp_hang_release_for(unsigned long ticks); /* ... for so long */
 void   fake_fail_write(void);                /* MacTCP: the next UDPWrite */
 void   fake_lose_fin(int c);                 /* MacTCP: TCPClose unanswered */
 int    fake_sends_pending(int c);            /* MacTCP: TCPSends under way */
+int  fake_junk_send_blocks(void);      /* MacTCP: how many it wrote over */
 size_t fake_send_len(int c);                 /* ... bytes in the oldest */
 int    fake_udp_writes(int broadcast);       /* UDP writes done (OT: broadcasts) */
 int    fake_closed_orderly(int c);           /* TCPClose / orderly release */

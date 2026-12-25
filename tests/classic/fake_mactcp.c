@@ -59,6 +59,35 @@ static void require(int ok, const char *what)
 }
 
 #define REQUIRE(c) require((c) != 0, #c)
+
+/* The blocks sends have been made with, for fake_junk_send_blocks. */
+#define NSEEN 32
+static TCPiopb *s_tcp_seen[NSEEN];
+static UDPiopb *s_udp_seen[NSEEN];
+
+#define REMEMBER(list, p) do { int k_;                                  \
+    for (k_ = 0; k_ < NSEEN - 1 && list[k_] && list[k_] != (p); k_++) {} \
+    list[k_] = (p); } while (0)
+
+int fake_junk_send_blocks(void)
+{
+    int i, n = 0;
+
+    for (i = 0; i < NSEEN; i++) {
+        if (s_tcp_seen[i]) {
+            memset(&s_tcp_seen[i]->csParam, 0x5A,
+                   sizeof(s_tcp_seen[i]->csParam));
+            n++;
+        }
+        if (s_udp_seen[i]) {
+            memset(&s_udp_seen[i]->csParam, 0x5A,
+                   sizeof(s_udp_seen[i]->csParam));
+            n++;
+        }
+    }
+    return n;
+}
+
 /* "abort the connection if not acknowledged within this long" */
 #define ULP_ABORTS(f) ((f).ulpTimeoutValue > 0 && (f).ulpTimeoutAction == 1 && \
                        (unsigned char)(f).validityFlags == 0xC0)
@@ -375,8 +404,11 @@ static OSErr control(void *p, int async)
         REQUIRE(((const wdsEntry *)(const void *)
                  pb->csParam.send.wdsPtr)[1].length == 0);
         REQUIRE(pb->csParam.send.pushFlag);
+        REQUIRE(!pb->csParam.send.urgentFlag && !pb->csParam.send.sendFree &&
+                !pb->csParam.send.sendLength && !pb->csParam.send.userDataPtr);
         if (!s->connected || s->closed) return pb->ioResult = connectionClosing;
         if (s->nsend >= NSEND) return pb->ioResult = -1;
+        REMEMBER(s_tcp_seen, pb);
         pb->ioResult = inProgress;
         s->send_pb[s->nsend++] = pb;
         pump_sends(s);
@@ -506,6 +538,11 @@ static void require_write(const UDPiopb *pb)
     require(pb->udpStream > 0 && pb->udpStream <= 4 &&
             s_udp[pb->udpStream - 1].used, "write on a released stream");
     REQUIRE(pb->csParam.send.checkSum == 1);
+    /* MacTCP's guide: a reserved field must be 0 */
+    REQUIRE(pb->csParam.send.reserved == 0 &&
+            pb->csParam.send.sendLength == 0 &&
+            pb->csParam.send.userDataPtr == NULL &&
+            pb->csParam.send.localPort == 0);
     REQUIRE(pb->csParam.send.remotePort != 0);
     REQUIRE(((wdsEntry *)pb->csParam.send.wdsPtr)[1].length == 0);
     /* announcements come from the port they go to */
@@ -520,6 +557,7 @@ static OSErr udp_write(UDPiopb *pb, int async)
 
     fake_tick_hook = udp_tick;
     require_write(pb);
+    REMEMBER(s_udp_seen, pb);
     if (w->length <= sizeof(s_last)) {
         memcpy(s_last, w->ptr, w->length);
         s_last_len = w->length;

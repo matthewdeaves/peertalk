@@ -59,7 +59,8 @@ typedef struct {
         struct {
             signed char ulpTimeoutValue, ulpTimeoutAction, validityFlags;
             unsigned char pushFlag, urgentFlag;
-            Ptr wdsPtr;
+            Ptr wdsPtr; unsigned long sendFree;
+            unsigned short sendLength; Ptr userDataPtr;
         } send;
         struct {
             signed char ulpTimeoutValue, ulpTimeoutAction, validityFlags;
@@ -89,8 +90,11 @@ typedef struct {
             Ptr userDataPtr;
         } create;
         struct {
+            unsigned short reserved;
             ip_addr remoteHost; tcp_port remotePort;
             Ptr wdsPtr; unsigned char checkSum;
+            unsigned short sendLength; Ptr userDataPtr;
+            tcp_port localPort;
         } send;
         struct {
             unsigned short timeOut; ip_addr remoteHost;

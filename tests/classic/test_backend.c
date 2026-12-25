@@ -1017,6 +1017,26 @@ static void t_udp_burst(void)
 }
 
 #ifndef PT_PLATFORM_OT
+/* A send names every field it hands to MacTCP: nothing is left over from
+   what its block was last used for.  The fake refuses one that is. */
+static void t_send_block_reused(void)
+{
+    int c;
+
+    start();
+    c = accept_one(PEER_IP);
+    PT_Send(ctx, g_peer, MSG_R, "one", 3);
+    PT_Send(ctx, g_peer, MSG_F, "one", 3);
+    poll_n(3);
+    CHECK(fake_junk_send_blocks() >= 2, "the blocks of both are free again");
+    PT_Send(ctx, g_peer, MSG_R, "two", 3);
+    PT_Send(ctx, g_peer, MSG_F, "two", 3);
+    poll_n(3);
+    CHECK(g_disc == 0 && fake_sends_pending(c) == 0, "sent, the link kept");
+}
+#endif
+
+#ifndef PT_PLATFORM_OT
 /* As on a real Mac, where a read issued now is not finished until later. */
 static void t_udp_burst_late(void)
 {
@@ -2838,7 +2858,8 @@ static void t_udp_tight_sys_heap(void)
     fake_sys_free = 20310;
     start();
     accept_one(PEER_IP);
-    CHECK(fake_sys_allocated > 0 && fake_sys_allocated < 12 * 1024,
+    /* the host's blocks, with 8-byte pointers, are larger than a Mac's */
+    CHECK(fake_sys_allocated > 0 && fake_sys_allocated < 13 * 1024,
           "about 10 KB of the system heap");
     CHECK(g_errs == 0, "nothing to warn of");
     fake_udp_stall(1);
@@ -2874,7 +2895,7 @@ static void t_udp_sys_heap_spare(void)
 {
     fake_sys_free = 26 * 1024;
     start();
-    CHECK(fake_sys_allocated < 12 * 1024, "8 KB are left to others");
+    CHECK(fake_sys_allocated < 13 * 1024, "8 KB are left to others");
     PT_Shutdown(ctx);
     fake_sys_free = 64 * 1024;
     start();
@@ -3281,6 +3302,7 @@ static const Test tests[] = {
     {"send_on_redial", t_send_on_redial},
 #ifndef PT_PLATFORM_OT
     {"lent_while_sending", t_lent_while_sending},
+    {"send_block_reused", t_send_block_reused},
 #endif
     {"closed_twice", t_closed_twice},
     {"disconnect_on_accept", t_disconnect_on_accept},
