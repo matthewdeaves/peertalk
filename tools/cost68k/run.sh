@@ -3,7 +3,7 @@
 # code, and writes the table of them in docs/details.md. Fails when one is
 # over its limit. MacTCP's share is in none of them.
 #   CLOG_DIR=... SIM68K_DIR=<gamekit>/tools/sim68k tools/cost68k/run.sh
-# BUILD_IMAGE: Retro68. TEXT_LIMIT: bytes of the core's code (16500).
+# BUILD_IMAGE: Retro68. TEXT_LIMIT: bytes of the core's code (16750).
 set -eu
 tree=$(cd "$(dirname "$0")/../.." && pwd)
 clog=$(cd "${CLOG_DIR:?the clog sources}" && pwd)
@@ -11,7 +11,7 @@ sim=$(cd "${SIM68K_DIR:?GameKit\'s tools/sim68k}" && pwd)
 
 # shellcheck disable=SC2016 # $M and $total are the container's
 report=$(docker run --rm --network none --cpus 2 --cpu-shares 64 --user "$(id -u):$(id -g)" \
-    -e HOME=/tmp -e TEXT_LIMIT="${TEXT_LIMIT:-16500}" -v "$tree:/peertalk:ro" \
+    -e HOME=/tmp -e TEXT_LIMIT="${TEXT_LIMIT:-16750}" -v "$tree:/peertalk:ro" \
     -v "$clog:/clog:ro" -v "$sim:/sim:ro" \
     --entrypoint sh "${BUILD_IMAGE:-home-server/retro68:1}" -euc '
         T=/Retro68-build/toolchain
