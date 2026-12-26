@@ -540,6 +540,10 @@ static int open_udp(UDPStreamSlot *us, int which, unsigned short port)
     us->port = port;
     us->stream = create_udp_stream(g_mactcp.driver_ref, us->buffer,
                                    us->buffer_len, port);
+    if (!us->stream) {
+        CLOG_ERR("Cannot open UDP port %u, error %d", (unsigned)port,
+                 (int)g_mactcp.create_err);
+    }
     return us->stream != 0;
 }
 
