@@ -79,7 +79,9 @@ static void on_discovered(PT_Peer *peer, void *data)
 {
     (void)data;
     TEST_LOG("[DISCOVERED] %s", safe_peer_name(peer));
-    if (!g_connected && !g_moves_done) {
+    /* one side dials, goes first and sends the broadcast; the other is
+       judged on receiving it */
+    if (!g_connected && !g_moves_done && PT_ShouldInitiate(g_ctx, peer)) {
         g_initiated = 1;
         PT_Connect(g_ctx, peer);
     }
