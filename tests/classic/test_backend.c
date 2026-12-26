@@ -1358,13 +1358,19 @@ static void t_held_dial_incoming(void)
     PT_Shutdown(ctx);
 }
 
-static void t_held_dial_cancelled(void)
+/* PT_Disconnect does nothing on a peer whose dial waits, as on one being
+   dialled: the old close goes on, and the dial follows it. */
+static void t_held_dial_disconnect(void)
 {
     int c = held_dial();
     PT_Disconnect(ctx, g_peer);
     poll_n(3);
     CHECK(!fake_aborted(c), "the old close goes on");
-    CHECK(fake_dialed(PEER_IP) < 0, "and nothing is dialled");
+    fake_set_window(c, -1);
+    poll_n(10);
+    fake_ticks += 10 * 60;
+    poll_n(3);
+    CHECK(fake_dialed(PEER_IP) >= 0, "and the dial follows");
 }
 
 static void t_held_dial_no_drain(void)
@@ -3405,7 +3411,7 @@ static const Test tests[] = {
     {"leave_frees_slot", t_leave_frees_slot},
     {"held_dial_incoming", t_held_dial_incoming},
     {"held_dial_no_drain", t_held_dial_no_drain},
-    {"held_dial_cancelled", t_held_dial_cancelled},
+    {"held_dial_disconnect", t_held_dial_disconnect},
     {"held_dial_fails", t_held_dial_fails},
 #ifdef PT_PLATFORM_OT
     {"udp_error", t_udp_error},
