@@ -523,7 +523,8 @@ void pt_messaging_process_tcp_data(PT_Context_Internal *ctx,
 
         /* the first frame of a link whose far end has no name yet: his
            hello has it, and then the application is told of him */
-        if (!peer->linked && have >= PT_TCP_HEADER_SIZE + payload_len) {
+        if (!peer->linked && payload_len <= PT_MAX_MESSAGE_SIZE &&
+            have >= PT_TCP_HEADER_SIZE + payload_len) {
             /* his hello: a keep-alive the size of a name, with a NUL at
                the end.  2.0's idle one is 6 bytes and 1.x's is empty. */
             if (frame[2] == PT_MSG_TYPE_KEEPALIVE &&

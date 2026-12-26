@@ -1679,6 +1679,33 @@ static void test_chunk_total_one(void)
     CHECK(p->reassembly_total == 0, "total=1: state cleared");
 }
 
+/* A stranger whose first frame is no frame of ours was never connected. */
+static void test_stranger_oversize_first_frame(void)
+{
+    static const unsigned char HDR[PT_TCP_HEADER_SIZE] = {
+        0x13, 0x88, MSG_TYPE, 0 };          /* 5000 bytes */
+    static const unsigned char body[5000];
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_PlatformPeer incoming;
+    PT_Peer_Internal *p;
+    printf("[stranger_oversize_first_frame]\n");
+
+    reset_all_peers();
+    memset(&incoming, 0, sizeof(incoming));
+    p = incoming_from(0x0A000063UL, &incoming);
+    stage_bytes(p, HDR, sizeof(HDR));
+    stage_bytes(p, body, sizeof(body));
+    reset_recorders();
+
+    pt_messaging_process_tcp_data(g_ctx, p);
+
+    CHECK(g_connected == 0 && g_disconnected == 0,
+          "the application is told of no link");
+    CHECK(g_errors == 1, "but of the frame");
+    CHECK(p->state != PT_PEER_CONNECTED, "and the link is closed");
+    g_ctx->platform_ops = saved;
+}
+
 /* A chunk whose offset+payload exceeds the reassembly buffer must fire
    PT_ERR_NO_ROOM and drop that message only -- never overrun the buffer,
    and never drop the link (the app would redial and be sent it again). */
@@ -7869,6 +7896,7 @@ static void (*const g_tests[])(void) = {
     test_chunk_last_full_stride,
     test_chunk_total_one,
     test_chunk_oversize_rejected,
+    test_stranger_oversize_first_frame,
     test_message_size_limit,
     test_full_message_round_trip,
     test_incoming_size_limit,
