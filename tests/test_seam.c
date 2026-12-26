@@ -7898,6 +7898,8 @@ static void test_the_called_answers(void)
     reset_all_peers();
 }
 
+/* a list of names reads to the duplication check as copies of itself */
+/* jscpd:ignore-start */
 static void (*const g_tests[])(void) = {
     test_disconnect_before_heard,
     test_dialler_waits_to_be_heard,
@@ -8096,6 +8098,7 @@ static void (*const g_tests[])(void) = {
     test_queue_edges,
     test_link_table,
 };
+/* jscpd:ignore-end */
 
 /* PT_Shutdown calls nothing of the app's, whatever the backend says. */
 static void test_shutdown_is_silent(void)
