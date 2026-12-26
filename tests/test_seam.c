@@ -140,6 +140,15 @@ static void count_log(const char *msg, int len, void *ud)
     if (strstr(msg, g_log_want)) g_log_hits++;
 }
 
+static void (*g_backend_shutdown)(PT_Context_Internal *ctx);
+
+/* A backend with something to report as it closes. */
+static void noisy_shutdown(PT_Context_Internal *ctx)
+{
+    pt_fire_error(ctx, NULL, PT_ERR_NO_ROOM, "closing");
+    g_backend_shutdown(ctx);
+}
+
 static void on_err(PT_Peer *peer, PT_Status error, const char *desc, void *ud)
 {
     (void)peer; (void)ud;
@@ -1405,6 +1414,51 @@ static void test_auto_mesh_fallback(void)
           p->state == PT_PEER_CONNECTED && p->connect_start == 0,
           "a stuck dial gives way to theirs");
 
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+/* His call answers what either side was still waiting to dial for. */
+static void test_their_call_ends_the_wait(void)
+{
+    PT_PlatformOps *saved;
+    PT_PlatformPeer incoming;
+    PT_Peer_Internal *p;
+    unsigned long t;
+
+    printf("[their_call_ends_the_wait]\n");
+    reset_all_peers();
+    reset_recorders();
+    saved = install_mock_ops();
+    memset(&incoming, 0, sizeof(incoming));
+    incoming.tcp_fd = 42;
+
+    /* a dial PT_Connect holds back, their call, the link gone again */
+    p = fresh_peer(PT_PEER_DISCOVERED);
+    p->ip_addr = 0x0A000001UL;
+    p->connect_start = 0;
+    p->dial_held = 1;
+    CHECK(incoming_from(p->ip_addr, &incoming) == p, "he calls");
+    pt_handle_peer_disconnect(g_ctx, p, PT_DISCONNECT_ERROR);
+    CHECK(!p->dial_held, "the held dial is not made afterwards");
+
+    /* the higher address, part way through giving him his turn */
+    g_ctx->local_ip = 0x0A000002UL;
+    g_ctx->peer_count = 1;
+    g_ctx->auto_mesh = 1;
+    g_ctx->mesh_dial_timer = 0;
+    p->dial_held = 0;
+    p->state = PT_PEER_DISCOVERED;
+    g_ctx->current_time = 100;
+    pt_mesh_dial_sweep(g_ctx);
+    CHECK(incoming_from(p->ip_addr, &incoming) == p, "he calls");
+    t = 100 + PT_MESH_FALLBACK;
+    g_ctx->current_time = t;
+    pt_handle_peer_disconnect(g_ctx, p, PT_DISCONNECT_ERROR);
+    pt_mesh_dial_sweep(g_ctx);
+    CHECK(g_connect_calls == 0, "when it drops his turn is whole again");
+
+    g_ctx->auto_mesh = 0;
     g_ctx->platform_ops = saved;
     reset_all_peers();
 }
@@ -7893,6 +7947,7 @@ static void (*const g_tests[])(void) = {
     /* Auto-mesh topology maintenance */
     test_auto_mesh_sweep,
     test_auto_mesh_fallback,
+    test_their_call_ends_the_wait,
     test_disconnect_holds_mesh,
     test_refused_calls,
     test_accessors,
@@ -8042,6 +8097,29 @@ static void (*const g_tests[])(void) = {
     test_link_table,
 };
 
+/* PT_Shutdown calls nothing of the app's, whatever the backend says. */
+static void test_shutdown_is_silent(void)
+{
+    static PT_PlatformOps ops;
+    PT_Context *pub;
+    PT_Context_Internal *ctx;
+
+    printf("[shutdown_is_silent]\n");
+    if (PT_Init(&pub, "quiet") != PT_OK) {
+        CHECK(0, "PT_Init");
+        return;
+    }
+    ctx = (PT_Context_Internal *)pub;
+    ops = *ctx->platform_ops;
+    g_backend_shutdown = ops.shutdown;
+    ops.shutdown = noisy_shutdown;
+    ctx->platform_ops = &ops;
+    PT_OnError(pub, on_err, NULL);
+    g_errors = 0;
+    PT_Shutdown(pub);
+    CHECK(g_errors == 0, "no callback during shutdown");
+}
+
 int main(void)
 {
     PT_Context *pub;
@@ -8084,6 +8162,7 @@ int main(void)
     test_shutdown_inside_callback(0);
     test_shutdown_inside_callback(1);
     test_posix_failed_init();
+    test_shutdown_is_silent();
 
     printf("=== Summary ===\n");
     printf("Checks: %d, Failures: %d\n", g_checks, g_failures);

@@ -2175,9 +2175,23 @@ static void t_send_fails_later(void)
     }
 }
 
+/* Starting discovery again does not wait out the old interval. */
+static void t_restart_announces(void)
+{
+    int sent;
+    start();
+    poll_n(2);
+    PT_StopDiscovery(ctx);
+    PT_StartDiscovery(ctx);
+    sent = fake_udp_writes(1);
+    poll_n(2);
+    CHECK(fake_udp_writes(1) > sent, "announced at the first poll");
+}
+
 static void t_udp_payload(void)
 {
-    unsigned char last[1500];
+    static const unsigned char head[3] = {1, 44, MSG_F};   /* 300 bytes */
+    unsigned char last[1500], big[302];
     size_t n;
     start();
     accept_one(PEER_IP);
@@ -2185,6 +2199,15 @@ static void t_udp_payload(void)
     n = fake_udp_last(last, sizeof(last));
     CHECK(n >= 5 && memcmp(last + n - 5, "fast!", 5) == 0,
           "the datagram carries it");
+    /* from an even address and an odd one: a backend may copy either way */
+    memset(big, 'x', sizeof(big));
+    for (n = 0; n < 2; n++) {
+        CHECK(PT_Send(ctx, g_peer, MSG_F, big + n, 300) == PT_OK, "sent");
+        CHECK(fake_udp_last(last, sizeof(last)) == 303 &&
+              memcmp(last, head, 3) == 0 && memcmp(last + 3, big, 300) == 0,
+              "header and payload, whole");
+        poll_n(1);
+    }
 }
 
 /* The other end says goodbye and closes; we send before the next poll. */
@@ -3454,6 +3477,7 @@ static const Test tests[] = {
     {"send_fails", t_send_fails},
     {"send_fails_later", t_send_fails_later},
     {"udp_payload", t_udp_payload},
+    {"restart_announces", t_restart_announces},
     {"send_after_their_close", t_send_after_their_close},
 #ifdef PT_PLATFORM_OT
     {"close_is_answered", t_close_is_answered},
