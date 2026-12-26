@@ -7523,6 +7523,22 @@ static void he_speaks(PT_Peer_Internal *p)
     pt_messaging_process_tcp_data(g_ctx, p);
 }
 
+/* The application may give up a dial that has connected and not been heard:
+   no connection it was never told of comes up, and none is told as ended. */
+static void test_disconnect_before_heard(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Peer_Internal *p;
+
+    printf("[disconnect_before_heard]\n");
+    p = dialled();
+    PT_Disconnect((PT_Context *)g_ctx, (PT_Peer *)p);
+    CHECK(p->state == PT_PEER_DISCONNECTED && g_disconnect_calls == 1,
+          "the link is dropped");
+    CHECK(g_connected == 0 && g_disconnected == 0, "with no callback");
+    g_ctx->platform_ops = saved;
+}
+
 /* A connection that never spoke is told to nobody: the dial failed. */
 static void test_dialler_waits_to_be_heard(void)
 {
@@ -7829,6 +7845,7 @@ static void test_the_called_answers(void)
 }
 
 static void (*const g_tests[])(void) = {
+    test_disconnect_before_heard,
     test_dialler_waits_to_be_heard,
     test_silent_links_back_off,
     test_full_is_said,

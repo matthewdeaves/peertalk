@@ -219,7 +219,9 @@ PT_Status PT_SetAppID(PT_Context *ctx, const char *app_id);
    PT_Shutdown is abortive, so after a disconnect keep calling PT_Poll for a
    moment (half a second on a healthy LAN) before shutting down.
    PT_OnDisconnected fires with PT_QUIT before PT_Disconnect returns. On a
-   peer that is not connected PT_Disconnect does nothing.
+   peer that is not connected PT_Disconnect does nothing, save that a dial
+   which has connected and not yet heard the far end is dropped, with no
+   callback.
 
    A disconnect holds under auto-mesh. Neither machine's auto-mesh dials
    the other again until its own app calls PT_Connect for that peer or
