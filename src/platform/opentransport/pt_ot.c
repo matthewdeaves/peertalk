@@ -1024,11 +1024,7 @@ static void accept_listening(PT_Context_Internal *ctx)
         idx = pt_link_take(&g_eps);
         if (idx < 0) {
             /* No room -- reject */
-            pt_discovery_broadcast_flag(ctx, PT_DISCOVERY_FLAG_FULL);
-            if (pt_warn_due(ctx, &ctx->slots_warned)) {
-                pt_fire_error(ctx, NULL, PT_ERR_NO_ROOM,
-                              PT_NO_ROOM_TEXT);
-            }
+            pt_no_link(ctx);
             refuse_call(call.sequence);
             continue;
         }
