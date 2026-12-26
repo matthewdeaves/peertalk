@@ -59,6 +59,7 @@ static int           s_sync_fail;
 static enum { COOKIE_EP, COOKIE_LISTENER, COOKIE_OPAQUE } s_cookie;
 static EndpointRef   s_hung_ep, s_last_ep;  /* named by a late failure */
 static long          s_stuck;   /* sequence of a call neither taken nor refused */
+static int           s_abort_after_listen;
 static int           s_cfg_tcp, s_cfg_udp, s_cfg_listen;
 static int           s_fail_connect;
 static int           s_bind_tries, s_rebinds;
@@ -285,6 +286,10 @@ OSStatus OTListen(EndpointRef ep, TCall *call)
     ep->nlisten--;
     memmove(ep->listen_ip, ep->listen_ip + 1,
             sizeof(ep->listen_ip[0]) * (size_t)ep->nlisten);
+    if (s_abort_after_listen) {
+        s_abort_after_listen = 0;
+        ep->pend |= T_DISCONNECT;
+    }
     return kOTNoError;
 }
 
@@ -766,6 +771,8 @@ int fake_udp_pending(int port)
     for (i = 0; i < s_nq; i++) n += (s_q[i].port == port);
     return n;
 }
+
+void fake_abort_after_listen(void) { s_abort_after_listen = 1; }
 
 void fake_listener_abort(int noticed)
 {

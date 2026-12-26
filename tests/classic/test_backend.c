@@ -524,6 +524,24 @@ static void t_listen_abort_alone(void)
     CHECK(!fake_listener_pending(), "the listener's disconnect is taken");
 }
 
+/* A caller refused may give up just then: it is still taken off the listener,
+   and everyone is told we have no room. */
+static void t_no_endpoint_abort(void)
+{
+    unsigned char d[64];
+    size_t n;
+
+    fake_fail_create = 3;           /* the listener and one more */
+    start();
+    accept_one(PEER_IP);
+    fake_abort_after_listen();
+    accept_one(OTHER_IP);
+    CHECK(fake_refusals() == 1, "it is refused");
+    CHECK(!fake_listener_pending(), "and the listener is clear");
+    n = fake_udp_last(d, sizeof(d));
+    CHECK(n > 5 && d[5] == 2, "we say we are full");
+}
+
 /* With no endpoint left a caller is refused, and the app told once. */
 static void t_no_endpoint(void)
 {
@@ -3347,6 +3365,7 @@ static const Test tests[] = {
     {"listen_abort", t_listen_abort},
     {"listen_abort_alone", t_listen_abort_alone},
     {"no_endpoint", t_no_endpoint},
+    {"no_endpoint_abort", t_no_endpoint_abort},
 #else
     {"dial_takes_the_only", t_dial_takes_the_only},
 #endif

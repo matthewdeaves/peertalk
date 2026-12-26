@@ -534,6 +534,7 @@ void      pt_peer_reset_rx(PT_Peer_Internal *peer);
 /* n, or limit if that is less. */
 size_t    pt_at_most(size_t n, size_t limit);
 void      pt_remove_peer(PT_Context_Internal *ctx, PT_Peer_Internal *peer);
+void      pt_no_link(PT_Context_Internal *ctx);
 /* Returns the peer slot that adopted *ppeer's transport, or NULL if core
    rejected it (duplicate, lost tiebreak, no room).  The accepting backend
    owns teardown of a rejected transport.  A re-entrant on_connected may

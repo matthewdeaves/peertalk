@@ -364,7 +364,7 @@ static int pt_dial_gives_way(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
 }
 
 /* Every link is taken: tell the network, and the app once a minute. */
-static void pt_no_link(PT_Context_Internal *ctx)
+void pt_no_link(PT_Context_Internal *ctx)
 {
     pt_discovery_broadcast_flag(ctx, PT_DISCOVERY_FLAG_FULL);
     if (pt_warn_due(ctx, &ctx->slots_warned)) {
