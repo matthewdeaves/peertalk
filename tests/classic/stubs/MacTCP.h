@@ -99,6 +99,7 @@ typedef struct {
         struct {
             unsigned short timeOut; ip_addr remoteHost;
             tcp_port remotePort; Ptr rcvBuff; unsigned short rcvBuffLen;
+            unsigned short secondTimeStamp; Ptr userDataPtr;
         } receive;
     } csParam;
 } UDPiopb;

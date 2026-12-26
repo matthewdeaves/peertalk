@@ -185,6 +185,10 @@ static void udp_complete(UStream *u)
         pb->csParam.receive.rcvBuff = (Ptr)u->held[h].d;
         pb->csParam.receive.rcvBuffLen = (unsigned short)u->held[h].len;
         pb->csParam.receive.remoteHost = u->held[h].ip;
+        /* a block reused must be filled in again where it is read */
+        pb->csParam.receive.timeOut = 1;
+        pb->csParam.receive.secondTimeStamp = 1;
+        pb->csParam.receive.userDataPtr = (Ptr)u;
         pb->ioResult = noErr;
         u->nread--;
         memmove(u->read_pb, u->read_pb + 1,
@@ -235,6 +239,8 @@ static OSErr udp_read(UDPiopb *ub, UStream *u)
     for (i = 0; i < u->nread; i++)
         if (u->read_pb[i] == ub) fake_udp_misuse++; /* queued */
     if (u->nread == NREAD) return ub->ioResult = -1;
+    REQUIRE(!ub->csParam.receive.timeOut && !ub->csParam.receive.secondTimeStamp &&
+            !ub->csParam.receive.userDataPtr && !ub->ioCompletion);
     if (u->port == 7353 && !fake_no_sys_heap &&
         !fake_in_sys_heap(ub, sizeof(*ub)))
         fake_udp_misuse++;

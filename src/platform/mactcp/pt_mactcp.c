@@ -395,11 +395,12 @@ static void issue_udp_read(UDPStreamSlot *us, int which)
 {
     UDPiopb *pb = &us->read_pb[which];
 
-    memset(pb, 0, sizeof(*pb));
-    pb->ioCRefNum = g_mactcp.driver_ref;
-    pb->udpStream = us->stream;
-    pb->csCode = UDPRead;
-    /* memset: no time limit; UDPRelease cancels it */
+    /* what a read takes in, set again each time; the rest stands, and
+       clearing the whole block is most of the reissue on a 68000.  No time
+       limit: UDPRelease cancels it */
+    pb->csParam.receive.timeOut = 0;
+    pb->csParam.receive.secondTimeStamp = 0;
+    pb->csParam.receive.userDataPtr = NULL;
     pb->ioCompletion = NULL;
 
     PBControlAsync((ParmBlkPtr)pb);
@@ -413,7 +414,15 @@ static void start_udp_reads(UDPStreamSlot *us)
 
     us->next_read = 0;
     us->reading = 1;
-    for (i = 0; i < UDP_READS; i++) issue_udp_read(us, i);
+    for (i = 0; i < UDP_READS; i++) {
+        UDPiopb *pb = &us->read_pb[i];
+
+        memset(pb, 0, sizeof(*pb));
+        pb->ioCRefNum = g_mactcp.driver_ref;
+        pb->udpStream = us->stream;
+        pb->csCode = UDPRead;
+        issue_udp_read(us, i);
+    }
 }
 
 /* A UDPWrite still waiting on this stream? */
