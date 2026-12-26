@@ -279,7 +279,7 @@ static StreamPtr create_udp_stream(short driverRef, Ptr buffer,
 
     err = PBControlSync((ParmBlkPtr)&pb);
     if (err != noErr) {
-        CLOG_ERR("UDPCreate failed, port %u, error %d",
+        CLOG_DEBUG("UDPCreate failed, port %u, error %d",
                   (unsigned)localPort, (int)err);
         g_mactcp.create_err = err;
         return 0;

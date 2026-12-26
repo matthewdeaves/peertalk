@@ -2896,6 +2896,27 @@ static void t_udp_restart_stalled(void)
     CHECK(fake_udp_pending(PT_DISC_PORT) == 0, "and reading again");
 }
 
+/* Retrying a UDP port adds nothing to the log each second, at any level a
+   game would run at: the once-a-minute line says it, with the error. */
+static void t_udp_retry_quiet(void)
+{
+    int i;
+    start();
+    PT_StopDiscovery(ctx);
+    fake_fail_udp = 1;
+    keep_log_at(CLOG_LVL_INFO);
+    PT_StartDiscovery(ctx);
+    CHECK(log_lines_with("; will retry") == 1, "said");
+    CHECK(log_lines_with("error -1;") == 1, "with the error");
+    keep_log_at(CLOG_LVL_INFO);
+    for (i = 0; i < 10; i++) {
+        fake_fail_udp = 1;
+        fake_ticks += 2 * 60;
+        poll_n(1);
+    }
+    CHECK(log_lines_with("\n") == 0, "no line more within the minute");
+}
+
 /* A stream that cannot be recreated is reported and tried again. */
 static void t_recreate_fails(void)
 {
@@ -3445,6 +3466,7 @@ static const Test tests[] = {
     {"udp_quit_no_answer", t_udp_quit_no_answer},
     {"udp_restart_stalled", t_udp_restart_stalled},
     {"recreate_fails", t_recreate_fails},
+    {"udp_retry_quiet", t_udp_retry_quiet},
     {"udp_no_sys_heap", t_udp_no_sys_heap},
     {"udp_short_wait", t_udp_short_wait},
     {"udp_tight_sys_heap", t_udp_tight_sys_heap},
