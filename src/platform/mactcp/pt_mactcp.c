@@ -9,6 +9,7 @@
 
 #include "pt_internal.h"  /* IWYU pragma: keep: used under the #ifdef */
 #include "../mac/pt_mac.h"
+#include "pt_copy.h"
 
 #ifdef PT_PLATFORM_MACTCP
 
@@ -111,7 +112,7 @@ typedef struct {
 typedef struct {
     UDPiopb     pb;
     wdsEntry    wds[2];
-    unsigned char data[PT_UDP_HEADER_SIZE + PT_MAX_FAST_SIZE];
+    unsigned char data[1 + PT_UDP_HEADER_SIZE + PT_MAX_FAST_SIZE];
     unsigned char busy;
 } UDPTxBlock;
 
@@ -883,7 +884,7 @@ static PT_Status udp_write_async(ip_addr host, unsigned short port,
     int i;
 
     /* nothing new on a stream waiting to be released */
-    if (!us->stream || us->restart || len > sizeof(tx->data))
+    if (!us->stream || us->restart || len >= sizeof(tx->data))
         return PT_ERR_SEND_FAILED;
     for (i = first; i < UDP_TX_BLOCKS; i++) {
         if (!g_mactcp.udp_out->tx[i].busy ||
@@ -894,9 +895,8 @@ static PT_Status udp_write_async(ip_addr host, unsigned short port,
     }
     if (!tx) return PT_ERR_QUEUE_FULL;
 
-    memcpy(tx->data, data, len);
     tx->wds[0].length = (unsigned short)len;
-    tx->wds[0].ptr = (Ptr)tx->data;
+    tx->wds[0].ptr = (Ptr)pt_copy_alike(tx->data, data, len);
     tx->wds[1].length = 0;
     tx->wds[1].ptr = NULL;
 

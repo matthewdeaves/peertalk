@@ -368,7 +368,7 @@ typedef struct PT_Context_Internal {
 
     /* UDP send buffer (R48: moved from PT_Send stack to avoid
        68k stack overflow on Mac SE with ~8KB stack) */
-    unsigned char udp_send_buf[PT_MAX_FAST_SIZE + PT_UDP_HEADER_SIZE];
+    unsigned char udp_send_buf[1 + PT_UDP_HEADER_SIZE + PT_MAX_FAST_SIZE];
 
     /* Inbound PT_FAST payloads are handed to callbacks from here: they sit
        at an odd offset in the datagram, which faults a 68000. */

@@ -12,6 +12,7 @@
 
 #include "pt_internal.h"
 #include "ask.h"
+#include "../../src/platform/mactcp/pt_copy.h"
 
 #define PAYLOAD  32             /* a game's small message */
 #define GAME     40             /* and in the usual traffic of a game: */
@@ -32,6 +33,8 @@ static unsigned char g_arena[ARENA];
 static size_t g_used;
 static unsigned char g_datagram[600], g_frame[600], g_notice[600];
 static size_t g_datagram_len, g_frame_len, g_notice_len;
+static unsigned char g_wire[602];      /* a datagram as it is sent */
+static const unsigned char *g_sent = g_wire;
 static PT_Peer_Internal *g_reading;     /* has g_frame to hand over once */
 static int g_datagrams;                 /* peers whose datagram is waiting */
 
@@ -62,7 +65,10 @@ static PT_Status st_udp_send(PT_Context_Internal *ctx,
     (void)ctx;
     (void)peer;
     (void)port;
-    g_datagram_len = keep(g_datagram, data, len);
+    /* as the MacTCP backend copies it to the block it writes from */
+    if (len > sizeof(g_datagram)) len = sizeof(g_datagram);
+    g_sent = pt_copy_alike(g_wire, data, len);
+    g_datagram_len = len;
     return PT_OK;
 }
 
@@ -288,12 +294,16 @@ static void game_send(void)
     PT_Broadcast(g_ctx, 1, g_message, GAME);
 }
 
-static void game_datagrams_wait(void) { g_datagrams = GAMERS; }
+/* what was last sent comes in: MacTCP's buffers start even */
+static void arrive(void) { memcpy(g_datagram, g_sent, g_datagram_len); }
+
+static void game_datagrams_wait(void) { arrive(); g_datagrams = GAMERS; }
 
 /* a keep-alive due, and a datagram of everyone's waiting */
 static void the_worst_poll(void)
 {
     next_interval();
+    arrive();
     g_datagrams = GAMERS;
 }
 
@@ -346,10 +356,10 @@ static void game(void)
     say("  us a poll with three messages in: ", us(take));
     say("  us an empty poll, three peers: ", us(rest));
     say("  us a poll with keep-alives due: ", us(alive));
-    timed("a second of a game: PeerTalk's share of it", second, 33380);
+    timed("a second of a game: PeerTalk's share of it", second, 31860);
     timed("its longest poll", worst, 3430);
-    timed("a fast message out, 40 bytes, to one", cost(NULL, send_fast), 358);
-    timed("a reliable one out", cost(NULL, send_reliable), 666);
+    timed("a fast message out, 40 bytes, to one", cost(NULL, send_fast), 325);
+    timed("a reliable one out", cost(NULL, send_reliable), 628);
 }
 
 /* The calls that change who is there.  Every peer is joined. */
@@ -415,11 +425,12 @@ void Sim_Main(int which, int steps)
         cost(next_interval, poll_once), 47040);
     /* g_frame: the last of those sent */
     row("`PT_Poll` with one keep-alive in", cost(a_frame_arrives, poll_once), 4190);
-    row("`PT_Send`, fast, 32 bytes", cost(NULL, send_fast), 2805);
-    row("`PT_Send`, reliable, 32 bytes", cost(NULL, send_reliable), 5220);
+    row("`PT_Send`, fast, 32 bytes", cost(NULL, send_fast), 2540);
+    row("`PT_Send`, reliable, 32 bytes", cost(NULL, send_reliable), 4925);
     row("`PT_Broadcast`, fast, 32 bytes to eight",
-        cost(NULL, broadcast_fast), 23380);
+        cost(NULL, broadcast_fast), 21290);
     send_fast();
+    arrive();
     row("a fast message in, 32 bytes, to the end of its callback",
         cost(NULL, receive_fast), 2145);
     send_reliable();

@@ -223,7 +223,8 @@ void pt_messaging_send_goodbye(PT_Context_Internal *ctx,
 static PT_Status send_fast(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
                            unsigned char type, const void *data, size_t len)
 {
-    unsigned char *buf = ctx->udp_send_buf;
+    /* one in: the payload starts even, and goes in by long words */
+    unsigned char *buf = ctx->udp_send_buf + 1;
 
     if (len > PT_MAX_FAST_SIZE) return PT_ERR_NO_ROOM;
 
