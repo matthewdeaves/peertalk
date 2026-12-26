@@ -125,14 +125,14 @@ quarter more. Times are at 7.83 MHz.
 | `PT_Poll` with nothing to do, no peers | 942 | 0.12 |
 | `PT_Poll` with nothing to do, one peer | 1,068 | 0.14 |
 | `PT_Poll` with nothing to do | 1,950 | 0.25 |
-| `PT_Poll` that sends eight keep-alives (every 2 s when idle) | 46,572 | 5.9 |
-| `PT_Poll` with one keep-alive in | 4,142 | 0.53 |
-| `PT_Send`, fast, 32 bytes | 2,776 | 0.35 |
-| `PT_Send`, reliable, 32 bytes | 5,164 | 0.66 |
-| `PT_Broadcast`, fast, 32 bytes to eight | 23,146 | 3.0 |
-| a fast message in, 32 bytes, to the end of its callback | 2,122 | 0.27 |
-| `PT_Poll` with one reliable message of 32 bytes in | 4,416 | 0.56 |
-| `PT_Poll` with twenty reliable messages of 8 bytes in one read | 16,470 | 2.1 |
+| `PT_Poll` that sends eight keep-alives (every 2 s when idle) | 44,252 | 5.7 |
+| `PT_Poll` with one keep-alive in | 4,128 | 0.53 |
+| `PT_Send`, fast, 32 bytes | 2,514 | 0.32 |
+| `PT_Send`, reliable, 32 bytes | 4,874 | 0.62 |
+| `PT_Broadcast`, fast, 32 bytes to eight | 21,074 | 2.7 |
+| a fast message in, 32 bytes, to the end of its callback | 2,110 | 0.27 |
+| `PT_Poll` with one reliable message of 32 bytes in | 4,426 | 0.57 |
+| `PT_Poll` with twenty reliable messages of 8 bytes in one read | 16,594 | 2.1 |
 
 MacTCP's share of an empty poll (looking at its blocks and streams) is measured
 on an emulated Mac SE at its own speed: 0.69 ms with nobody there, 0.8 ms with
@@ -169,13 +169,13 @@ larger part of a game's traffic.
 
 | In a game of four Macs, and when one comes or goes | ms |
 |---|---:|
-| a second of a game: PeerTalk's share of it | 33.0 |
-| its longest poll | 3.4 |
-| a fast message out, 40 bytes, to one | 0.35 |
-| a reliable one out | 0.66 |
+| a second of a game: PeerTalk's share of it | 31.5 |
+| its longest poll | 3.3 |
+| a fast message out, 40 bytes, to one | 0.32 |
+| a reliable one out | 0.62 |
 | the longest join | 1.3 |
 | `PT_Disconnect` | 0.56 |
-| the poll that finds a peer gone silent | 5.5 |
+| the poll that finds a peer gone silent | 5.2 |
 | `PT_Shutdown` | 1.7 |
 
 To count again after a change (it needs Docker, Retro68 and GameKit's
