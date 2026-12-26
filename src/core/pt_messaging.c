@@ -162,8 +162,9 @@ static PT_Status send_reliable(PT_Context_Internal *ctx,
     if (len > PT_MAX_MESSAGE_SIZE) return PT_ERR_NO_ROOM;
     if (peer->tx_failed) return PT_ERR_SEND_FAILED;
     wire = wire_size(peer, len, &chunks);
-    room = type == PT_MSG_TYPE_GOODBYE ? txq_room(ctx, peer, wire)
-                                       : room_for(ctx, peer, len);
+    /* a goodbye may take the room room_for() leaves behind a message */
+    room = txq_room(ctx, peer, type == PT_MSG_TYPE_GOODBYE
+                                   ? wire : wire + PT_TCP_HEADER_SIZE);
     if (peer->tx_failed) return PT_ERR_SEND_FAILED;
     if (!room) return PT_ERR_QUEUE_FULL;
 
