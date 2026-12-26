@@ -9,7 +9,7 @@ option(PEERTALK_BUILD_TESTS "Build PeerTalk test and demo applications" ON)
 if(NOT DEFINED PT_PLATFORM)
     if(CMAKE_SYSTEM_NAME MATCHES "Retro68")
         set(PT_PLATFORM "MACTCP")
-    elseif(CMAKE_SYSTEM_NAME MATCHES "RetroPPC")
+    elseif(CMAKE_SYSTEM_NAME MATCHES "RetroPPC|RetroCarbon")
         set(PT_PLATFORM "OT")
     else()
         set(PT_PLATFORM "POSIX")
@@ -17,6 +17,28 @@ if(NOT DEFINED PT_PLATFORM)
 endif()
 
 message(STATUS "PeerTalk platform: ${PT_PLATFORM}")
+
+# Everything, clog and the tests included, under the sanitizers.
+option(PT_SANITIZE "Build with AddressSanitizer and UBSan" OFF)
+if(PT_SANITIZE)
+    set(sanitize -fsanitize=address,undefined -fno-sanitize-recover=undefined)
+    add_compile_options(${sanitize} -fno-omit-frame-pointer -g)
+    add_link_options(${sanitize})
+endif()
+
+# A build of PeerTalk itself that says nothing about optimising is optimised:
+# unoptimised, a 68000 takes nearly twice as long. -O2 is what is measured, not
+# CMake's Release, which is -O3. GCC 16.1 for the 68000 loses the offsets of
+# some stores with -ffold-mem-offsets, which -O2 turns on.
+if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+    if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES
+       AND NOT CMAKE_C_FLAGS)
+        add_compile_options(-O2)
+    endif()
+    if(CMAKE_SYSTEM_NAME STREQUAL "Retro68")
+        add_compile_options(-fno-fold-mem-offsets)
+    endif()
+endif()
 
 # --- clog dependency ---
 # If the clog target already exists (parent project set it up), use it.
@@ -34,7 +56,7 @@ if(NOT TARGET clog)
         message(STATUS "Fetching clog from GitHub")
         FetchContent_Declare(clog
             GIT_REPOSITORY https://github.com/matthewdeaves/clog.git
-            GIT_TAG        v1.5.1
+            GIT_TAG        v1.7.2
             GIT_SHALLOW    TRUE
         )
         set(CLOG_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -48,6 +70,7 @@ set(CORE_SOURCES
     src/core/pt_memory.c
     src/core/pt_discovery.c
     src/core/pt_messaging.c
+    src/core/pt_link.c
 )
 
 # Platform-specific source files
@@ -68,6 +91,12 @@ endif()
 
 # Static library
 add_library(peertalk STATIC ${CORE_SOURCES} ${PLATFORM_SOURCES})
+# A classic Mac links 8 peers. A program that wants the memory of the eighth
+# back may build with fewer (docs/details.md says what 8 links take).
+if(DEFINED PT_MAC_MAX_PEERS)
+    target_compile_definitions(peertalk PRIVATE
+        PT_MAC_MAX_PEERS=${PT_MAC_MAX_PEERS})
+endif()
 target_include_directories(peertalk PUBLIC include)
 target_include_directories(peertalk PRIVATE src/core)
 target_compile_definitions(peertalk PRIVATE ${PLATFORM_DEFINE})
@@ -76,6 +105,12 @@ target_compile_definitions(peertalk PRIVATE ${PLATFORM_DEFINE})
 if(PT_PLATFORM STREQUAL "POSIX")
     set_target_properties(peertalk PROPERTIES C_STANDARD 90)
     target_compile_options(peertalk PRIVATE -Wall -Wextra -Wdeclaration-after-statement)
+endif()
+
+# The same flag where PeerTalk is part of another project.
+if(CMAKE_SYSTEM_NAME STREQUAL "Retro68")
+    set(PT_M68K_FLAGS -fno-fold-mem-offsets)
+    target_compile_options(peertalk PRIVATE ${PT_M68K_FLAGS})
 endif()
 
 # Retro68: suppress warnings that Classic Mac headers trigger
@@ -89,6 +124,8 @@ target_link_libraries(peertalk PRIVATE clog)
 
 # OT needs both the application-level wrappers and the core library,
 # plus the internet provider library. Library names differ by architecture.
+# PRIVATE is enough: what a static library links reaches whoever links it, so a
+# program names peertalk alone (the test programs below do).
 if(PT_PLATFORM STREQUAL "OT")
     if(CMAKE_SYSTEM_NAME MATCHES "Retro68")
         # 68k OT libraries + SLM dispatch stubs
@@ -98,6 +135,9 @@ if(PT_PLATFORM STREQUAL "OT")
         # libOpenTransport.a references SLM dispatch symbols resolved at
         # load time on real Macs. Provide stubs to satisfy the linker.
         add_library(ot_slm_stubs STATIC src/platform/opentransport/ot_slm_stubs.c)
+    elseif(CMAKE_SYSTEM_NAME MATCHES "RetroCarbon")
+        # CarbonLib has Open Transport in it. With the classic libraries linked
+        # as well, "CarbonLib could not start up" when the program is opened.
     else()
         # PPC OT libraries
         find_library(OT_APP_LIB OpenTransportAppPPC)
@@ -118,6 +158,59 @@ if(PT_PLATFORM STREQUAL "OT")
     endif()
 endif()
 
+# The example program (examples/chat.c uses select(), so not on a classic Mac)
+if(PT_PLATFORM STREQUAL "POSIX" AND PEERTALK_BUILD_TESTS
+   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/examples")
+    add_executable(peertalk_chat examples/chat.c)
+    set_target_properties(peertalk_chat PROPERTIES C_STANDARD 90)
+    target_compile_options(peertalk_chat PRIVATE -Wall -Wextra -Wdeclaration-after-statement)
+    target_link_libraries(peertalk_chat PRIVATE peertalk clog)
+endif()
+
+# The classic Mac example
+if(NOT PT_PLATFORM STREQUAL "POSIX" AND PEERTALK_BUILD_TESTS
+   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/examples")
+    if(CMAKE_SYSTEM_NAME MATCHES "RetroCarbon")
+        set(EXAMPLE_SIZE examples/classic/size-carbon.r)
+    else()
+        set(EXAMPLE_SIZE examples/classic/size.r)
+    endif()
+    add_application(peertalk_classic examples/classic/main.c ${EXAMPLE_SIZE})
+    target_link_libraries(peertalk_classic PRIVATE peertalk clog)
+    target_compile_options(peertalk_classic PRIVATE ${PT_M68K_FLAGS})
+endif()
+
+# cmake --build <dir> --target health: function sizes (lizard), dead code
+# (cppcheck) and clones of 10 lines or more (jscpd). Only when PeerTalk is the
+# project, and it has its tests.
+if(PT_PLATFORM STREQUAL "POSIX" AND CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR
+   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    # complexity 15, 80 lines of code, 7 parameters; the exceptions are in the
+    # whitelist. jscpd takes a share of all lines, renamed copies included. What
+    # it finds in src is lines of one shape (the callback setters, a backend's
+    # table of functions, fields set one by one), not one rule written twice.
+    # The thresholds are a ratchet just above that share: lower them when it
+    # drops.
+    set(jscpd jscpd --min-lines 10 --ignore-identifiers --reporters console
+              --formats-exts c:c,h)
+    add_custom_target(health
+        COMMAND lizard -C 15 -a 7 -T nloc=80 -W tools/lizard-whitelist.txt
+                --warnings_only src include tests
+        COMMAND cppcheck --quiet --error-exitcode=1 --enable=unusedFunction
+                --check-level=exhaustive --suppress=staticFunction
+                --suppress-xml=tools/cppcheck-unused.xml -Iinclude -Isrc/core src
+        COMMAND ${jscpd} --threshold 2.2 src include
+        COMMAND ${jscpd} --threshold 1.7 tests
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+        VERBATIM)
+endif()
+
+# cmake --build <dir> --target mutants: mutation testing (tools/mutants.cmake)
+if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+    add_custom_target(mutants COMMAND ${CMAKE_COMMAND} -DBIN=${CMAKE_BINARY_DIR}/mutants -DMIN=80 -P tools/mutants.cmake
+                      WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} USES_TERMINAL)
+endif()
+
 # Test and demo applications (skip when used as a subdirectory)
 # The release source package has no tests/ directory.
 if(NOT PEERTALK_BUILD_TESTS OR NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests")
@@ -136,6 +229,17 @@ if(PT_PLATFORM STREQUAL "POSIX")
         target_link_libraries(${TEST_APP} PRIVATE peertalk clog)
     endforeach()
 
+    # An object made against 1.x headers must not link with this library.
+    add_executable(mixed_versions EXCLUDE_FROM_ALL tests/mixed_versions.c)
+    target_link_libraries(mixed_versions PRIVATE peertalk clog)
+    add_test(NAME mixed_versions_do_not_link
+             COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
+                     --target mixed_versions)
+    set_tests_properties(mixed_versions_do_not_link PROPERTIES
+                         # GNU ld's words, or Apple's.
+                         PASS_REGULAR_EXPRESSION
+                             "undefined reference.*PT_Init|\"_PT_Init\", referenced from")
+
     # White-box tests: their own build of the library, on ports of their own.
     add_executable(test_seam tests/test_seam.c ${CORE_SOURCES} ${PLATFORM_SOURCES})
     target_include_directories(test_seam PRIVATE include src/core tests)
@@ -143,63 +247,119 @@ if(PT_PLATFORM STREQUAL "POSIX")
     set_target_properties(test_seam PROPERTIES C_STANDARD 11)
     target_compile_options(test_seam PRIVATE -Wall -Wextra
         -include ${CMAKE_CURRENT_SOURCE_DIR}/tests/seam_ports.h)
-    target_link_libraries(test_seam PRIVATE clog)
+    target_link_libraries(test_seam PRIVATE clog ${CMAKE_DL_LIBS})
 
-    # Minimal clog test (no peertalk dependency)
-    add_executable(test_clog_minimal tests/test_clog_minimal.c)
-    target_compile_definitions(test_clog_minimal PRIVATE ${PLATFORM_DEFINE})
-    set_target_properties(test_clog_minimal PROPERTIES C_STANDARD 11)
-    target_link_libraries(test_clog_minimal PRIVATE clog)
+    # The POSIX backend, a system call at a time: it includes pt_posix.c.
+    add_executable(test_posix tests/test_posix.c ${CORE_SOURCES})
+    target_include_directories(test_posix PRIVATE include src/core)
+    target_compile_definitions(test_posix PRIVATE ${PLATFORM_DEFINE})
+    set_target_properties(test_posix PROPERTIES C_STANDARD 11)
+    target_compile_options(test_posix PRIVATE -Wall -Wextra
+        -include ${CMAKE_CURRENT_SOURCE_DIR}/tests/seam_ports.h)
+    target_link_libraries(test_posix PRIVATE clog)
+
+    # The core on a pretend network (tests/sim): hours of eight machines in
+    # simulated time (soak), and whatever a stranger can send (fuzz).
+    option(PT_FUZZ "Let libFuzzer drive test_fuzz (clang)" OFF)
+    foreach(SIM soak fuzz)
+        add_executable(test_${SIM} tests/sim/${SIM}.c tests/sim/sim.c ${CORE_SOURCES})
+        target_include_directories(test_${SIM} PRIVATE include src/core)
+        target_compile_definitions(test_${SIM} PRIVATE ${PLATFORM_DEFINE})
+        set_target_properties(test_${SIM} PROPERTIES C_STANDARD 11)
+        target_compile_options(test_${SIM} PRIVATE -Wall -Wextra)
+        target_link_libraries(test_${SIM} PRIVATE clog)
+    endforeach()
+    if(PT_FUZZ)
+        target_compile_definitions(test_fuzz PRIVATE PT_LIBFUZZER)
+        target_compile_options(test_fuzz PRIVATE -fsanitize=fuzzer,address,undefined)
+        target_link_options(test_fuzz PRIVATE -fsanitize=fuzzer,address,undefined)
+    endif()
+
+    # ctest: only when PeerTalk is the project.
+    if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+        enable_testing()
+        add_test(NAME test_seam COMMAND test_seam)
+        # And on the hosts CI has: see the top of the interposers there.
+        add_test(NAME test_seam_one_loopback COMMAND test_seam)
+        set_tests_properties(test_seam_one_loopback
+                             PROPERTIES ENVIRONMENT PT_SEAM_ONE_LOOPBACK=1)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            foreach(SECONDS 0 71582787)     # just started, about to wrap
+                add_test(NAME test_seam_clock_${SECONDS} COMMAND test_seam)
+                set_tests_properties(test_seam_clock_${SECONDS}
+                                     PROPERTIES ENVIRONMENT PT_SEAM_CLOCK=${SECONDS})
+            endforeach()
+        endif()
+        add_test(NAME test_posix COMMAND test_posix)
+        # A 1.x callback must not compile: passes only on that error.
+        add_library(old_callback OBJECT EXCLUDE_FROM_ALL
+                    tests/must_not_compile/old_callback.c)
+        target_include_directories(old_callback PRIVATE include)
+        add_test(NAME old_callback_must_not_compile
+                 COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
+                         --target old_callback)
+        set_tests_properties(old_callback_must_not_compile PROPERTIES
+            PASS_REGULAR_EXPRESSION "is not a function")
+        # The code a page shows compiles and understands the wire's bytes.
+        add_custom_command(OUTPUT guide_code.h
+            COMMAND ${CMAKE_COMMAND}
+                    -DPAGE=${CMAKE_CURRENT_SOURCE_DIR}/docs/details.md
+                    -DOUT=${CMAKE_BINARY_DIR}/guide_code.h
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/guide/extract.cmake
+            DEPENDS docs/details.md tests/guide/extract.cmake)
+        add_executable(test_guide tests/guide/guide.c guide_code.h)
+        target_include_directories(test_guide PRIVATE include ${CMAKE_BINARY_DIR})
+        # a guide's callbacks leave parameters unused, as a reader's would
+        target_compile_options(test_guide PRIVATE -Wall -Wextra
+                               -Wno-unused-parameter)
+        target_link_libraries(test_guide PRIVATE peertalk clog)
+        add_test(NAME guide COMMAND test_guide)
+        add_test(NAME soak COMMAND test_soak 5)
+        if(NOT PT_FUZZ)
+            file(GLOB FUZZ_CASES ${CMAKE_CURRENT_SOURCE_DIR}/tests/sim/corpus/*)
+            add_test(NAME fuzz COMMAND test_fuzz -n 1000 ${FUZZ_CASES})
+        endif()
+        add_test(NAME layers
+                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-layers.sh)
+        add_test(NAME docs
+                 COMMAND ${CMAKE_COMMAND} -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}
+                         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/docs.cmake)
+        add_test(NAME m68k_flags
+                 COMMAND ${CMAKE_COMMAND}
+                         -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}
+                         -DCLOG_DIR=$<TARGET_PROPERTY:clog,SOURCE_DIR>
+                         -DCC=${CMAKE_C_COMPILER}
+                         -DBIN=${CMAKE_BINARY_DIR}/m68k-flags
+                         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/m68k_flags.cmake)
+        # The classic backends against fake transports (Linux only).
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            add_subdirectory(tests/classic)
+        endif()
+    endif()
 
 endif()
 
 # Retro68 application targets (.bin output)
 if(PT_PLATFORM STREQUAL "MACTCP" OR PT_PLATFORM STREQUAL "OT")
+    if(CMAKE_SYSTEM_NAME MATCHES "RetroCarbon")
+        set(TEST_SIZE tests/peertalk_size_carbon.r)
+    else()
+        set(TEST_SIZE tests/peertalk_size.r)
+    endif()
     set(TEST_APPS test_fast test_reliable test_chat test_lifecycle test_multi test_mesh)
     foreach(TEST_APP ${TEST_APPS})
-        add_application(${TEST_APP} tests/${TEST_APP}.c tests/status_window.c tests/peertalk_size.r)
+        add_application(${TEST_APP} tests/${TEST_APP}.c tests/status_window.c ${TEST_SIZE})
         target_include_directories(${TEST_APP} PRIVATE include tests)
         target_compile_definitions(${TEST_APP} PRIVATE ${PLATFORM_DEFINE})
+        target_compile_options(${TEST_APP} PRIVATE ${PT_M68K_FLAGS})
         target_link_libraries(${TEST_APP} PRIVATE peertalk clog)
-        if(PT_PLATFORM STREQUAL "OT")
-            if(OT_APP_LIB)
-                target_link_libraries(${TEST_APP} PRIVATE ${OT_APP_LIB})
-            endif()
-            if(OT_LIB)
-                target_link_libraries(${TEST_APP} PRIVATE ${OT_LIB})
-            endif()
-            if(OT_INET_LIB)
-                target_link_libraries(${TEST_APP} PRIVATE ${OT_INET_LIB})
-            endif()
-            if(TARGET ot_slm_stubs)
-                target_link_libraries(${TEST_APP} PRIVATE ot_slm_stubs)
-            endif()
-        endif()
     endforeach()
 
     # Minimal init-only test (PT_Init + PT_Shutdown, isolates SDK crashes)
-    add_application(test_init_only tests/test_init_only.c tests/peertalk_size.r)
+    add_application(test_init_only tests/test_init_only.c ${TEST_SIZE})
     target_include_directories(test_init_only PRIVATE include tests)
     target_compile_definitions(test_init_only PRIVATE ${PLATFORM_DEFINE})
     target_link_libraries(test_init_only PRIVATE peertalk clog)
-    if(PT_PLATFORM STREQUAL "OT")
-        if(OT_APP_LIB)
-            target_link_libraries(test_init_only PRIVATE ${OT_APP_LIB})
-        endif()
-        if(OT_LIB)
-            target_link_libraries(test_init_only PRIVATE ${OT_LIB})
-        endif()
-        if(OT_INET_LIB)
-            target_link_libraries(test_init_only PRIVATE ${OT_INET_LIB})
-        endif()
-        if(TARGET ot_slm_stubs)
-            target_link_libraries(test_init_only PRIVATE ot_slm_stubs)
-        endif()
-    endif()
-
-    # Minimal clog test (no peertalk dependency, no OT/MacTCP linkage)
-    add_application(test_clog_minimal tests/test_clog_minimal.c tests/peertalk_size.r)
-    target_compile_definitions(test_clog_minimal PRIVATE ${PLATFORM_DEFINE})
-    target_link_libraries(test_clog_minimal PRIVATE clog)
+    target_compile_options(test_init_only PRIVATE ${PT_M68K_FLAGS})
 
 endif()

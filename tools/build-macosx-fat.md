@@ -18,6 +18,8 @@ in the tree:
 - `pt_posix.c` — `MSG_NOSIGNAL` (Linux-only) falls back to `0` and each
   TCP socket gets `SO_NOSIGPIPE` instead (Darwin/BSD). No global SIGPIPE
   handler; the SDK never touches process-wide signal state.
+- `pt_posix.c` — `mach_absolute_time()` for the clock, since
+  `clock_gettime()` is not there before 10.12.
 - `tests/test_fast.c` — `clock_gettime(CLOCK_MONOTONIC)` didn't reach
   macOS until 10.12, so the OS X path uses `gettimeofday()`.
 
@@ -45,15 +47,15 @@ script driven over SSH + rsync, not a CMake target. (`ppc + i386` covers
 #    unanchored glob also drops tools/build-macosx-fat.sh.
 rsync -az --protocol=29 --exclude '.git' \
   --exclude '/build' --exclude '/build-*' --exclude '*.o' \
-  ./ mini-intel:pt-fat/peertalk/
-rsync -az --protocol=29 ~/clog/ mini-intel:pt-fat/clog/
+  ./ buildmac:pt-fat/peertalk/
+rsync -az --protocol=29 ~/clog/ buildmac:pt-fat/clog/
 
 # 2. build all five gate apps as fat binaries on the host.
-ssh mini-intel 'cd pt-fat/peertalk && \
+ssh buildmac 'cd pt-fat/peertalk && \
   CLOG_DIR=$HOME/pt-fat/clog bash tools/build-macosx-fat.sh'
 
 # 3. sanity-check a slice list.
-ssh mini-intel 'lipo -info pt-fat/peertalk/build-macosx-fat/test_lifecycle'
+ssh buildmac 'lipo -info pt-fat/peertalk/build-macosx-fat/test_lifecycle'
 #   -> Architectures in the fat file: ... are: ppc i386
 ```
 
@@ -62,17 +64,17 @@ POSIX gate apps). Env knobs: `CLOG_DIR`, `SDK`, `MIN`, `CC`, `ARCHS`, `OUT`.
 
 ## Known warnings (all third-party, not PeerTalk)
 
-All `src/` sources compile warning-clean. Two residual warnings come from
-outside the SDK and cannot be fixed from this repo:
+All `src/` sources compile warning-clean. One warning comes from outside the
+SDK:
 
-- `clog_posix.c:178: implicit declaration of 'fsync'` — clog (external
-  dep, Principle VII) omits `<unistd.h>`; `fsync` returns `int` and is
-  called correctly, so this is benign. Fix belongs in the clog repo.
 - `ld: ... crt1.o ... -mlong-branch ... no longer needed` — Apple's own
   startup object in the 10.4u SDK, emitted by the newer Lion linker.
 
 The clog header's `#pragma GCC diagnostic push/pop` (unknown to gcc-4.0)
 is silenced by including clog via `-isystem`.
+
+No hosted CI machine can build or run this: it needs a vintage Mac, so check it
+by hand before a release.
 
 ## Runtime verification — full OS X hardware matrix, all PASS
 
@@ -81,10 +83,10 @@ is silenced by including clog via `-isystem`.
 
 | Mac | OS / CPU | Build | Result |
 |-----|----------|-------|--------|
-| Intel mini (`mini-intel`) | 10.7.5 / i386 | fat (min 10.4) | PASS |
-| iMac G5 (`imac-g5`) | 10.5.8 / ppc970 | fat ppc slice | PASS |
-| G4 Quicksilver (`quicksilver`) | 10.4.11 / ppc7450 | fat ppc slice | PASS |
-| G3 Yosemite (`yosemite`) | 10.3.9 / ppc750 | **ppc-only, 10.3.9** | PASS |
+| Intel Mac mini | 10.7.5 / i386 | fat (min 10.4) | PASS |
+| iMac G5 | 10.5.8 / ppc970 | fat ppc slice | PASS |
+| Power Mac G4 | 10.4.11 / ppc7450 | fat ppc slice | PASS |
+| Power Mac G3 | 10.3.9 / ppc750 | **ppc-only, 10.3.9** | PASS |
 
 The G3 runs 10.3.9, below the fat binary's 10.4 floor, so it needs a
 PPC-only build against the 10.3.9 SDK (Intel didn't exist pre-10.4):

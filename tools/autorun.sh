@@ -2,6 +2,9 @@
 #
 # autorun.sh — Unattended speckit.implement loop for Claude Code
 #
+# Nothing in the build, the tests or CI uses this. It stays because only the
+# owner may delete it.
+#
 # Auto-detects the highest-numbered spec with incomplete tasks and runs
 # Claude Code in a loop to implement them. Designed to run overnight
 # with hardware (Performa 6400) available for Classic Mac testing.

@@ -53,22 +53,27 @@ static unsigned long test_time_ms_now(void)
        precise enough for this test's 60 Hz receive-interval timing. */
     struct timeval tv;
     gettimeofday(&tv, NULL);
-    return (unsigned long)(tv.tv_sec * 1000UL + tv.tv_usec / 1000UL);
+    return (unsigned long)tv.tv_sec * 1000UL + (unsigned long)tv.tv_usec / 1000UL;
 #else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (unsigned long)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+    return (unsigned long)ts.tv_sec * 1000UL + (unsigned long)ts.tv_nsec / 1000000UL;
 #endif
 #else
-    /* TickCount = 1/60s ticks. Convert to ms: ticks * 1000 / 60 */
-    return (unsigned long)(TickCount() * 1000UL / 60UL);
+    /* TickCount = 1/60s ticks.  In two parts: ticks * 1000 passes 32 bits
+       after 20 hours. */
+    {
+        unsigned long t = TickCount();
+
+        return t / 60UL * 1000UL + t % 60UL * 1000UL / 60UL;
+    }
 #endif
 }
 
 static void on_discovered(PT_Peer *peer, void *data)
 {
     (void)data;
-    TEST_LOG("[DISCOVERED] %s", PT_PeerName(peer));
+    TEST_LOG("[DISCOVERED] %s", PT_GetPeerName(peer));
     if (g_connected) return;
     PT_Connect(g_ctx, peer);
 }
@@ -80,18 +85,18 @@ static void on_connected(PT_Peer *peer, void *data)
     g_peer = peer;
     g_start_time = test_time_sec();
     test_mark_connected();
-    TEST_LOG("[CONNECTED] %s", PT_PeerName(peer));
+    TEST_LOG("[CONNECTED] %s", PT_GetPeerName(peer));
 
     /* Test oversized message rejection */
     {
-        char big[1500];
+        static char big[1500];   /* not on a 68k stack */
         memset(big, 0, sizeof(big));
         if (PT_Send(g_ctx, peer, MSG_POSITION, big, sizeof(big))
-                == PT_ERR_SEND_FAILED) {
+                == PT_ERR_NO_ROOM) {
             TEST_LOG("Oversized UDP correctly rejected");
             g_oversize_rejected = 1;
         } else {
-            TEST_WARN("FAIL: oversized not rejected");
+            TEST_FAIL("oversized not rejected");
         }
     }
 
@@ -111,11 +116,11 @@ static void on_connected(PT_Peer *peer, void *data)
 
 static int g_payload_valid = 1;
 
-static void on_position(PT_Peer *peer, const void *data,
+static void on_position(PT_Peer *peer, unsigned char type, const void *data,
                          size_t len, void *user)
 {
     const PositionMsg *pos;
-    (void)peer; (void)user;
+    (void)peer; (void)user; (void)type;
 
     if (len < sizeof(PositionMsg)) return;
 
@@ -150,42 +155,36 @@ static void on_disconnected(PT_Peer *peer,
 {
     (void)data;
     TEST_LOG("[DISCONNECTED] %s (%s)",
-             PT_PeerName(peer), test_reason_str(reason));
+             PT_GetPeerName(peer), test_reason_str(reason));
     g_connected = 0;
     g_running = 0;
 }
 
-static void on_error(PT_Peer *peer, PT_Status error, const char *desc,
-                     void *data)
+/* Count only what PeerTalk took. */
+static void send_position(unsigned long now)
 {
-    (void)peer; (void)data;
-    TEST_WARN("[ERROR] %d: %s", (int)error, desc ? desc : "");
+    PositionMsg pos;
+
+    pos.x = (unsigned short)(g_sent % 320);
+    pos.y = (unsigned short)(g_sent % 200);
+    pos.direction = (unsigned char)(g_sent % 4);
+    pos.action = 0;
+    pos.seq = (unsigned short)(g_sent & 0xFFFF);
+    pos.timestamp_hi = (unsigned short)((now >> 16) & 0xFFFF);
+    pos.timestamp_lo = (unsigned short)(now & 0xFFFF);
+
+    if (PT_Send(g_ctx, g_peer, MSG_POSITION, &pos, sizeof(pos)) == PT_OK) {
+        g_sent++;
+    }
 }
 
 int main(int argc, char **argv)
 {
     const char *name = test_parse_name(argc, argv);
-#if !(defined(PT_PLATFORM_MACTCP) && defined(__m68k__))
-    unsigned long last_send = 0;
-#endif
     unsigned long poll_count = 0;
     int passed;
 
-    test_install_signal_handler();
-    test_init_toolbox();
-    test_init_logging("test_fast");
-
-    TEST_LOG("=== test_fast ===");
-    TEST_LOG("Name: %s", name);
-
-    if (PT_Init(&g_ctx, name) != PT_OK) {
-        TEST_WARN("PT_Init FAILED");
-        TEST_LOG("*** FAIL: PT_Init failed ***");
-        test_shutdown_logging();
-        return 1;
-    }
-    TEST_LOG("PT_Init OK");
-    test_remote_log_enable(g_ctx);
+    if (!test_start(&g_ctx, name, "test_fast")) return 1;
 
     PT_RegisterMessage(g_ctx, MSG_POSITION, PT_FAST);
 
@@ -193,29 +192,12 @@ int main(int argc, char **argv)
     PT_OnConnected(g_ctx, on_connected, NULL);
     PT_OnDisconnected(g_ctx, on_disconnected, NULL);
     PT_OnMessage(g_ctx, MSG_POSITION, on_position, NULL);
-    PT_OnError(g_ctx, on_error, NULL);
 
-    if (PT_StartDiscovery(g_ctx) != PT_OK) {
-        TEST_WARN("PT_StartDiscovery FAILED");
-        TEST_LOG("*** FAIL: Discovery failed ***");
-        PT_Shutdown(g_ctx);
-        test_shutdown_logging();
-        return 1;
-    }
-    TEST_LOG("Discovery started, waiting...");
+    if (!test_discover(g_ctx)) return 1;
     test_mark_start();
 
-    while (g_running) {
+    while (g_running && test_poll(g_ctx, &poll_count)) {
         unsigned long now;
-
-        PT_Poll(g_ctx);
-        poll_count++;
-
-        if (test_solo_timeout()) {
-            TEST_LOG("Solo timeout (%ds). Exiting.",
-                     TEST_SOLO_TIMEOUT_SEC);
-            break;
-        }
 
         now = test_time_sec();
 
@@ -226,55 +208,9 @@ int main(int argc, char **argv)
             break;
         }
 
-        /* T121: BOTH sides send position at SEND_HZ */
-        /* T128: 68k MacTCP crashes on 12-msg burst (R40). Throttle
-           to 1 send per poll cycle on 68k; keep full rate elsewhere. */
-        if (g_connected && g_peer) {
-#if defined(PT_PLATFORM_MACTCP) && defined(__m68k__)
-            /* 68k MacTCP: 1 send per poll cycle (~60/s at SEND_MS) */
-            if (g_running) {
-                PositionMsg pos;
-                pos.x = (unsigned short)(g_sent % 320);
-                pos.y = (unsigned short)(g_sent % 200);
-                pos.direction = (unsigned char)(g_sent % 4);
-                pos.action = 0;
-                pos.seq = (unsigned short)(g_sent & 0xFFFF);
-                pos.timestamp_hi = (unsigned short)((now >> 16) & 0xFFFF);
-                pos.timestamp_lo = (unsigned short)(now & 0xFFFF);
-
-                /* T153: diagnostic log on first send */
-                if (g_sent == 0) {
-                    TEST_LOG("68k: first PT_Send (R48 stack fix)...");
-                }
-                PT_Send(g_ctx, g_peer, MSG_POSITION,
-                        &pos, sizeof(pos));
-                g_sent++;
-                if (g_sent == 1) {
-                    TEST_LOG("68k: first send OK, g_sent=1");
-                }
-            }
-#else
-            if (now != last_send || g_sent == 0) {
-                unsigned long target = (unsigned long)SEND_HZ;
-                unsigned long i;
-                for (i = 0; i < target / TEST_SECS && g_running; i++) {
-                    PositionMsg pos;
-                    pos.x = (unsigned short)(g_sent % 320);
-                    pos.y = (unsigned short)(g_sent % 200);
-                    pos.direction = (unsigned char)(g_sent % 4);
-                    pos.action = 0;
-                    pos.seq = (unsigned short)(g_sent & 0xFFFF);
-                    pos.timestamp_hi = (unsigned short)((now >> 16) & 0xFFFF);
-                    pos.timestamp_lo = (unsigned short)(now & 0xFFFF);
-
-                    PT_Send(g_ctx, g_peer, MSG_POSITION,
-                            &pos, sizeof(pos));
-                    g_sent++;
-                }
-                last_send = now;
-            }
-#endif
-        }
+        /* T121: BOTH sides send position at SEND_HZ, one a pass: a burst
+           crashes 68k MacTCP (T128, R40). */
+        if (g_connected && g_peer && g_running) send_position(now);
 
         test_sleep_ms(SEND_MS);
     }
@@ -304,8 +240,8 @@ int main(int argc, char **argv)
     }
 
     /* T121: bidirectional — both sides must send AND receive */
-    passed = g_oversize_rejected && g_payload_valid &&
-             (g_sent > 0) && (g_received >= 10);
+    passed = test_verdict(g_oversize_rejected && g_payload_valid &&
+                          (g_sent > 0) && (g_received >= 10));
 
     if (passed) {
         TEST_LOG("*** PASS ***");

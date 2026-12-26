@@ -16,10 +16,10 @@
 void pt_txq_flush(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
 {
     while (peer->txq_len > 0 && !peer->tx_failed) {
-        size_t run = peer->txq_size - peer->txq_head;
+        size_t run = pt_at_most(peer->txq_size - peer->txq_head,
+                                peer->txq_len);
         long took;
 
-        if (run > peer->txq_len) run = peer->txq_len;
         took = ctx->platform_ops->tcp_send(ctx, peer,
                                            peer->txq + peer->txq_head, run);
         if (took < 0) {
@@ -33,26 +33,24 @@ void pt_txq_flush(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
         peer->txq_len -= (size_t)took;
         if ((size_t)took < run) break;
     }
+    /* so the next message is in one piece: one send, not two */
     if (peer->txq_len == 0) peer->txq_head = 0;
+    else ctx->tx_dirty = 1;             /* PT_Poll has something to do */
 }
 
-void pt_parting_begin(PT_Parting *p, const PT_Context_Internal *ctx,
-                      PT_Peer_Internal *peer)
+void pt_parting_begin(PT_Parting *p, PT_Peer_Internal *peer)
 {
     peer->txq_holder = p;
     p->peer = peer;
     p->head = peer->txq_head;
     p->left = peer->txq_len;
-    p->since = ctx->current_time;
+    p->since = pt_platform_time();  /* PT_Disconnect may be long after a poll */
 }
 
 size_t pt_parting_next(const PT_Parting *p, const unsigned char **buf)
 {
-    size_t run = p->peer->txq_size - p->head;
-
-    if (run > p->left) run = p->left;
     *buf = p->peer->txq + p->head;
-    return run;
+    return pt_at_most(p->peer->txq_size - p->head, p->left);
 }
 
 void pt_parting_took(PT_Parting *p, size_t n)
@@ -68,24 +66,25 @@ void pt_parting_release(const PT_Parting *p)
     if (p->peer->txq_holder == p) p->peer->txq_holder = NULL;
 }
 
-int pt_parting_over(const PT_Parting *p, const PT_Context_Internal *ctx)
+int pt_parting_over(PT_Parting *p, const PT_Context_Internal *ctx)
 {
-    if (PT_ELAPSED(ctx->current_time, p->since) >= PT_TCP_TIMEOUT) return 1;
+    if (pt_age(&p->since, ctx->current_time) >= PT_TCP_TIMEOUT) return 1;
     return p->left > 0 && p->peer->txq_holder != p;
 }
 
-/* Append to the ring.  The caller has checked the space. */
+/* Append to the ring.  The caller has checked the space.  (gcc -fanalyzer
+   calls data unset here: it loses that a frame with no payload, whose
+   pointer is NULL, has left at len == 0.) */
 static void txq_put(PT_Peer_Internal *peer, const void *data, size_t len)
 {
     size_t tail = peer->txq_head + peer->txq_len;
     size_t run;
 
     if (len == 0) return;
-    if (tail >= peer->txq_size) tail -= peer->txq_size;
-    run = peer->txq_size - tail;
-    if (run > len) run = len;
+    if (tail >= peer->txq_size) tail -= peer->txq_size;   /* mull-ignore: cxx_ge_to_gt, at the end the first copy is empty */
+    run = pt_at_most(len, peer->txq_size - tail);
     memcpy(peer->txq + tail, data, run);
-    if (len > run) {
+    if (len > run) {    /* mull-ignore: cxx_gt_to_ge, copying nothing */
         memcpy(peer->txq, (const unsigned char *)data + run, len - run);
     }
     peer->txq_len += len;
@@ -112,40 +111,68 @@ static void queue_frame(PT_Peer_Internal *peer, unsigned char type,
     txq_put(peer, payload, payload_len);
 }
 
+/* The bytes a message of len takes in the queue, and its number of frames. */
+static size_t wire_size(const PT_Peer_Internal *peer, size_t len,
+                        size_t *chunks)
+{
+    size_t max_single = peer->tcp_send_size - PT_TCP_HEADER_SIZE;
+    size_t max_chunk = peer->tcp_send_size - PT_TCP_CHUNK_HEADER;
+
+    if (len <= max_single) {
+        *chunks = 1;
+        return len + PT_TCP_HEADER_SIZE;
+    }
+    *chunks = (len + max_chunk - 1) / max_chunk;
+    return len + *chunks * PT_TCP_CHUNK_HEADER;
+}
+
+/* Room for wire bytes, after offering the transport what is queued? */
+static int txq_room(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
+                    size_t wire)
+{
+    if (wire > peer->txq_size - peer->txq_len) pt_txq_flush(ctx, peer);
+    return wire <= peer->txq_size - peer->txq_len;
+}
+
+/* The same for a message of the application's, which always leaves room
+   behind it for a goodbye (a frame with nothing in it). */
+static int room_for(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
+                    size_t len)
+{
+    size_t chunks;
+
+    return txq_room(ctx, peer,
+                    wire_size(peer, len, &chunks) + PT_TCP_HEADER_SIZE);
+}
+
 /* Queue one whole reliable message (chunked if it needs to be), then push
    as much as the transport will take.  A message is queued completely or
-   not at all.  A queue too full to hold it means the peer has stopped
-   keeping up: the link is failed rather than the message dropped. */
+   not at all; a queue with no room for it says so and costs nothing. */
 static PT_Status send_reliable(PT_Context_Internal *ctx,
                                PT_Peer_Internal *peer, unsigned char type,
                                const void *data, size_t len)
 {
     const unsigned char *src = (const unsigned char *)data;
-    size_t max_single = peer->tcp_send_size - PT_TCP_HEADER_SIZE;
     size_t max_chunk = peer->tcp_send_size - PT_TCP_CHUNK_HEADER;
-    size_t chunks = 1;
+    size_t chunks;
     size_t wire;
     unsigned short seq;
+    int room;
 
     if (len > PT_MAX_MESSAGE_SIZE) return PT_ERR_NO_ROOM;
     if (peer->tx_failed) return PT_ERR_SEND_FAILED;
-    if (len > max_single) chunks = (len + max_chunk - 1) / max_chunk;
-    wire = len + chunks * (len > max_single ? PT_TCP_CHUNK_HEADER
-                                            : PT_TCP_HEADER_SIZE);
-    if (wire > peer->txq_size) return PT_ERR_SEND_FAILED; /* can never fit */
+    wire = wire_size(peer, len, &chunks);
+    /* a goodbye may take the room room_for() leaves behind a message */
+    room = txq_room(ctx, peer, type == PT_MSG_TYPE_GOODBYE
+                                   ? wire : wire + PT_TCP_HEADER_SIZE);
+    if (peer->tx_failed) return PT_ERR_SEND_FAILED;
+    if (!room) return PT_ERR_QUEUE_FULL;
 
-    if (wire > peer->txq_size - peer->txq_len) pt_txq_flush(ctx, peer);
-    if (wire > peer->txq_size - peer->txq_len) {
-        CLOG_WARN("Send queue full for %s, dropping the link", peer->name);
-        peer->tx_failed = 1;
-        return PT_ERR_SEND_FAILED;
-    }
-
-    if (len <= max_single) {
+    if (chunks == 1 && wire == len + PT_TCP_HEADER_SIZE) {
         queue_frame(peer, type, 0, 0, 0, data, len);
     } else {
         for (seq = 0; seq < (unsigned short)chunks; seq++) {
-            size_t n = len > max_chunk ? max_chunk : len;
+            size_t n = pt_at_most(len, max_chunk);
             queue_frame(peer, type, PT_CHUNK_FLAG, seq,
                         (unsigned short)chunks, src, n);
             src += n;
@@ -161,18 +188,55 @@ static PT_Status send_reliable(PT_Context_Internal *ctx,
 /* Internal: TCP keepalive and goodbye (zero-payload frames)           */
 /* ------------------------------------------------------------------ */
 
+/* A 2.0 keepalive carries six bytes, so that its sender is known for 2.0
+   and can be sent to less often.  They are zero, which says nothing: a later
+   version may put something there.  1.14 sends none and skips them. */
 void pt_messaging_send_keepalive(PT_Context_Internal *ctx,
                                  PT_Peer_Internal *peer)
 {
+    static const unsigned char p[PT_KEEPALIVE_SIZE] = {0};
+
     /* Queued data keeps the link alive by itself. */
     if (peer->txq_len > 0) return;
-    send_reliable(ctx, peer, PT_MSG_TYPE_KEEPALIVE, NULL, 0);
+    send_reliable(ctx, peer, PT_MSG_TYPE_KEEPALIVE, p, sizeof(p));
+}
+
+/* The first frame on a link we dialled: a keepalive whose payload is our
+   name, NUL-padded to its full 32 bytes, so that the far end has it though he never heard us.  1.14 skips it.
+   Only the caller sends it: he has the other's name, or he could not have
+   called. */
+void pt_messaging_send_hello(PT_Context_Internal *ctx,
+                             PT_Peer_Internal *peer)
+{
+    send_reliable(ctx, peer, PT_MSG_TYPE_KEEPALIVE, ctx->name,
+                  sizeof(ctx->name));
 }
 
 void pt_messaging_send_goodbye(PT_Context_Internal *ctx,
                                PT_Peer_Internal *peer)
 {
     send_reliable(ctx, peer, PT_MSG_TYPE_GOODBYE, NULL, 0);
+}
+
+/* A PT_FAST message: one datagram.  It is built in ctx->udp_send_buf, not on
+   the stack: a Mac SE application has about 8 KB of stack. */
+static PT_Status send_fast(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
+                           unsigned char type, const void *data, size_t len)
+{
+    /* one in: the payload starts even, and goes in by long words */
+    unsigned char *buf = ctx->udp_send_buf + 1;
+
+    if (len > PT_MAX_FAST_SIZE) return PT_ERR_NO_ROOM;
+
+    buf[0] = (unsigned char)((len >> 8) & 0xFF);
+    buf[1] = (unsigned char)(len & 0xFF);
+    buf[2] = type;
+    peer->last_fast = ctx->current_time;
+    /* data may be NULL with nothing to copy; copying nothing changes nothing */
+    if (len > 0) memcpy(buf + PT_UDP_HEADER_SIZE, data, len);   /* mull-ignore: cxx_gt_to_ge */
+
+    return ctx->platform_ops->udp_send(ctx, peer, PT_UDP_MSG_PORT, buf,
+                                       PT_UDP_HEADER_SIZE + len);
 }
 
 /* ------------------------------------------------------------------ */
@@ -191,65 +255,69 @@ PT_Status PT_Send(PT_Context *pub_ctx, PT_Peer *pub_peer,
     if (type == PT_MSG_TYPE_GOODBYE || type == PT_MSG_TYPE_KEEPALIVE) {
         return PT_ERR_INVALID_ARG;
     }
-    if (peer->state != PT_PEER_CONNECTED) return PT_ERR_NOT_CONNECTED;
+    if (!PT_LINK_UP(peer)) return PT_ERR_NOT_CONNECTED;
 
-    transport = ctx->message_types[type];
+    transport = (PT_Transport)ctx->message_types[type];
 
     if (transport == PT_RELIABLE) {
         return send_reliable(ctx, peer, type, data, len);
-    } else {
-        /* UDP (PT_FAST) path — build header in ctx->udp_send_buf
-         * (R48: moved from stack to context to avoid 68k stack
-         * overflow on Mac SE with ~8KB application stack) */
-        unsigned char *buf = ctx->udp_send_buf;
-
-        if (len > PT_UDP_MTU_SAFE) return PT_ERR_SEND_FAILED;
-
-        buf[0] = (unsigned char)((len >> 8) & 0xFF);
-        buf[1] = (unsigned char)(len & 0xFF);
-        buf[2] = type;
-
-        if (len > 0) {
-            memcpy(buf + PT_UDP_HEADER_SIZE, data, len);
-        }
-
-        return ctx->platform_ops->udp_send(ctx, peer,
-                                            PT_UDP_MSG_PORT,
-                                            buf,
-                                            PT_UDP_HEADER_SIZE + len);
     }
+    return send_fast(ctx, peer, type, data, len);
 }
 
 /* ------------------------------------------------------------------ */
 /* Public API: PT_Broadcast                                            */
 /* ------------------------------------------------------------------ */
 
+/* Every link that still works has room for a message of len. */
+static int all_have_room(PT_Context_Internal *ctx, size_t len)
+{
+    int i;
+
+    for (i = 0; i < ctx->peer_top; i++) {
+        PT_Peer_Internal *p = &ctx->peers[i];
+
+        if (p->in_use && PT_LINK_UP(p) && !p->tx_failed &&
+            !room_for(ctx, p, len) && !p->tx_failed) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 PT_Status PT_Broadcast(PT_Context *pub_ctx, unsigned char type,
                        const void *data, size_t len)
 {
     PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
+    int reliable;
     int i;
-    int attempted = 0;
     int succeeded = 0;
+    PT_Status failed = PT_OK;
 
     if (!ctx) return PT_ERR_INVALID_ARG;
     if (type == PT_MSG_TYPE_GOODBYE || type == PT_MSG_TYPE_KEEPALIVE) {
         return PT_ERR_INVALID_ARG;
     }
+    /* said here too, or it is PT_OK with nobody connected */
+    if (!data && len > 0) return PT_ERR_INVALID_ARG;
+    reliable = ctx->message_types[type] == PT_RELIABLE;
+    if (len > (size_t)(reliable ? PT_MAX_MESSAGE_SIZE : PT_MAX_FAST_SIZE)) {
+        return PT_ERR_NO_ROOM;
+    }
+    /* all or nobody: to try again must not give anyone the message twice */
+    if (reliable && !all_have_room(ctx, len)) return PT_ERR_QUEUE_FULL;
 
-    for (i = 0; i < ctx->max_peers; i++) {
-        if (ctx->peers[i].in_use &&
-            ctx->peers[i].state == PT_PEER_CONNECTED) {
+    for (i = 0; i < ctx->peer_top; i++) {
+        if (ctx->peers[i].in_use && PT_LINK_UP(&ctx->peers[i])) {
             PT_Status st = PT_Send(pub_ctx,
                                    (PT_Peer *)&ctx->peers[i],
                                    type, data, len);
-            attempted = 1;
             if (st == PT_OK) succeeded = 1;
+            else failed = st;
         }
     }
 
-    if (!attempted) return PT_OK;
-    return succeeded ? PT_OK : PT_ERR_SEND_FAILED;
+    return succeeded ? PT_OK : failed;
 }
 
 /* ------------------------------------------------------------------ */
@@ -261,10 +329,20 @@ PT_Status PT_Broadcast(PT_Context *pub_ctx, unsigned char type,
 #define PT_FRAME_STOP     1   /* incomplete, or the peer is gone */
 #define PT_FRAME_OVERSIZE 2   /* it can never fit */
 
-/* Add the chunk at the front of the receive buffer to the message being
-   reassembled, and deliver it when complete. */
+/* Hand one whole message to the app, if it asked for this type. */
+static void deliver(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
+                    unsigned char type, const void *data, size_t len)
+{
+    if (ctx->callbacks.on_message[type]) {
+        ctx->callbacks.on_message[type]((PT_Peer *)peer, type, data, len,
+                                        ctx->callbacks.on_message_data[type]);
+    }
+}
+
+/* Add the chunk in `frame` to the message being reassembled, and deliver
+   it when complete. */
 static void append_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
-                        unsigned char msg_type, unsigned short seq,
+                        const unsigned char *frame, unsigned short seq,
                         unsigned short total, size_t chunk_payload)
 {
     /* Per-chunk bounds check against reassembly buffer */
@@ -273,7 +351,7 @@ static void append_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
     if (offset + chunk_payload <=
         peer->reassembly_buf_size) {
         memcpy(peer->reassembly_buf + offset,
-               peer->tcp_recv_buf + PT_TCP_CHUNK_HEADER,
+               frame + PT_TCP_CHUNK_HEADER,
                chunk_payload);
         peer->reassembly_received++;
     } else {
@@ -281,36 +359,29 @@ static void append_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
            drop the one message (its other chunks no longer match): a
            dropped link would be redialled and sent the same again. */
         peer->reassembly_total = 0;
-        peer->reassembly_received = 0;
-        pt_fire_error(ctx, peer, PT_ERR_NO_ROOM,
-                      "Incoming message too large");
+        /* a sender like that does it with every message */
+        if (pt_warn_due(ctx, &ctx->big_warned)) {
+            pt_fire_error(ctx, peer, PT_ERR_NO_ROOM,
+                          "Incoming message too large");
+        }
         return;
     }
 
-    /* Check if complete (guard >0 prevents false
-       match after error path resets both to 0) */
-    if (peer->reassembly_received > 0 &&
-        peer->reassembly_received ==
-        peer->reassembly_total) {
+    /* Complete? */
+    if (peer->reassembly_received == peer->reassembly_total) {
         /* Total size = (N-1) full chunks + last chunk */
         size_t total_len = (size_t)(total - 1) *
                            peer->reassembly_stride +
                            chunk_payload;
 
-        if (ctx->callbacks.on_message[msg_type]) {
-            ctx->callbacks.on_message[msg_type](
-                (PT_Peer *)peer,
-                peer->reassembly_buf,
-                total_len,
-                ctx->callbacks.on_message_data[msg_type]);
-        }
+        deliver(ctx, peer, frame[2], peer->reassembly_buf, total_len);
         peer->reassembly_total = 0;
-        peer->reassembly_received = 0;
     }
 }
 
 /* Drop a partial message that this chunk does not continue. */
-static void check_chunk_order(PT_Peer_Internal *peer, unsigned char msg_type,
+static void check_chunk_order(PT_Context_Internal *ctx,
+                              PT_Peer_Internal *peer, unsigned char msg_type,
                               unsigned short seq, unsigned short total,
                               size_t chunk_payload)
 {
@@ -321,40 +392,43 @@ static void check_chunk_order(PT_Peer_Internal *peer, unsigned char msg_type,
        Anything else (forged total, duplicate, gap) is a protocol
        violation: drop the partial message rather than deliver a
        wrong length or a hole. */
-    if (peer->reassembly_total > 0 && seq != 0 &&
+    /* with no message begun only the log would differ */
+    if (peer->reassembly_total > 0 && seq != 0 &&   /* mull-ignore: cxx_gt_to_ge */
         (seq != peer->reassembly_received ||
          total != peer->reassembly_total ||
          msg_type != peer->reassembly_type ||
          (seq == total - 1 ?
               chunk_payload > peer->reassembly_stride :
               chunk_payload != peer->reassembly_stride))) {
-        CLOG_WARN("Bad chunk sequence from %s, dropping message",
-                  peer->name);
+        if (pt_warn_due(ctx, &ctx->chunk_warned)) {
+            CLOG_WARN("Bad chunk sequence from %s, dropping message",
+                      pt_who(peer));
+        }
         peer->reassembly_total = 0;
-        peer->reassembly_received = 0;
     }
 }
 
 /* One chunk of a large message (8-byte header). */
 static int process_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
+                         const unsigned char *frame, size_t have,
                          size_t chunk_payload, size_t *frame_size)
 {
-    unsigned char msg_type = peer->tcp_recv_buf[2];
+    unsigned char msg_type = frame[2];
     unsigned short seq, total;
 
-    if (peer->tcp_recv_len < PT_TCP_CHUNK_HEADER) return PT_FRAME_STOP;
+    if (have < PT_TCP_CHUNK_HEADER) return PT_FRAME_STOP;
 
     seq = (unsigned short)(
-        ((unsigned short)peer->tcp_recv_buf[4] << 8) |
-        (unsigned short)peer->tcp_recv_buf[5]);
+        ((unsigned short)frame[4] << 8) |
+        (unsigned short)frame[5]);
     total = (unsigned short)(
-        ((unsigned short)peer->tcp_recv_buf[6] << 8) |
-        (unsigned short)peer->tcp_recv_buf[7]);
+        ((unsigned short)frame[6] << 8) |
+        (unsigned short)frame[7]);
 
     *frame_size = PT_TCP_CHUNK_HEADER + chunk_payload;
 
     if (*frame_size > peer->tcp_recv_size) return PT_FRAME_OVERSIZE;
-    if (peer->tcp_recv_len < *frame_size) return PT_FRAME_STOP;
+    if (have < *frame_size) return PT_FRAME_STOP;
 
     if (seq == 0) {
         /* First chunk -- record stride (the first chunk's
@@ -367,93 +441,144 @@ static int process_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
         peer->reassembly_stride = chunk_payload;
     }
 
-    check_chunk_order(peer, msg_type, seq, total, chunk_payload);
+    check_chunk_order(ctx, peer, msg_type, seq, total, chunk_payload);
 
-    if (peer->reassembly_total > 0 && seq < total &&
+    if (peer->reassembly_total > 0 &&
         msg_type == peer->reassembly_type) {
-        append_chunk(ctx, peer, msg_type, seq, total, chunk_payload);
+        append_chunk(ctx, peer, frame, seq, total, chunk_payload);
     }
     return PT_FRAME_CONSUME;
 }
 
-/* Drop the frame at the front of the receive buffer. */
-static void consume_frame(PT_Peer_Internal *peer, size_t frame_size)
+/* Drop the frames before `at`, once for all that one read brought.  A
+   callback that disconnected has already emptied the buffer. */
+static void consume_frames(PT_Peer_Internal *peer, size_t at)
 {
-    size_t remaining = peer->tcp_recv_len - frame_size;
-    if (remaining > 0) {
-        memmove(peer->tcp_recv_buf, peer->tcp_recv_buf + frame_size,
-                remaining);
-    }
-    peer->tcp_recv_len = remaining;
+    if (at == 0 || peer->tcp_recv_len < at) return;
+    peer->tcp_recv_len -= at;
+    memmove(peer->tcp_recv_buf, peer->tcp_recv_buf + at, peer->tcp_recv_len);
+}
+
+static void refuse_oversize(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
+{
+    CLOG_WARN("Oversize frame from %s", pt_who(peer));
+    pt_fire_error(ctx, peer, PT_ERR_NO_ROOM, "Incoming frame too large");
+    pt_handle_peer_disconnect(ctx, peer, PT_DISCONNECT_ERROR);
 }
 
 /* One ordinary frame (4-byte header). */
 static int process_frame(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
+                         const unsigned char *frame, size_t have,
                          size_t payload_len, size_t *frame_size)
 {
-    unsigned char msg_type = peer->tcp_recv_buf[2];
+    unsigned char msg_type = frame[2];
 
     *frame_size = PT_TCP_HEADER_SIZE + payload_len;
 
     if (*frame_size > peer->tcp_recv_size) return PT_FRAME_OVERSIZE;
-    if (peer->tcp_recv_len < *frame_size) return PT_FRAME_STOP;
+    if (have < *frame_size) return PT_FRAME_STOP;
 
     /* Internal frame types: keepalive (254) has no callback and is
        silently consumed (receipt already updated last_tcp_activity; the
        whole declared frame goes, so a non-zero length cannot desync the
        stream); goodbye (255) disconnects. */
-    if (msg_type == PT_MSG_TYPE_KEEPALIVE) return PT_FRAME_CONSUME;
+    if (msg_type == PT_MSG_TYPE_KEEPALIVE) {
+        if (payload_len >= PT_KEEPALIVE_SIZE) peer->v2 = 1;
+        /* a caller's hello: answer, for he tells nobody until he hears us */
+        if (payload_len == sizeof(peer->name)) {
+            pt_messaging_send_keepalive(ctx, peer);
+        }
+        return PT_FRAME_CONSUME;
+    }
 
     if (msg_type == PT_MSG_TYPE_GOODBYE) {
-        consume_frame(peer, *frame_size);
+        peer->held = 1;     /* they asked: do not dial straight back */
         pt_handle_peer_disconnect(ctx, peer, PT_QUIT);
         return PT_FRAME_STOP;
     }
 
-    /* Dispatch message callback */
-    if (ctx->callbacks.on_message[msg_type]) {
-        ctx->callbacks.on_message[msg_type](
-            (PT_Peer *)peer,
-            peer->tcp_recv_buf + PT_TCP_HEADER_SIZE,
-            payload_len,
-            ctx->callbacks.on_message_data[msg_type]);
-    }
+    deliver(ctx, peer, msg_type, frame + PT_TCP_HEADER_SIZE,
+            payload_len);
     return PT_FRAME_CONSUME;
+}
+
+/* The first frame of a link whose far end has no name yet: his hello has
+   it, and then the application is told of him.  0 once the link is gone. */
+static int first_frame(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
+                       const unsigned char *frame, size_t payload_len)
+{
+    /* one too large was never a link to tell of */
+    if (payload_len > PT_MAX_MESSAGE_SIZE) {
+        refuse_oversize(ctx, peer);
+        return 0;
+    }
+    /* his hello: a keep-alive the size of a name, with a NUL at the end.
+       2.0's idle one is 6 bytes and 1.x's is empty. */
+    if (frame[2] == PT_MSG_TYPE_KEEPALIVE &&
+        payload_len == sizeof(peer->name) &&
+        frame[PT_TCP_HEADER_SIZE + PT_NAME_MAX] == 0) {
+        memcpy(peer->name, frame + PT_TCP_HEADER_SIZE, payload_len);
+    }
+    pt_announce(ctx, peer);
+    return peer->state == PT_PEER_CONNECTED;
 }
 
 void pt_messaging_process_tcp_data(PT_Context_Internal *ctx,
                                    PT_Peer_Internal *peer)
 {
-    while (peer->tcp_recv_len >= PT_TCP_HEADER_SIZE) {
-        size_t payload_len, frame_size = 0;
+    size_t at = 0;      /* where the next frame starts */
+
+    for (;;) {
+        /* set by whichever reads it */
+        size_t payload_len, frame_size = 0;   /* mull-ignore: cxx_init_const */
         int next;
+        const unsigned char *frame;
+        size_t have;
+
+        /* A game may lay a struct over what it is given, which a 68000
+           reads only from an even address: a frame that would start off a
+           4-byte boundary is moved to the front first. */
+        /* mull-ignore-next: cxx_and_to_or, moving one needlessly is only slower */
+        if (at & 3) {
+            consume_frames(peer, at);
+            at = 0;
+        }
+        have = peer->tcp_recv_len - at;
+        if (have < PT_TCP_HEADER_SIZE) break;
+        frame = peer->tcp_recv_buf + at;
 
         payload_len = (size_t)(unsigned short)(
-            ((unsigned short)peer->tcp_recv_buf[0] << 8) |
-            (unsigned short)peer->tcp_recv_buf[1]);
+            ((unsigned short)frame[0] << 8) |
+            (unsigned short)frame[1]);
 
-        if (peer->tcp_recv_buf[3] & PT_CHUNK_FLAG) {
-            next = process_chunk(ctx, peer, payload_len, &frame_size);
+        if (!peer->linked && have >= PT_TCP_HEADER_SIZE + payload_len &&
+            !first_frame(ctx, peer, frame, payload_len)) return;
+
+        if (payload_len > PT_MAX_MESSAGE_SIZE) {
+            next = PT_FRAME_OVERSIZE;   /* even where the buffer is larger */
+        } else if (frame[3] & PT_CHUNK_FLAG) {
+            next = process_chunk(ctx, peer, frame, have, payload_len,
+                                 &frame_size);
         } else {
-            next = process_frame(ctx, peer, payload_len, &frame_size);
+            next = process_frame(ctx, peer, frame, have, payload_len,
+                                 &frame_size);
         }
 
-        if (next == PT_FRAME_STOP) return;
+        if (next == PT_FRAME_STOP) break;
         if (next == PT_FRAME_OVERSIZE) {
-            /* the stream would stall here for ever */
-            CLOG_WARN("Oversize frame from %s", peer->name);
-            pt_fire_error(ctx, peer, PT_ERR_NO_ROOM,
-                          "Incoming frame too large");
-            pt_handle_peer_disconnect(ctx, peer, PT_DISCONNECT_ERROR);
+            /* no sender of ours does this, and on a small buffer the
+               stream would stall here for ever */
+            refuse_oversize(ctx, peer);
             return;
         }
 
         /* A message callback may have called PT_Disconnect, which clears
            the receive buffer: stop rather than subtract a frame that is
            no longer there (size_t underflow) or dispatch stale frames. */
-        if (peer->tcp_recv_len < frame_size) return;
-        consume_frame(peer, frame_size);
+        if (peer->tcp_recv_len < at + frame_size) return;
+        at += frame_size;
     }
+    consume_frames(peer, at);
 }
 
 /* ------------------------------------------------------------------ */
@@ -479,17 +604,13 @@ void pt_messaging_process_udp_data(PT_Context_Internal *ctx,
 
     /* Find sender peer */
     peer = pt_find_peer_by_ip(ctx, source_ip);
-    if (!peer || peer->state != PT_PEER_CONNECTED) return;
+    /* nor from one the application has not been told of: his name may still
+       be on its way, and a fast message may be lost anyway */
+    if (!peer || peer->state != PT_PEER_CONNECTED || !peer->linked) return;
     peer->last_udp = ctx->current_time;
 
     if (payload_len > sizeof(ctx->udp_rx.b)) return;
 
-    if (ctx->callbacks.on_message[msg_type]) {
-        memcpy(ctx->udp_rx.b, pkt + PT_UDP_HEADER_SIZE, payload_len);
-        ctx->callbacks.on_message[msg_type](
-            (PT_Peer *)peer,
-            ctx->udp_rx.b,
-            (size_t)payload_len,
-            ctx->callbacks.on_message_data[msg_type]);
-    }
+    memcpy(ctx->udp_rx.b, pkt + PT_UDP_HEADER_SIZE, payload_len);
+    deliver(ctx, peer, msg_type, ctx->udp_rx.b, (size_t)payload_len);
 }

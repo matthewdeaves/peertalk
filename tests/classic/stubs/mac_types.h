@@ -16,6 +16,7 @@ typedef long            OSStatus;
 typedef char           *Ptr;
 typedef long            Size;
 typedef unsigned char  *StringPtr;
+typedef char          **Handle;
 typedef unsigned char   UInt8;
 typedef signed char     SInt8;
 typedef long            SInt32;

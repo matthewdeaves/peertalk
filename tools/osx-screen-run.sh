@@ -6,7 +6,7 @@
 # so it runs on the Intel mini and every PPC Mac alike.
 #
 #   usage: osx-screen-run.sh <ssh-host> [app] [remote-dir]
-#   e.g.:  osx-screen-run.sh quicksilver test_lifecycle
+#   e.g.:  osx-screen-run.sh my-g4 test_lifecycle
 #
 # Assumes the binary is already on the Mac at <remote-dir>/<app> (push it with
 # rsync first) and that the same user is logged in at the Mac's console.

@@ -31,7 +31,7 @@ static const char *safe_peer_name(const PT_Peer *p)
 {
     const char *n;
     if (!p) return "(unknown)";
-    n = PT_PeerName(p);
+    n = PT_GetPeerName(p);
     if (!n || n[0] == '\0') return "(unknown)";
     return n;
 }
@@ -45,7 +45,7 @@ static void on_discovered(PT_Peer *peer, void *data)
     (void)data;
     g_num_discovered++;
     TEST_LOG("[DISCOVERED] %s @ %s (total=%d)",
-             safe_peer_name(peer), PT_PeerAddress(peer),
+             safe_peer_name(peer), PT_GetPeerAddress(peer),
              g_num_discovered);
 
     if (test_should_connect(peer)) {
@@ -73,11 +73,11 @@ static void on_disconnected(PT_Peer *peer,
              g_num_disconnected);
 }
 
-static void on_broadcast_recv(PT_Peer *peer, const void *data,
-                               size_t len, void *user)
+static void on_broadcast_recv(PT_Peer *peer, unsigned char type,
+                              const void *data, size_t len, void *user)
 {
     const char *msg = (const char *)data;
-    (void)user;
+    (void)user; (void)type;
 
     if (len >= 5 && msg[0] == 'H' && msg[1] == 'E' &&
         msg[2] == 'L' && msg[3] == 'L' && msg[4] == 'O') {
@@ -86,7 +86,7 @@ static void on_broadcast_recv(PT_Peer *peer, const void *data,
                  safe_peer_name(peer), (int)(len < 64 ? len : 64),
                  msg, g_num_broadcast_recv);
     } else {
-        TEST_WARN("[BROADCAST] unexpected payload from %s (%lu bytes)",
+        TEST_FAIL("broadcast: unexpected payload from %s (%lu bytes)",
                   safe_peer_name(peer), (unsigned long)len);
     }
 }
@@ -103,6 +103,13 @@ static void on_error(PT_Peer *peer, PT_Status error, const char *desc,
 /* Main                                                                */
 /* ------------------------------------------------------------------ */
 
+static int multi_done(void)
+{
+    return g_expected_peers >= 1 && g_broadcast_sent &&
+           g_num_broadcast_recv >= g_expected_peers &&
+           g_num_disconnected >= g_expected_peers;
+}
+
 int main(int argc, char **argv)
 {
     int passed;
@@ -110,22 +117,7 @@ int main(int argc, char **argv)
 
     g_name = test_parse_name(argc, argv);
 
-    test_install_signal_handler();
-    test_init_toolbox();
-    test_init_logging("test_multi");
-
-    TEST_LOG("=== test_multi ===");
-    TEST_LOG("Name: %s", g_name);
-
-    /* Phase 1: Init */
-    if (PT_Init(&g_ctx, g_name) != PT_OK) {
-        TEST_WARN("PT_Init FAILED");
-        TEST_LOG("*** FAIL: PT_Init failed ***");
-        test_shutdown_logging();
-        return 1;
-    }
-    TEST_LOG("PT_Init OK");
-    test_remote_log_enable(g_ctx);
+    if (!test_start(&g_ctx, g_name, "test_multi")) return 1;
 
     PT_RegisterMessage(g_ctx, MSG_CHAT, PT_RELIABLE);
 
@@ -135,14 +127,7 @@ int main(int argc, char **argv)
     PT_OnMessage(g_ctx, MSG_CHAT, on_broadcast_recv, NULL);
     PT_OnError(g_ctx, on_error, NULL);
 
-    if (PT_StartDiscovery(g_ctx) != PT_OK) {
-        TEST_WARN("PT_StartDiscovery FAILED");
-        TEST_LOG("*** FAIL: Discovery failed ***");
-        PT_Shutdown(g_ctx);
-        test_shutdown_logging();
-        return 1;
-    }
-    TEST_LOG("Discovery started, waiting for peers...");
+    if (!test_discover(g_ctx)) return 1;
     test_mark_start();
 
     /* Phase 2: Wait for peers to discover and connect.
@@ -275,9 +260,7 @@ int main(int argc, char **argv)
     TEST_LOG("Disconnected: %d", g_num_disconnected);
     TEST_LOG("Broadcast sent: %s", g_broadcast_sent ? "yes" : "no");
 
-    passed = (g_expected_peers >= 1) &&
-             (g_num_broadcast_recv >= g_expected_peers) &&
-             g_broadcast_sent;
+    passed = test_verdict(multi_done());
 
     if (passed) {
         TEST_LOG("*** PASS ***");

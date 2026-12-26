@@ -92,7 +92,7 @@ static void on_discovered(PT_Peer *p, void *d)
     g_num_discovered++;
     if (g_first_disc_time == 0) g_first_disc_time = test_time_sec();
     TEST_LOG("[DISC] %s @ %s (discovered=%d)",
-             PT_PeerName(p), PT_PeerAddress(p), g_num_discovered);
+             PT_GetPeerName(p), PT_GetPeerAddress(p), g_num_discovered);
     /* Connect immediately if we're not waiting at the barrier: either barrier
        disabled (threshold 0), or it has already fired (a peer discovered after
        the burst must still be dialed, else a late-booting peer is never
@@ -107,7 +107,7 @@ static void on_connected(PT_Peer *p, void *d)
     (void)d;
     g_connects++;
     TEST_LOG("[CONN] %s @ %s (total=%d)",
-             PT_PeerName(p), PT_PeerAddress(p), g_connects);
+             PT_GetPeerName(p), PT_GetPeerAddress(p), g_connects);
 }
 
 static void on_disconnected(PT_Peer *p, PT_DisconnectReason r, void *d)
@@ -115,18 +115,19 @@ static void on_disconnected(PT_Peer *p, PT_DisconnectReason r, void *d)
     (void)d;
     g_disconnects++;
     TEST_WARN("[DISC-] %s @ %s reason=%s (total=%d)",
-              PT_PeerName(p), PT_PeerAddress(p), test_reason_str(r),
+              PT_GetPeerName(p), PT_GetPeerAddress(p), test_reason_str(r),
               g_disconnects);
     /* Retry: a permanent dead link will keep failing here; a transient
        drop will recover. Both are visible in the final report. */
     if (should_dial(p)) PT_Connect(g_ctx, p);
 }
 
-static void on_heartbeat(PT_Peer *p, const void *data, size_t len, void *u)
+static void on_heartbeat(PT_Peer *p, unsigned char type,
+                         const void *data, size_t len, void *u)
 {
     int i;
-    (void)data; (void)len; (void)u;
-    i = track_index(PT_PeerAddress(p));
+    (void)data; (void)len; (void)u; (void)type;
+    i = track_index(PT_GetPeerAddress(p));
     if (i >= 0) g_track_hb[i]++;
 }
 
@@ -135,7 +136,15 @@ static void on_error(PT_Peer *p, PT_Status e, const char *desc, void *d)
     (void)d;
     g_errors++;
     TEST_WARN("[ERR] %s code=%d: %s",
-              p ? PT_PeerAddress(p) : "(none)", (int)e, desc ? desc : "");
+              p ? PT_GetPeerAddress(p) : "(none)", (int)e, desc ? desc : "");
+}
+
+/* A run that ends with no live link proved nothing, or lost the mesh.  A node
+   started late is given a shorter --secs, so that the others are still there
+   when it ends. */
+static int mesh_failed(int dead, int live)
+{
+    return dead > 0 || live == 0;
 }
 
 int main(int argc, char **argv)
@@ -153,18 +162,8 @@ int main(int argc, char **argv)
         if (strcmp(argv[i], "--nodir") == 0) g_use_direction = 0;
     }
 
-    test_install_signal_handler();
-    test_init_toolbox();
-    test_init_logging("test_mesh");
-
-    TEST_LOG("=== test_mesh: %s (window %lus) ===", g_name, secs);
-
-    if (PT_Init(&g_ctx, g_name) != PT_OK) {
-        TEST_WARN("PT_Init FAILED");
-        test_shutdown_logging();
-        return 1;
-    }
-    test_remote_log_enable(g_ctx);
+    if (!test_start(&g_ctx, g_name, "test_mesh")) return 1;
+    TEST_LOG("window %lus", secs);
 
     PT_RegisterMessage(g_ctx, HB_MSG, PT_RELIABLE);
     PT_OnPeerDiscovered(g_ctx, on_discovered, NULL);
@@ -173,13 +172,8 @@ int main(int argc, char **argv)
     PT_OnMessage(g_ctx, HB_MSG, on_heartbeat, NULL);
     PT_OnError(g_ctx, on_error, NULL);
 
-    if (PT_StartDiscovery(g_ctx) != PT_OK) {
-        TEST_WARN("PT_StartDiscovery FAILED");
-        PT_Shutdown(g_ctx);
-        test_shutdown_logging();
-        return 1;
-    }
-    TEST_LOG("Discovery started; dial-direction=%s threshold=%d",
+    if (!test_discover(g_ctx)) return 1;
+    TEST_LOG("dial-direction=%s threshold=%d",
              g_use_direction ? "lower-IP-only" : "bidirectional(nodir)",
              g_conn_threshold);
 
@@ -243,14 +237,14 @@ int main(int argc, char **argv)
         for (k = 0; k < pc; k++) {
             PT_Peer *pp = PT_GetPeer(g_ctx, k);
             if (pp && PT_GetPeerState(pp) == PT_PEER_CONNECTED) {
-                int ti = track_index(PT_PeerAddress(pp));
+                int ti = track_index(PT_GetPeerAddress(pp));
                 int hb = (ti >= 0) ? g_track_hb[ti] : 0;
                 if (hb == 0) {
                     TEST_WARN("DEAD LINK: CONNECTED to %s but received 0 "
-                              "heartbeats", PT_PeerAddress(pp));
+                              "heartbeats", PT_GetPeerAddress(pp));
                     dead++;
                 } else {
-                    TEST_LOG("LIVE LINK: %s hb=%d", PT_PeerAddress(pp), hb);
+                    TEST_LOG("LIVE LINK: %s hb=%d", PT_GetPeerAddress(pp), hb);
                     live++;
                 }
             }
@@ -264,10 +258,10 @@ int main(int argc, char **argv)
     } else if (live > 0) {
         TEST_LOG("*** PASS ***");
     } else {
-        TEST_LOG("*** INCONCLUSIVE: no peers connected ***");
+        TEST_LOG("*** FAIL: no live link at the end ***");
     }
 
     PT_Shutdown(g_ctx);
     test_shutdown_logging();
-    return (dead > 0) ? 1 : 0;
+    return mesh_failed(dead, live) ? 1 : 0;
 }

@@ -9,6 +9,9 @@
 
 #include "peertalk.h"
 
+/* As PT_Init, for the library's own objects: core and platform both use it. */
+#define pt_platform_time pt_platform_time_2_0
+
 #include "clog.h"
 
 #include <string.h> /* memcpy, memset */
@@ -35,10 +38,16 @@
 
 #define PT_DISCOVERY_FLAG_ANNOUNCE 0x00
 #define PT_DISCOVERY_FLAG_LEAVE    0x01
+#define PT_DISCOVERY_FLAG_FULL     0x02  /* an announcement from one with no
+                                           link free for a caller */
 
 #define PT_NAME_MAX         31
 #define PT_DISCOVERY_HEADER 6   /* 4 magic + 1 version + 1 flags */
-#define PT_DISCOVERY_MAX    38  /* header + 32 name bytes */
+/* header, then an empty string and the app identity if there is one, then
+   the name; each string with its NUL */
+#define PT_DISCOVERY_MAX    (PT_DISCOVERY_HEADER + 1 + PT_APP_ID_MAX + 1 + \
+                             PT_NAME_MAX + 1)
+#define PT_OTHER_APPS       16  /* addresses remembered as other programs */
 
 #define PT_TCP_HEADER_SIZE      4   /* 2 len + 1 type + 1 flags */
 #define PT_TCP_CHUNK_HEADER     8   /* 2 len + 1 type + 1 flags + 2 seq + 2 total */
@@ -47,21 +56,23 @@
 #define PT_CHUNK_FLAG           0x01
 
 #define PT_DISCOVERY_INTERVAL   2   /* seconds between broadcasts */
+#define PT_LISTEN_RETRY         5   /* seconds before a port is asked for again */
 #define PT_DEFAULT_NAME      "peer"  /* used for an empty name */
 #define PT_DISCOVERY_TIMEOUT    15  /* seconds before peer lost */
+#define PT_WARN_INTERVAL        60  /* seconds between repeats of a warning */
 #define PT_TCP_TIMEOUT          8  /* seconds of TCP inactivity */
 #define PT_TCP_STALLED          20 /* the same, while UDP still arrives */
 #define PT_KEEPALIVE_INTERVAL   2  /* seconds between TCP keepalives */
+#define PT_KEEPALIVE_SPARSE     5  /* while fast messages go to a 2.0 peer */
+#define PT_KEEPALIVE_SIZE       6  /* payload of a 2.0 keepalive */
 #define PT_CONNECT_TIMEOUT      15  /* seconds to establish TCP */
 #define PT_MESH_RETRY_INTERVAL  2   /* seconds between auto-mesh dial sweeps */
 #define PT_MESH_FALLBACK        10  /* then the higher IP dials too */
 #define PT_DIAL_STUCK           4   /* then a pending dial yields to theirs */
 
-#define PT_UDP_MTU_SAFE         1400 /* max fast message payload */
 #define PT_DEBUG_PORT           7356 /* default debug broadcast port */
 
 /* POSIX defaults */
-#define PT_DEFAULT_MAX_PEERS    32
 #define PT_DEFAULT_TCP_RECV     8192
 #define PT_DEFAULT_TCP_SEND     4096
 #define PT_DEFAULT_BACKLOG      65536 /* sizes the send queue */
@@ -70,7 +81,16 @@
    Holds at least one message of PT_MAX_MESSAGE_SIZE with its chunk
    headers, so the backlog passed here must not be smaller than that. */
 #define PT_TXQ_SIZE(backlog)    ((backlog) + (backlog) / 8 + 1024)
-#define PT_MAC_MAX_PEERS        7     /* 8 players */
+/* The buffer each MacTCP stream is given, by the most a link sends at once:
+   4 KB, MacTCP's least, where memory is short, else the 8 KB Apple
+   recommends.  On an emulated SE the 4 KB was no slower. */
+#define PT_MACTCP_STREAM_BUF(tcp_send)  ((tcp_send) > 1024 ? 8192 : 4096)
+/* A classic Mac: links it can hold at once, 8 players and a server (a build
+   may set less to save memory), and machines it knows of. */
+#ifndef PT_MAC_MAX_PEERS
+#define PT_MAC_MAX_PEERS        8
+#endif
+#define PT_MAC_MAX_KNOWN        15
 #define PT_MAX_IFACES           8     /* POSIX: local interfaces tracked */
 
 /* Seconds elapsed since `then`, or 0 if `then` is ahead of `now`.  The
@@ -84,8 +104,15 @@
    the stall lasts at most one interval.  Never returns 0 for a stamp that
    was non-zero, since 0 means "unset" to the sweeps. */
 unsigned long pt_clamp_stamp(unsigned long then, unsigned long now);
+/* Seconds since *stamp, which is first clamped: one from before the clock
+   wrapped counts from now rather than staying 0 for years. */
+unsigned long pt_age(unsigned long *stamp, unsigned long now);
 int pt_interval_due(unsigned long *next, unsigned long now,
                     unsigned long interval);
+
+/* Several steps of the core below are called from one file only and are
+   not static because the white-box tests (tests/test_seam.c) drive them:
+   an analyser that does not read the tests says they could be. */
 
 /* ------------------------------------------------------------------ */
 /* Forward declarations                                                */
@@ -93,6 +120,17 @@ int pt_interval_due(unsigned long *next, unsigned long now,
 
 struct PT_Context_Internal;
 struct PT_Peer_Internal;
+
+/* Why a dial failed, when the platform can tell. */
+#define PT_WHY_UNKNOWN     0
+#define PT_WHY_REFUSED     1
+#define PT_WHY_UNREACHABLE 2
+#define PT_WHY_TIMEOUT     3
+#define PT_WHY_FULL        4    /* it said it has no link for us */
+
+/* Seconds auto-mesh waits, at most, after links that ended before the far
+   end said anything.  It starts at 2 and doubles. */
+#define PT_BACKOFF_MAX     60
 
 /* ------------------------------------------------------------------ */
 /* Platform events (the "one card at a time" the adapter hands core)    */
@@ -140,6 +178,11 @@ typedef struct PT_PlatformOps {
                           const void *data, size_t len);
     void      (*tcp_disconnect)(struct PT_Context_Internal *ctx,
                                 struct PT_Peer_Internal *peer);
+    /* Append what has already arrived to the peer's receive buffer, as far
+       as it fits.  Never blocks.  Returns the bytes taken, or -1 once there
+       are none and the link has ended. */
+    long      (*tcp_read)(struct PT_Context_Internal *ctx,
+                          struct PT_Peer_Internal *peer);
     void      (*cleanup_streams)(struct PT_Context_Internal *ctx);
     /* Event-driven seam: return 1 and fill *out with the next event, or
        0 when this poll round is drained.  Every backend implements this;
@@ -160,7 +203,6 @@ typedef struct PT_PlatformPeer {
 #elif defined(PT_PLATFORM_OT)
     void *endpoint;       /* OTEndpointSlot, NULL if not connected */
 #endif
-    int dummy; /* ensure non-empty struct on all platforms */
 } PT_PlatformPeer;
 
 /* ------------------------------------------------------------------ */
@@ -180,6 +222,8 @@ typedef struct PT_Callbacks {
     void                 *on_message_data[256];
     PT_ErrorCallback      on_error;
     void                 *on_error_data;
+    int                 (*on_other_app)(const char *app_id, void *user_data);
+    void                 *on_other_app_data;
 } PT_Callbacks;
 
 /* ------------------------------------------------------------------ */
@@ -192,10 +236,13 @@ typedef struct PT_Peer_Internal {
     PT_PeerState  state;
     unsigned long ip_addr;          /* network byte order */
     char          addr_str[16];     /* dotted-quad string */
+    void         *app_data;         /* PT_SetPeerData's */
     unsigned long last_seen;        /* timestamp (seconds) */
     unsigned long last_tcp_activity;/* for TCP inactivity timeout */
     unsigned long last_udp;         /* last fast message from it */
     unsigned long last_tcp_send;    /* for keepalive scheduling */
+    unsigned long last_fast;        /* last fast message to it */
+    unsigned short v2;              /* its keepalives say 2.0 or later */
     unsigned long connect_start;    /* when tcp_connect was initiated */
     unsigned long mesh_wait;        /* auto-mesh: waiting for their dial */
     int           in_use;
@@ -220,6 +267,14 @@ typedef struct PT_Peer_Internal {
     const void    *txq_holder;  /* the PT_Parting reading the queue (or send
                                    buffer) in the background; do not reuse */
     int            dial_held;   /* PT_Connect waits for that close */
+    int           linked;      /* the app has been told of a link to it: 0
+                                  on a CONNECTED peer until his name comes */
+    int           auto_dial;   /* the dial is auto-mesh's, not the app's */
+    unsigned char held;        /* an app disconnected: auto-mesh leaves it */
+    unsigned char dial_why;    /* PT_WHY_* of the last dial */
+    unsigned char backoff;     /* seconds auto-mesh waits after silent_at */
+    unsigned long dial_warned; /* last report of a failed auto dial */
+    unsigned long silent_at;   /* a link to it ended unheard: when */
 
     unsigned char *reassembly_buf;
     size_t         reassembly_buf_size;
@@ -232,31 +287,49 @@ typedef struct PT_Peer_Internal {
     PT_PlatformPeer platform_peer;
 } PT_Peer_Internal;
 
+/* One sentence for a user, whichever table or pool is full. */
+#define PT_RUNNING_TEXT "PeerTalk is already running: one context a program"
+#define PT_NO_ROOM_TEXT "Too many machines: no room for another"
+
+/* A link the application has been told of: connected, and he has been heard.
+   Nothing is sent over, or counted on, any other. */
+#define PT_LINK_UP(p) ((p)->state == PT_PEER_CONNECTED && (p)->linked)
+
 /* ------------------------------------------------------------------ */
 /* PT_Context_Internal                                                 */
 /* ------------------------------------------------------------------ */
 
 typedef struct PT_Context_Internal {
     char          name[PT_NAME_MAX + 1];
+    char          app_id[PT_APP_ID_MAX + 1];   /* "" none */
+    /* addresses whose latest announcement was another program's; 0 free */
+    unsigned long other_app[PT_OTHER_APPS];
+    int           other_next;       /* the slot to overwrite next */
     unsigned long local_ip;         /* network byte order */
 
-    /* Every address of this host and its netmask (POSIX fills these;
-       empty on Classic, where local_ip is the only one). */
+    /* Every address of this host and its netmask (POSIX and OT fill these;
+       empty on MacTCP, where local_ip is the only one). */
     unsigned long own_ip[PT_MAX_IFACES];
     unsigned long own_mask[PT_MAX_IFACES];
     int           own_count;
 
+    /* Set only by tests that run both ends on one machine: take peers on
+       127/8. */
+    int           loopback_peers;
+
     /* Platform abstraction */
     PT_PlatformOps *platform_ops;
-    void           *platform_state;
 
     /* Peer management */
     PT_Peer_Internal *peers;
-    int               max_peers;
+    int               max_peers;    /* records: machines known at once */
+    int               peer_top;     /* above this no record was ever used:
+                                       the loops of a poll stop here */
+    int               max_links;    /* buffer sets: links held at once */
     int               peer_count;
 
     /* Message type registry */
-    PT_Transport  message_types[256];
+    unsigned char message_types[256];    /* a PT_Transport each */
 
     /* Callbacks */
     PT_Callbacks  callbacks;
@@ -264,38 +337,48 @@ typedef struct PT_Context_Internal {
     /* Discovery state */
     int           discovery_active;    /* broadcasting? */
     int           discovery_listening; /* receiving? */
+    int           listen_pending;      /* a port would not open: try again */
+    unsigned long listen_timer;        /* ... at this time */
     unsigned long discovery_timer;     /* next broadcast time */
 
     /* Auto-mesh state (opt-in full-mesh topology maintenance) */
     int           auto_mesh;           /* dial discovered peers automatically? */
     int           api_depth;           /* PT calls running callbacks */
     int           shutdown_pending;    /* PT_Shutdown from a callback */
+    int           tx_dirty;            /* a send queue may hold bytes */
+    int           adopting;            /* a caller's link is in hand */
     unsigned long mesh_dial_timer;     /* next auto-mesh dial sweep time */
     unsigned char discovery_pkt[PT_DISCOVERY_MAX]; /* pre-built packet */
     size_t        discovery_pkt_len;               /* cached length */
 
     /* Memory */
     void         *memory_block;
-    size_t        memory_size;
 
     /* Time tracking */
     unsigned long current_time;        /* updated each PT_Poll */
+    unsigned long swept;               /* when the timeouts were last seen to */
+    unsigned long version_warned;      /* last "wrong wire version" log */
+    unsigned long announce_warned;     /* ... "announcement not sent" */
+    unsigned long slots_warned;        /* ... "no peer slots" */
+    unsigned long chunk_warned;        /* ... "bad chunk sequence" */
+    unsigned long big_warned;          /* ... "incoming message too large" */
+    unsigned long app_warned;          /* ... "another program" */
+    unsigned long nest_warned;         /* ... "PT_Poll inside a callback" */
+    unsigned long pool_warned;         /* ... "cannot reopen a stream" */
 
     /* UDP send buffer (R48: moved from PT_Send stack to avoid
        68k stack overflow on Mac SE with ~8KB stack) */
-    unsigned char udp_send_buf[PT_UDP_MTU_SAFE + PT_UDP_HEADER_SIZE];
+    unsigned char udp_send_buf[1 + PT_UDP_HEADER_SIZE + PT_MAX_FAST_SIZE];
 
     /* Inbound PT_FAST payloads are handed to callbacks from here: they sit
        at an odd offset in the datagram, which faults a 68000. */
     union {
         long          align;
-        unsigned char b[PT_UDP_MTU_SAFE];
+        unsigned char b[PT_MAX_FAST_SIZE];
     } udp_rx;
 
     /* Debug broadcast (Option C: network pipe, no clog coupling) */
     unsigned short debug_port;       /* 0 = disabled */
-    char           debug_prefix[52]; /* "[name@255.255.255.255] " + NUL */
-    int            debug_prefix_len;
 } PT_Context_Internal;
 
 /* ------------------------------------------------------------------ */
@@ -305,20 +388,31 @@ typedef struct PT_Context_Internal {
 /* pt_memory.c */
 int    pt_memory_allocate(PT_Context_Internal *ctx);
 void   pt_memory_free(PT_Context_Internal *ctx);
+/* Where there are more records than links, a record borrows the buffers of
+   one that holds no link.  lend: 1 if `to` has buffers now.  closing: 1 if
+   buffers are about to come free, held by a close that is still sending. */
+int    pt_memory_lend(PT_Context_Internal *ctx, PT_Peer_Internal *to);
+int    pt_memory_closing(const PT_Context_Internal *ctx);
 
 /* The platform layer (pt_posix.c, or pt_mac_system.c for both Mac
    backends): what differs by system and is needed besides moving bytes. */
 typedef struct {
-    int    max_peers;
+    int    max_peers;   /* links: how many sets of buffers */
+    int    max_known;   /* peer records, if more than links; else 0 */
     size_t tcp_recv;    /* receive buffer per peer */
     size_t tcp_send;    /* largest run of the stream framed at once */
     size_t send_buf;    /* bytes per peer the backend sends from; 0 = none */
     size_t backlog;     /* sizes the send queue */
 } PT_Sizes;
 
+/* pt_memory.c: the buffers of one link */
+size_t pt_link_bytes(const PT_Sizes *s);
+
 void   pt_platform_prepare(void);          /* before the first allocation */
 void   pt_platform_sizes(PT_Sizes *s);     /* in: defaults */
-void  *pt_sys_alloc(size_t n);             /* zeroed; PT_Init only */
+/* PT_Init only.  Nothing may count on zeroes: clearing a Mac SE's 240 KB of
+   buffers held it 0.6 s, so the Macs do not (POSIX does). */
+void  *pt_sys_alloc(size_t n);
 void   pt_sys_free(void *p);
 unsigned long pt_platform_time(void);      /* seconds, never 0 or set back */
 void   pt_platform_log_info(void);
@@ -327,10 +421,12 @@ void   pt_platform_peer_clear(PT_PlatformPeer *p);
 /* pt_discovery.c */
 void      pt_discovery_build_packet(PT_Context_Internal *ctx);
 void      pt_discovery_broadcast(PT_Context_Internal *ctx);
-void      pt_discovery_broadcast_leave(PT_Context_Internal *ctx);
+void      pt_discovery_broadcast_flag(PT_Context_Internal *ctx, int flag);
 void      pt_discovery_receive(PT_Context_Internal *ctx,
                                const void *data, size_t len,
                                unsigned long source_ip);
+int       pt_discovery_is_other_app(const PT_Context_Internal *ctx,
+                                    unsigned long ip);
 void      pt_discovery_check_timeouts(PT_Context_Internal *ctx);
 
 /* pt_messaging.c */
@@ -346,7 +442,7 @@ typedef struct {
     unsigned long  since;       /* when the close began */
 } PT_Parting;
 
-void      pt_parting_begin(PT_Parting *p, const PT_Context_Internal *ctx,
+void      pt_parting_begin(PT_Parting *p,
                            PT_Peer_Internal *peer);
 void      pt_parting_release(const PT_Parting *p);
 /* Next contiguous run still to send; 0 when there is none. */
@@ -354,10 +450,57 @@ size_t    pt_parting_next(const PT_Parting *p, const unsigned char **buf);
 void      pt_parting_took(PT_Parting *p, size_t n);
 /* 1 if the close must be cut short: it has had PT_TCP_TIMEOUT seconds, or
    the queue memory it still reads went to a newer connection. */
-int       pt_parting_over(const PT_Parting *p,
+int       pt_parting_over(PT_Parting *p,
                           const PT_Context_Internal *ctx);
+/* pt_link.c: whether a close of this peer's link is made in the background,
+   for every backend: the link is up as far as the transport knows, and
+   PeerTalk has not given it up.  Else it is aborted at once. */
+int       pt_close_parts(const PT_Peer_Internal *peer, int link_healthy);
+
+/* pt_link.c: the life of one TCP stream or endpoint, the same on every
+   transport that keeps a pool of them.  Only pt_link_to changes the state. */
+enum {
+    PT_LINK_FREE,       /* idle, ready for a dial or a call */
+    PT_LINK_LISTENING,  /* waiting for a call (MacTCP) */
+    PT_LINK_DIALING,
+    PT_LINK_ACCEPTING,  /* a call taken, not yet open (Open Transport) */
+    PT_LINK_OPEN,
+    PT_LINK_PARTING,    /* no owner; an orderly close is under way */
+    PT_LINK_BROKEN,     /* unusable until the backend has repaired it */
+    PT_LINK_STATES
+};
+
+typedef struct {
+    unsigned char     state;    /* PT_LINK_ */
+    PT_Peer_Internal *owner;    /* NULL if no peer has it */
+    PT_Parting        parting;  /* valid while PT_LINK_PARTING */
+} PT_Link;
+
+/* What a backend lends so that core can apply the rules to its pool. */
+typedef struct {
+    int      count;
+    PT_Link *(*at)(int i);      /* NULL if slot i holds no stream */
+    void     (*abort)(int i);   /* reset it: PT_LINK_FREE or _BROKEN */
+    void     (*step)(int i);    /* carry its close on without waiting */
+} PT_LinkPool;
+
+void      pt_link_to(PT_Link *link, int state);
+/* A slot to use, or -1.  A close under way is given up for it rather than
+   refuse a connection. */
+int       pt_link_take(const PT_LinkPool *pool);
+/* The app's link to peer in slot i is to go: in the background if it is open
+   and healthy, else at once.  A peer has at most one close under way. */
+void      pt_link_close(const PT_LinkPool *pool, int i,
+                        PT_Peer_Internal *peer, int healthy);
+/* One poll's work on a PT_LINK_PARTING slot. */
+void      pt_link_service(const PT_LinkPool *pool, int i,
+                          const PT_Context_Internal *ctx);
+
 void      pt_messaging_send_goodbye(PT_Context_Internal *ctx,
                                     PT_Peer_Internal *peer);
+void      pt_messaging_send_hello(PT_Context_Internal *ctx,
+                                  PT_Peer_Internal *peer);
+void      pt_announce(PT_Context_Internal *ctx, PT_Peer_Internal *peer);
 void      pt_messaging_send_keepalive(PT_Context_Internal *ctx,
                                       PT_Peer_Internal *peer);
 void      pt_messaging_process_tcp_data(PT_Context_Internal *ctx,
@@ -368,18 +511,30 @@ void      pt_messaging_process_udp_data(PT_Context_Internal *ctx,
 
 /* pt_core.c */
 void      pt_format_ip(unsigned long ip, char *buf);
-int       pt_ip_cmp(unsigned long a, unsigned long b);
-/* The local address a peer at peer_ip sees us as. */
-unsigned long pt_local_ip_for(const PT_Context_Internal *ctx,
-                              unsigned long peer_ip);
+/* 1 at most once per PT_WARN_INTERVAL: a fault that repeats with every
+   announcement must not be logged (a file write) every time. */
+int       pt_warn_due(const PT_Context_Internal *ctx, unsigned long *last);
+
+/* A peer in a log line: its name, or the address of one not yet announced. */
+const char *pt_who(const PT_Peer_Internal *peer);
+
 void      pt_fire_error(PT_Context_Internal *ctx,
                         PT_Peer_Internal *peer,
                         PT_Status err, const char *desc);
+/* Every link is taken: tell the network, and the app once a minute. */
+void      pt_no_link(PT_Context_Internal *ctx);
+/* May a peer be at this address?  Not at none, loopback, multicast or a broadcast address, nor at one of our own. */
+int pt_ip_may_be_peer(const PT_Context_Internal *ctx, unsigned long ip);
+
+/* An address as a number that sorts and masks the same on every machine. */
+unsigned long pt_ip_number(unsigned long ip);
+
 PT_Peer_Internal *pt_find_peer_by_ip(PT_Context_Internal *ctx,
                                      unsigned long ip);
 PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx);
 void      pt_peer_reset_rx(PT_Peer_Internal *peer);
-void      pt_abort_dial(PT_Context_Internal *ctx, PT_Peer_Internal *peer);
+/* n, or limit if that is less. */
+size_t    pt_at_most(size_t n, size_t limit);
 void      pt_remove_peer(PT_Context_Internal *ctx, PT_Peer_Internal *peer);
 /* Returns the peer slot that adopted *ppeer's transport, or NULL if core
    rejected it (duplicate, lost tiebreak, no room).  The accepting backend

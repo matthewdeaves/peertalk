@@ -71,8 +71,7 @@ WARN="-Wall -Wextra -Wno-unused-parameter"
 # diagnostic push/pop`, which the vintage gcc-4.0 predates and warns on at
 # every include. Include it via -isystem so GCC treats it as a system
 # header and stays silent about it -- suppresses only third-party noise.
-# Two residual third-party warnings this build cannot fix from here:
-#   * clog_posix.c implicit-decl of fsync (clog .c missing <unistd.h>)
+# One third-party warning this build cannot fix from here:
 #   * SDK crt1.o "-mlong-branch no longer needed" (Apple 10.4u SDK object)
 # All peertalk sources (src/) compile warning-clean.
 INCS="-I$REPO_ROOT/include -I$REPO_ROOT/src/core -isystem $CLOG_DIR/include -I$REPO_ROOT/tests"
@@ -83,6 +82,7 @@ SDK_SOURCES="
   src/core/pt_memory.c
   src/core/pt_discovery.c
   src/core/pt_messaging.c
+  src/core/pt_link.c
   src/platform/posix/pt_posix.c
   $CLOG_DIR/src/clog_posix.c
 "

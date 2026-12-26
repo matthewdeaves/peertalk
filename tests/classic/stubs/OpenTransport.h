@@ -16,8 +16,9 @@ typedef UInt32          InetHost;
 typedef void           *OTConfigurationRef;
 typedef void (*OTNotifyProcPtr)(void *, OTEventCode, OTResult, void *);
 typedef OTNotifyProcPtr OTNotifyUPP;
-#define NewOTNotifyUPP(f)     (f)
-#define DisposeOTNotifyUPP(f) ((void)(f))
+extern int fake_upps;           /* made and not yet disposed of */
+#define NewOTNotifyUPP(f)     (fake_upps++, (f))
+#define DisposeOTNotifyUPP(f) ((void)(f), fake_upps--)
 
 #define kOTNoError             0L
 #define kOTOutStateErr         (-3155L)
@@ -27,6 +28,7 @@ typedef OTNotifyProcPtr OTNotifyUPP;
 #define kOTInvalidEndpointRef  ((EndpointRef)0)
 #define kDefaultInetInterface  (-1L)
 
+#define T_MORE        0x0001     /* an OTFlags bit, not an event */
 #define T_LISTEN      0x0001
 #define T_CONNECT     0x0002
 #define T_DATA        0x0004
@@ -43,7 +45,7 @@ typedef struct { TNetbuf addr; OTQLen qlen; } TBind;
 typedef struct { TNetbuf addr, opt, udata; long sequence; } TCall;
 typedef struct { TNetbuf addr, opt, udata; } TUnitData;
 typedef struct { TNetbuf addr, opt; long error; } TUDErr;
-typedef struct TDiscon TDiscon;
+typedef struct TDiscon { TNetbuf udata; long reason; long sequence; } TDiscon;
 
 typedef struct { UInt16 fAddressType; InetPort fPort; InetHost fHost; } InetAddress;
 typedef struct { InetHost fAddress, fNetmask, fBroadcastAddr; } InetInterfaceInfo;

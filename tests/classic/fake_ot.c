@@ -6,6 +6,7 @@
 #include <OpenTransport.h>
 #include "fake.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #define NEP   64
@@ -31,12 +32,20 @@ struct FakeEP {
     long          window;
     int           flow_blocked, godata_inline;
     int           pend;      /* T_CONNECT / T_DISCONNECT / T_ORDREL bits */
-    InetHost      listen_ip[8];
+    InetHost      listen_ip[24];
     int           nlisten;
     int           uderr, unbound;
+    int           bound, blocking, fail_send, binds;
+    size_t        chunk;
 };
 
-typedef struct { int port; size_t len; InetHost ip; unsigned char d[1600]; } Dgram;
+/* off: how much of it earlier reads have taken */
+typedef struct {
+    int port;
+    size_t len, off;
+    InetHost ip;
+    unsigned char d[4096];
+} Dgram;
 
 static struct FakeEP s_ep[NEP];
 static Dgram         s_q[NUDP];
@@ -45,15 +54,47 @@ static int           s_no_orderly, s_fail_accept, s_fail_bind, s_opens;
 static EndpointRef   s_listener;
 static int           s_hang_accept;
 static InetHost      s_early_call;
+static int s_udp_flow;
 static int           s_sync_fail;
 static enum { COOKIE_EP, COOKIE_LISTENER, COOKIE_OPAQUE } s_cookie;
 static EndpointRef   s_hung_ep, s_last_ep;  /* named by a late failure */
 static long          s_stuck;   /* sequence of a call neither taken nor refused */
+static int           s_abort_after_listen;
 static int           s_cfg_tcp, s_cfg_udp, s_cfg_listen;
+static int           s_fail_connect;
+static int           s_bind_tries, s_rebinds;
+static unsigned char s_last_udp[4096];
+static size_t        s_last_udp_len;
+int fake_upps;
+
+/* What a real endpoint would refuse, or would block on. */
+static void require(int ok, const char *what)
+{
+    if (ok) return;
+    printf("  bad request: %s\n", what);
+    fake_bad_request++;
+}
+#define REQUIRE(c) require((c) != 0, #c)
+/* Calls made from the poll must neither wait nor complete later unseen. */
+#define IN_POLL_MODE(ep) REQUIRE(!(ep)->sync && !(ep)->blocking)
+
+static void require_address(const TNetbuf *b)
+{
+    const InetAddress *a = (const InetAddress *)(const void *)b->buf;
+    REQUIRE(b->len == sizeof(InetAddress) && a->fAddressType == 2);
+}
+
+static void notify_of(EndpointRef ep, OTEventCode code, OTResult result,
+                      void *cookie)
+{
+    fake_at_interrupt++;
+    ep->notify(ep->ctx, code, result, cookie);
+    fake_at_interrupt--;
+}
 
 static void notify(EndpointRef ep, OTEventCode code)
 {
-    if (ep->notify) ep->notify(ep->ctx, code, 0, NULL);
+    if (ep->notify) notify_of(ep, code, 0, NULL);
 }
 
 /* What was already waiting for a port is announced as it is bound, once: a
@@ -96,7 +137,8 @@ EndpointRef OTOpenEndpoint(OTConfigurationRef cfg, UInt32 flags, void *info,
 {
     int i;
     (void)flags; (void)info;
-    if (fake_fail_create && !--fake_fail_create) {
+    if ((cfg == &s_cfg_udp && fake_fail_udp && !--fake_fail_udp) ||
+        (fake_fail_create && !--fake_fail_create)) {
         *err = -1;
         return kOTInvalidEndpointRef;
     }
@@ -106,6 +148,7 @@ EndpointRef OTOpenEndpoint(OTConfigurationRef cfg, UInt32 flags, void *info,
         s_ep[i].used = 1;
         s_ep[i].udp = (cfg == &s_cfg_udp);
         s_ep[i].window = -1;
+        s_ep[i].sync = s_ep[i].blocking = 1;
         *err = kOTNoError;
         s_opens++;
         return &s_ep[i];
@@ -120,12 +163,19 @@ OSStatus OTBind(EndpointRef ep, TBind *req, TBind *ret)
     const InetAddress *a = (const InetAddress *)(const void *)req->addr.buf;
     (void)ret;
     if (ep->aborting) return kOTOutStateErr;
+    s_bind_tries++;
+    REQUIRE(ep->sync);              /* nothing here awaits a late bind */
+    REQUIRE(!ep->bound);
+    require_address(&req->addr);
+    REQUIRE(req->qlen < 64);
     if (s_fail_bind) {
         s_fail_bind = 0;
         ep->unbound = 1;
         return kOTOutStateErr;
     }
     ep->unbound = 0;
+    ep->bound = 1;
+    s_rebinds += !ep->udp && !req->qlen && ep->binds++ > 0;
     ep->port = a->fPort;
     ep->listener_qlen = (int)req->qlen;
     arrive_at_bind(ep);
@@ -133,7 +183,12 @@ OSStatus OTBind(EndpointRef ep, TBind *req, TBind *ret)
 }
 OSStatus OTUnbind(EndpointRef ep)
 {
-    return ep->aborting ? kOTOutStateErr : kOTNoError;
+    if (ep->aborting) return kOTOutStateErr;
+    REQUIRE(ep->sync);
+    if (ep->connected) return kOTOutStateErr;
+    ep->bound = 0;
+    ep->accepting = 0;              /* unbinding cancels it */
+    return kOTNoError;
 }
 OSStatus OTInstallNotifier(EndpointRef ep, OTNotifyUPP proc, void *context)
 {
@@ -143,8 +198,8 @@ OSStatus OTInstallNotifier(EndpointRef ep, OTNotifyUPP proc, void *context)
 }
 OSStatus OTSetSynchronous(EndpointRef ep) { ep->sync = 1; return 0; }
 OSStatus OTSetAsynchronous(EndpointRef ep) { ep->sync = 0; return 0; }
-OSStatus OTSetBlocking(EndpointRef ep) { (void)ep; return 0; }
-OSStatus OTSetNonBlocking(EndpointRef ep) { (void)ep; return 0; }
+OSStatus OTSetBlocking(EndpointRef ep) { ep->blocking = 1; return 0; }
+OSStatus OTSetNonBlocking(EndpointRef ep) { ep->blocking = 0; return 0; }
 
 void OTInitInetAddress(InetAddress *addr, InetPort port, InetHost host)
 {
@@ -155,9 +210,9 @@ void OTInitInetAddress(InetAddress *addr, InetPort port, InetHost host)
 
 OSStatus OTInetGetInterfaceInfo(InetInterfaceInfo *info, long index)
 {
-    (void)index;
     if (fake_fail_init == 2) return -1;
-    info->fAddress = fake_local_ip;
+    if (index > 0 && fake_other_ip == 0) return -1;
+    info->fAddress = index > 0 ? fake_other_ip : fake_local_ip;
     info->fNetmask = 0xFFFFFF00UL;
     info->fBroadcastAddr = 0x0A0000FFUL;
     return kOTNoError;
@@ -185,6 +240,16 @@ OSStatus OTConnect(EndpointRef ep, TCall *snd, TCall *rcv)
 {
     const InetAddress *a = (const InetAddress *)(const void *)snd->addr.buf;
     (void)rcv;
+    IN_POLL_MODE(ep);
+    if ((ep->pend & (T_DISCONNECT | T_ORDREL)) || ep->nseg) return kOTLookErr;
+    REQUIRE(ep->bound && !ep->connected && !ep->connecting);
+    require_address(&snd->addr);
+    fake_dials++;
+    REQUIRE(a->fPort == 7354 && !snd->opt.len && !snd->udata.len);
+    if (s_fail_connect) {
+        s_fail_connect = 0;
+        return kOTOutStateErr;
+    }
     reset_conn(ep);
     ep->dead = ep->flow_blocked = 0;
     ep->txlen = ep->seen = 0;
@@ -212,12 +277,19 @@ static int s_nnames;
 OSStatus OTListen(EndpointRef ep, TCall *call)
 {
     InetAddress *a = (InetAddress *)(void *)call->addr.buf;
+    IN_POLL_MODE(ep);
+    REQUIRE(ep->listener_qlen && call->addr.maxlen >= sizeof(InetAddress));
+    if (ep->pend & T_DISCONNECT) return kOTLookErr;
     if (s_stuck || !ep->nlisten) return kOTNoDataErr;
     OTInitInetAddress(a, 4000, ep->listen_ip[0]);
     call->sequence = (long)ep->listen_ip[0];
     ep->nlisten--;
     memmove(ep->listen_ip, ep->listen_ip + 1,
             sizeof(ep->listen_ip[0]) * (size_t)ep->nlisten);
+    if (s_abort_after_listen) {
+        s_abort_after_listen = 0;
+        ep->pend |= T_DISCONNECT;
+    }
     return kOTNoError;
 }
 
@@ -228,6 +300,9 @@ OSStatus OTAccept(EndpointRef listener, EndpointRef data, TCall *call)
         s_stuck = call->sequence;
         return kOTOutStateErr;
     }
+    REQUIRE(!listener->sync);
+    REQUIRE(data->bound && !data->connected && !data->connecting &&
+            !data->listener_qlen);
     reset_conn(data);
     data->dead = data->flow_blocked = 0;
     data->txlen = data->seen = 0;
@@ -254,9 +329,16 @@ OTResult OTSnd(EndpointRef ep, void *buf, OTByteCount n, OTFlags flags)
 {
     size_t take = n;
     (void)flags;
+    IN_POLL_MODE(ep);
+    if (ep->fail_send) {
+        ep->fail_send = 0;
+        return kOTOutStateErr;
+    }
     if (ep->pend & (T_DISCONNECT | T_ORDREL)) return kOTLookErr;
     if (!ep->connected || ep->orderly) return kOTOutStateErr;
+    REQUIRE(n > 0);
     if (ep->window >= 0 && (long)take > ep->window) take = (size_t)ep->window;
+    if (ep->chunk && take > ep->chunk) take = ep->chunk;
     if (ep->dead) take = 0;
     if (take == 0) {
         ep->flow_blocked = 1;
@@ -278,6 +360,7 @@ OTResult OTSnd(EndpointRef ep, void *buf, OTByteCount n, OTFlags flags)
 OTResult OTRcv(EndpointRef ep, void *buf, OTByteCount n, OTFlags *flags)
 {
     size_t take;
+    IN_POLL_MODE(ep);
     *flags = 0;
     if (ep->pend & T_DISCONNECT) return kOTLookErr;
     if (!ep->nseg) {
@@ -299,9 +382,14 @@ OTResult OTRcv(EndpointRef ep, void *buf, OTByteCount n, OTFlags *flags)
     return (OTResult)take;
 }
 
+static int s_refusals;
+int fake_refusals(void) { return s_refusals; }
+
 OSStatus OTSndDisconnect(EndpointRef ep, TCall *call)
 {
     if (ep->listener_qlen) {
+        if (ep->pend & T_DISCONNECT) return kOTLookErr;
+        s_refusals++;
         if (call && s_stuck && call->sequence == s_stuck) {
             s_stuck = 0;
             if (ep->nlisten) notify(ep, T_LISTEN);
@@ -309,6 +397,7 @@ OSStatus OTSndDisconnect(EndpointRef ep, TCall *call)
         return kOTNoError;
     }
     if (ep->connected) {
+        if (ep->pend & (T_DISCONNECT | T_ORDREL)) return kOTLookErr;
         ep->aborts++;
         ep->txlen = ep->seen;
         if (!ep->sync) ep->aborting = 1;
@@ -320,7 +409,7 @@ OSStatus OTSndDisconnect(EndpointRef ep, TCall *call)
 }
 OSStatus OTRcvDisconnect(EndpointRef ep, TDiscon *d)
 {
-    (void)d;
+    if (d) d->reason = fake_dial_error;
     reset_conn(ep);
     return kOTNoError;
 }
@@ -340,24 +429,55 @@ OSStatus OTRcvOrderlyDisconnect(EndpointRef ep)
     return kOTNoError;
 }
 
+static int s_broadcasts;
 OSStatus OTSndUData(EndpointRef ep, TUnitData *u)
 {
-    (void)u;
-    return ep->uderr ? kOTLookErr : kOTNoError;
+    IN_POLL_MODE(ep);
+    if (ep->uderr) return kOTLookErr;
+    if (s_udp_flow) {
+        s_udp_flow = 0;
+        return kOTFlowErr;
+    }
+    require_address(&u->addr);
+    if (((InetAddress *)u->addr.buf)->fHost == 0xFFFFFFFFUL) s_broadcasts++;
+    REQUIRE(!u->opt.len && u->udata.buf && u->udata.len > 0 &&
+            u->udata.len <= sizeof(s_last_udp));
+    if (u->udata.buf && u->udata.len <= sizeof(s_last_udp)) {
+        s_last_udp_len = u->udata.len;
+        memcpy(s_last_udp, u->udata.buf, s_last_udp_len);
+    }
+    return kOTNoError;
 }
 
 OSStatus OTRcvUData(EndpointRef ep, TUnitData *u, OTFlags *flags)
 {
     int i;
     InetAddress *a;
+    IN_POLL_MODE(ep);
+    REQUIRE(u->addr.maxlen >= sizeof(InetAddress) && !u->opt.maxlen &&
+            u->udata.maxlen);
     *flags = 0;
     if (ep->uderr) return kOTLookErr;
     for (i = 0; i < s_nq; i++) {
+        size_t n;
         if (s_q[i].port != ep->port) continue;
-        a = (InetAddress *)(void *)u->addr.buf;
-        OTInitInetAddress(a, 4000, s_q[i].ip);
-        memcpy(u->udata.buf, s_q[i].d, s_q[i].len);
-        u->udata.len = (OTByteCount)s_q[i].len;
+        /* As XTI: the sender comes with the first piece only, and T_MORE
+           says there is more of this datagram to read. */
+        u->addr.len = 0;
+        if (s_q[i].off == 0) {
+            a = (InetAddress *)(void *)u->addr.buf;
+            OTInitInetAddress(a, 4000, s_q[i].ip);
+            u->addr.len = sizeof(*a);
+        }
+        n = s_q[i].len - s_q[i].off;
+        if (n > u->udata.maxlen) n = u->udata.maxlen;
+        memcpy(u->udata.buf, s_q[i].d + s_q[i].off, n);
+        u->udata.len = (OTByteCount)n;
+        s_q[i].off += n;
+        if (s_q[i].off < s_q[i].len) {
+            *flags = T_MORE;
+            return kOTNoError;
+        }
         memmove(s_q + i, s_q + i + 1, sizeof(Dgram) * (size_t)(s_nq - i - 1));
         s_nq--;
         return kOTNoError;
@@ -461,34 +581,23 @@ int fake_dialed(unsigned long ip)
     return -1;
 }
 
+int fake_callers_speak;
+
+static void ep_feed(EndpointRef ep, const void *data, size_t len);
+
 void fake_dial_result(int c, int ok)
 {
     EndpointRef ep = conn(c);
     if (ok) {
         ep->pend |= T_CONNECT;
         notify(ep, T_CONNECT);
+        if (fake_callers_speak) ep_feed(ep, "\0\0\376\0", 4);
     } else {
         ep->pend |= T_DISCONNECT;
         notify(ep, T_DISCONNECT);
     }
 }
 
-void fake_feed(int c, const void *data, size_t len)
-{
-    EndpointRef ep = conn(c);
-    const unsigned char *p = (const unsigned char *)data;
-    while (len > 0 && ep->nseg < NSEG) {
-        size_t n = len > SEG ? SEG : len;
-        memcpy(ep->seg[ep->nseg], p, n);
-        ep->seglen[ep->nseg++] = n;
-        p += n;
-        len -= n;
-    }
-    if (!ep->armed) {
-        ep->armed = 1;
-        notify(ep, T_DATA);
-    }
-}
 
 void fake_close(int c, int orderly)
 {
@@ -499,7 +608,7 @@ void fake_close(int c, int orderly)
 
 int fake_open_handles(void)
 {
-    int i, n = s_ot_open;
+    int i, n = s_ot_open + fake_upps;
     for (i = 0; i < NEP; i++) n += s_ep[i].used;
     return n;
 }
@@ -523,11 +632,20 @@ OTResult OTGetEndpointState(EndpointRef ep)
 {
     return ep->connected ? T_DATAXFER : T_IDLE;
 }
+void fake_udp_flow(void) { s_udp_flow = 1; }
 void fake_fail_accept(void) { s_fail_accept = 1; }
 void fake_fail_accept_sync(void) { s_sync_fail = 1; }
 void fake_accept_cookie_listener(void) { s_cookie = COOKIE_LISTENER; }
 void fake_accept_cookie_opaque(void) { s_cookie = COOKIE_OPAQUE; }
 void fake_fail_bind(void) { s_fail_bind = 1; }
+void fake_fail_connect(void) { s_fail_connect = 1; }
+void fake_fail_send(int c) { conn(c)->fail_send = 1; }
+size_t fake_udp_last(unsigned char *out, size_t cap)
+{
+    size_t n = s_last_udp_len < cap ? s_last_udp_len : cap;
+    memcpy(out, s_last_udp, n);
+    return n;
+}
 int fake_opens(void) { return s_opens; }
 int fake_unbound(void)
 {
@@ -537,7 +655,7 @@ int fake_unbound(void)
 }
 void fake_udp_stall(int on) { (void)on; }
 void fake_udp_stall_for(unsigned long ticks) { (void)ticks; }
-int fake_udp_writes(int broadcast) { (void)broadcast; return 0; }
+int fake_udp_writes(int broadcast) { return broadcast ? s_broadcasts : 0; }
 int fake_closed_orderly(int c) { return conn_any(c)->orderly; }
 int fake_aborted(int c) { return conn_any(c)->aborts; }
 void fake_no_orderly_release(void) { s_no_orderly = 1; }
@@ -570,12 +688,33 @@ static void accept_error(EndpointRef ep)
         opaque[3] = s_listener;
         cookie = (void *)opaque;
     }
-    s_listener->notify(s_listener->ctx, T_ACCEPTCOMPLETE, -3155, cookie);
+    notify_of(s_listener, T_ACCEPTCOMPLETE, -3155, cookie);
 }
 
 void fake_late_accept_error(int hung)
 {
     accept_error(hung ? s_hung_ep : s_last_ep);
+}
+
+static void ep_feed(EndpointRef ep, const void *data, size_t len)
+{
+    const unsigned char *p = (const unsigned char *)data;
+    while (len > 0 && ep->nseg < NSEG) {
+        size_t n = len > SEG ? SEG : len;
+        memcpy(ep->seg[ep->nseg], p, n);
+        ep->seglen[ep->nseg++] = n;
+        p += n;
+        len -= n;
+    }
+    if (!ep->armed) {
+        ep->armed = 1;
+        notify(ep, T_DATA);
+    }
+}
+
+void fake_feed(int c, const void *data, size_t len)
+{
+    ep_feed(conn(c), data, len);
 }
 
 void fake_advance(void)
@@ -599,6 +738,7 @@ void fake_advance(void)
             } else {
                 ep->connected = 1;
                 notify(ep, T_PASSCON);
+                if (fake_callers_speak) ep_feed(ep, "\0\0\376\0", 4);
             }
         }
         if (ep->used && ep->flow_blocked && !ep->dead && ep->window != 0) {
@@ -612,8 +752,9 @@ void fake_udp(int port, const void *data, size_t len, unsigned long ip)
 {
     EndpointRef ep = udp_on(port);
     Dgram *d;
-    if (s_nq >= NUDP) return;
+    if (s_nq >= NUDP || len > sizeof(d->d)) return;
     d = &s_q[s_nq++];
+    d->off = 0;
     d->port = port;
     d->len = len;
     d->ip = (InetHost)ip;
@@ -631,9 +772,27 @@ int fake_udp_pending(int port)
     return n;
 }
 
+void fake_abort_after_listen(void) { s_abort_after_listen = 1; }
+
+void fake_listener_abort(int noticed)
+{
+    EndpointRef l = listener();
+    l->pend |= T_DISCONNECT;
+    if (noticed) notify(l, T_DISCONNECT);
+}
+
+int fake_listener_pending(void) { return (listener()->pend != 0); }
+int fake_listener_queued(void) { return listener()->nlisten; }
+
 void fake_udp_error(int port)
 {
     EndpointRef ep = udp_on(port);
     ep->uderr = 1;
     notify(ep, T_UDERR);
 }
+
+void fake_set_chunk(int c, size_t most) { conn(c)->chunk = most; }
+int fake_bind_tries(void) { return s_bind_tries; }
+int fake_rebinds(void) { return s_rebinds; }
+void fake_bad_confirm(int c) { notify(conn(c), T_CONNECT); }
+int fake_udp_error_pending(int port) { return udp_on(port)->uderr; }

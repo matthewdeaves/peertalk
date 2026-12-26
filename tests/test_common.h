@@ -28,6 +28,7 @@
 #include <Menus.h>
 #include <TextEdit.h>
 #include <Dialogs.h>
+#include <OSUtils.h> /* GetDateTime */
 #include <Memory.h>
 #include <Events.h>
 #include <Timer.h>
@@ -35,13 +36,14 @@
 #endif
 
 /* ------------------------------------------------------------------ */
-/* Logging: one helper feeds every sink so a single call reaches the   */
-/* local log AND (when enabled) the network.                           */
+/* Logging: one call reaches the screen, the log and, when enabled,    */
+/* the network.                                                        */
 /*                                                                      */
 /*   - clog file (all platforms)                                       */
 /*   - printf/stderr (POSIX) or the Toolbox status window (Classic Mac) */
-/*   - PeerTalk's UDP debug broadcast, port 7356, when a test app has   */
-/*     called test_remote_log_enable() after PT_Init                    */
+/*   - PeerTalk's UDP debug broadcast, port 7356, once a test app has   */
+/*     called test_remote_log_enable() after PT_Init: clog's network    */
+/*     sink, so the library's own lines go too                          */
 /*                                                                      */
 /* The debug-broadcast sink is how we pull a full run log off a machine */
 /* with NO FTP (e.g. the Mac SE): a listener on the host captures the   */
@@ -50,9 +52,6 @@
 /* It also dogfoods the debug-broadcast SDK feature (Principle VIII).   */
 /* SDK is untouched (Principle VII) -- this is test-harness only.       */
 /* ------------------------------------------------------------------ */
-
-/* Set by test_remote_log_enable(); NULL disables the broadcast sink. */
-static PT_Context *g_test_log_ctx = NULL;
 
 /* Keep printf-style format checking across every TEST_LOG/TEST_WARN site
    (funnelling through one varargs helper would otherwise lose -Wformat). */
@@ -85,22 +84,62 @@ static void test_emit_log(int is_warn, const char *fmt, ...)
 #else
     status_linef("%s", line);
 #endif
-
-    if (g_test_log_ctx) {
-        PT_DebugSend(g_test_log_ctx, line, strlen(line));
-    }
 }
 
 #define TEST_LOG(fmt, ...)  test_emit_log(0, fmt, ##__VA_ARGS__)
 #define TEST_WARN(fmt, ...) test_emit_log(1, fmt, ##__VA_ARGS__)
 
+/* A check that failed.  Every verdict requires none: a test must not print
+   PASS after one of these. */
+#ifdef __GNUC__
+__attribute__((unused))   /* not every test program counts failures */
+#endif
+static int g_test_failures = 0;
+#define TEST_FAIL(fmt, ...) \
+    do { g_test_failures++; \
+         TEST_WARN("*** FAIL: " fmt " ***", ##__VA_ARGS__); } while (0)
+
+static __attribute__((unused)) int test_verdict(int passed)
+{
+    return passed && g_test_failures == 0;
+}
+
+static __attribute__((unused)) void test_log_sink(const char *msg, int len,
+                                                  void *ctx)
+{
+    PT_DebugSend((PT_Context *)ctx, msg, (size_t)len);
+}
+
+/* Before every line, to sort the machines' logs into one: minute and second
+   of the hour by this machine's clock (set it), then its address. */
+static char g_test_stamp[32];
+static PT_Context *g_test_stamp_ctx = NULL;
+
+/* Both clocks count whole hours from their epochs, so % 3600 agrees. */
+static void test_stamp(void)
+{
+    unsigned long now;
+
+    if (!g_test_stamp_ctx) return;
+#ifdef PT_PLATFORM_POSIX
+    now = (unsigned long)time(NULL);
+#else
+    GetDateTime(&now);
+#endif
+    sprintf(g_test_stamp, "%02lu:%02lu %-15.15s ", now / 60 % 60, now % 60,
+            PT_GetLocalAddress(g_test_stamp_ctx));
+}
+
 /* Enable the UDP debug-broadcast log sink.  Call once, right after
-   PT_Init, so subsequent TEST_LOG/TEST_WARN lines also stream to the
-   host on port 7356.  Harmless if nobody is listening. */
+   PT_Init, so that every later log line also goes to the host on port
+   7356.  Harmless if nobody is listening. */
 static __attribute__((unused)) void test_remote_log_enable(PT_Context *ctx)
 {
-    g_test_log_ctx = ctx;
-    PT_EnableDebugBroadcast(ctx, 0);
+    PT_StartDebugBroadcast(ctx, 0);
+    clog_set_network_sink(test_log_sink, ctx);
+    g_test_stamp_ctx = ctx;
+    test_stamp();
+    clog_set_stamp(g_test_stamp);
 }
 
 /* ------------------------------------------------------------------ */
@@ -175,19 +214,7 @@ static void test_init_toolbox(void)
 static void test_init_logging(const char *app_name)
 {
 #if !defined(PT_PLATFORM_POSIX)
-    {
-        /* Use per-app log filenames to avoid collision across test runs.
-         * Format: "PT_{Name}" e.g. PT_Lifecycle, PT_Reliable (R20). */
-        char logname[48];
-        int i;
-        logname[0] = 'P'; logname[1] = 'T'; logname[2] = '_';
-        for (i = 0; i < 44 && app_name[i]; i++) {
-            logname[3 + i] = app_name[i];
-        }
-        logname[3 + i] = '\0';
-        clog_set_file(logname);
-        clog_set_flush(CLOG_FLUSH_ALL);
-    }
+    clog_set_flush(CLOG_FLUSH_ALL);     /* the file is "<app_name> Log" */
 #endif
     clog_init(app_name, CLOG_LVL_INFO);
 #if !defined(PT_PLATFORM_POSIX)
@@ -197,10 +224,10 @@ static void test_init_logging(const char *app_name)
 
 static void test_shutdown_logging(void)
 {
-    /* Called right after PT_Shutdown, which frees the context. Drop the
-       broadcast sink's dangling pointer so any later TEST_LOG can't send
-       through a freed ctx. */
-    g_test_log_ctx = NULL;
+    /* Called right after PT_Shutdown, which frees the context the sink
+       sends through. */
+    g_test_stamp_ctx = NULL;
+    clog_set_network_sink(NULL, NULL);
 #if !defined(PT_PLATFORM_POSIX)
     /* Pause while window is still visible so user can read results.
      * Must happen BEFORE status_cleanup() disposes the window. */
@@ -239,6 +266,7 @@ static const char *test_parse_name(int argc, char **argv)
 
 static void test_sleep_ms(int ms)
 {
+    test_stamp();
 #ifdef PT_PLATFORM_POSIX
     usleep((unsigned)(ms * 1000));
 #else
@@ -308,6 +336,18 @@ static __attribute__((unused)) int test_solo_timeout(void)
     return (test_time_sec() - g_test_start_time >= TEST_SOLO_TIMEOUT_SEC);
 }
 
+/* One poll of a test program's loop.  0 if the solo timeout has passed:
+   the loop ends then. */
+static __attribute__((unused)) int test_poll(PT_Context *ctx,
+                                             unsigned long *count)
+{
+    PT_Poll(ctx);
+    (*count)++;
+    if (!test_solo_timeout()) return 1;
+    TEST_LOG("Solo timeout (%ds). Exiting.", TEST_SOLO_TIMEOUT_SEC);
+    return 0;
+}
+
 /* test_exit_pause removed -- pause is now inside test_shutdown_logging()
  * so the status window stays visible until keypress */
 
@@ -319,6 +359,56 @@ static __attribute__((unused)) int test_should_connect(const PT_Peer *peer)
 {
     PT_PeerState st = PT_GetPeerState(peer);
     return (st == PT_PEER_DISCOVERED || st == PT_PEER_DISCONNECTED);
+}
+
+/* ------------------------------------------------------------------ */
+/* The start every two-machine test shares                             */
+/* ------------------------------------------------------------------ */
+
+static __attribute__((unused)) void test_on_error(PT_Peer *peer,
+                                                  PT_Status error,
+                                                  const char *desc,
+                                                  void *data)
+{
+    (void)peer; (void)data;
+    TEST_WARN("[ERROR] %d: %s", (int)error, desc ? desc : "");
+}
+
+/* Toolbox, log, PT_Init, the log over the network.  0 if PT_Init failed:
+   all is shut down again then. */
+static __attribute__((unused)) int test_start(PT_Context **ctx,
+                                              const char *name,
+                                              const char *test)
+{
+    test_install_signal_handler();
+    test_init_toolbox();
+    test_init_logging(test);
+
+    TEST_LOG("=== %s ===", test);
+    TEST_LOG("Name: %s", name);
+
+    if (PT_Init(ctx, name) != PT_OK) {
+        TEST_LOG("*** FAIL: PT_Init failed ***");
+        test_shutdown_logging();
+        return 0;
+    }
+    TEST_LOG("PT_Init OK");
+    test_remote_log_enable(*ctx);
+    PT_OnError(*ctx, test_on_error, NULL);
+    return 1;
+}
+
+/* 0 if discovery did not start: all is shut down again then. */
+static __attribute__((unused)) int test_discover(PT_Context *ctx)
+{
+    if (PT_StartDiscovery(ctx) != PT_OK) {
+        TEST_LOG("*** FAIL: Discovery failed ***");
+        PT_Shutdown(ctx);
+        test_shutdown_logging();
+        return 0;
+    }
+    TEST_LOG("Discovery started, waiting...");
+    return 1;
 }
 
 #endif /* TEST_COMMON_H */

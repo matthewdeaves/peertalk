@@ -8,7 +8,8 @@
 #define _DEFAULT_SOURCE 1 /* NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) */
 #endif
 
-#include "pt_internal.h"
+#include "pt_internal.h"  /* IWYU pragma: keep: used under the #ifdef */
+#include "pt_other_app.h"
 
 #ifdef PT_PLATFORM_POSIX
 
@@ -77,7 +78,8 @@ typedef struct {
     int    ev_have_select;  /* select() done for this round? */
     int    ev_cursor;       /* next peer index to examine */
 
-    PosixClosing closing[PT_DEFAULT_MAX_PEERS]; /* by peer slot */
+    PosixClosing closing[PT_MAX_PEERS]; /* by peer slot */
+    int             open;       /* between PT_Init and PT_Shutdown */
 } PosixState;
 
 #define UDP_DRAIN_MAX 32 /* datagrams per socket per poll */
@@ -166,68 +168,75 @@ static void set_nosigpipe(int fd)
 #endif
 }
 
+static void close_fd(int *fd)
+{
+    if (*fd >= 0) close(*fd);
+    *fd = -1;
+}
+
 /* select() cannot watch fd >= FD_SETSIZE (FD_SET would overflow the set).
    Close such an fd and report failure so it is never handed to the loop. */
 static int fd_fits_select(int fd)
 {
     if (fd < FD_SETSIZE) return 1;
     close(fd);
+    errno = EMFILE;
     return 0;
+}
+
+/* Say which port could not be opened and why.  Call straight after the
+   failure, while errno still tells. */
+static void log_port_failure(const char *kind, unsigned short port)
+{
+    int err = errno;
+
+    CLOG_ERR("Cannot open %s port %u: %s%s", kind, (unsigned)port,
+             strerror(err), err == EADDRINUSE ?
+             " (is another PeerTalk program running?)" : "");
+}
+
+/* Bind a new socket to port on every address and make it non-blocking.
+   Returns fd, or -1 with it closed and errno saying why. */
+static int bind_socket(int fd, unsigned short port)
+{
+    int opt = 1;
+    struct sockaddr_in addr;
+
+    if (fd < 0) return -1;
+    if (!fd_fits_select(fd)) return -1;
+
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+
+    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+        int err = errno;
+        close(fd);
+        errno = err;
+        return -1;
+    }
+
+    make_nonblocking(fd);
+    return fd;
 }
 
 static int create_udp_socket(unsigned short port, int broadcast)
 {
-    int fd;
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
     int opt = 1;
-    struct sockaddr_in addr;
 
-    fd = socket(AF_INET, SOCK_DGRAM, 0);
-    if (fd < 0) return -1;
-    if (!fd_fits_select(fd)) return -1;
-
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
-    if (broadcast) {
+    if (fd >= 0 && broadcast) {
         setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &opt, sizeof(opt));
     }
-
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(port);
-    addr.sin_addr.s_addr = htonl(INADDR_ANY);
-
-    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-        close(fd);
-        return -1;
-    }
-
-    make_nonblocking(fd);
-    return fd;
+    return bind_socket(fd, port);
 }
 
 static int create_tcp_listener(unsigned short port)
 {
-    int fd;
-    int opt = 1;
-    struct sockaddr_in addr;
-
-    fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) return -1;
-    if (!fd_fits_select(fd)) return -1;
-
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
-
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(port);
-    addr.sin_addr.s_addr = htonl(INADDR_ANY);
-
-    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-        close(fd);
-        return -1;
-    }
-
-    make_nonblocking(fd);
-    return fd;
+    return bind_socket(socket(AF_INET, SOCK_STREAM, 0), port);
 }
 
 /* Source address of the default route, or 0 if there is none.  Connecting
@@ -261,6 +270,17 @@ static unsigned long get_route_ip(void)
     return addr.sin_addr.s_addr;
 }
 
+/* The bytes of an address that are there: BSD ends a netmask at its last
+   byte that is set. */
+#ifndef PT_SA_LEN
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || \
+    defined(__NetBSD__)
+#define PT_SA_LEN(sa) ((size_t)(sa)->sa_len)
+#else
+#define PT_SA_LEN(sa) sizeof(struct sockaddr_in)
+#endif
+#endif
+
 /* An interface that is up, IPv4 and not the loopback. */
 static int usable_iface(const struct ifaddrs *ifa)
 {
@@ -270,16 +290,21 @@ static int usable_iface(const struct ifaddrs *ifa)
 }
 
 /* Record an interface's address, and its broadcast address unless one on
-   the same subnet is listed already (net[] holds those subnets). */
+   the same subnet is listed already (net[] holds those subnets, the first
+   bcast_count of it: gcc -fanalyzer's "uninitialized" is a false alarm,
+   both start at nothing in scan_interfaces). */
 static void add_iface(PT_Context_Internal *ctx, const struct ifaddrs *ifa,
                       in_addr_t ip, in_addr_t *net, int primary)
 {
     struct sockaddr_in sin;
     in_addr_t mask;
+    size_t n;
     int i;
 
     if (ctx->own_count >= PT_MAX_IFACES) return;
-    memcpy(&sin, ifa->ifa_netmask, sizeof(sin));
+    n = PT_SA_LEN(ifa->ifa_netmask);
+    memset(&sin, 0, sizeof(sin));
+    memcpy(&sin, ifa->ifa_netmask, n < sizeof(sin) ? n : sizeof(sin));
     mask = sin.sin_addr.s_addr;
 
     ctx->own_ip[ctx->own_count] = (unsigned long)ip;
@@ -287,6 +312,10 @@ static void add_iface(PT_Context_Internal *ctx, const struct ifaddrs *ifa,
     ctx->own_count++;
 
     if (!(ifa->ifa_flags & IFF_BROADCAST)) return;
+    /* announcements leave from the first of these that is connected */
+    if (ctx->local_ip == 0 && (ifa->ifa_flags & IFF_RUNNING)) {
+        ctx->local_ip = (unsigned long)ip;
+    }
     for (i = 0; i < g_posix.bcast_count; i++) {
         if (net[i] == (ip & mask)) return;
     }
@@ -296,8 +325,9 @@ static void add_iface(PT_Context_Internal *ctx, const struct ifaddrs *ifa,
 }
 
 /* Record every address this host has and one broadcast address per subnet,
-   the default route's first.  Without a default route the first interface
-   supplies the local IP. */
+   the default route's first.  local_ip is the address peers can see: the
+   default route's only if it broadcasts (a VPN's does not), and 0, never
+   loopback, with no network. */
 static void scan_interfaces(PT_Context_Internal *ctx)
 {
     struct ifaddrs *list = NULL;
@@ -307,6 +337,7 @@ static void scan_interfaces(PT_Context_Internal *ctx)
     int pass;
 
     ctx->own_count = 0;
+    ctx->local_ip = 0;
     g_posix.bcast_count = 0;
     g_posix.bcast_primary = 0;
 
@@ -329,12 +360,9 @@ static void scan_interfaces(PT_Context_Internal *ctx)
     }
     if (list) freeifaddrs(list);
 
-    if (primary != 0) {
-        ctx->local_ip = primary;
-    } else if (ctx->own_count > 0) {
-        ctx->local_ip = ctx->own_ip[0];
-    } else {
-        ctx->local_ip = htonl(INADDR_LOOPBACK);
+    if (ctx->local_ip == 0) {
+        ctx->local_ip = primary != 0 || ctx->own_count == 0 ?
+                        primary : ctx->own_ip[0];
     }
 }
 
@@ -344,6 +372,10 @@ static void scan_interfaces(PT_Context_Internal *ctx)
 
 static PT_Status posix_init(PT_Context_Internal *ctx)
 {
+    if (g_posix.open) {
+        CLOG_ERR("%s", PT_RUNNING_TEXT);
+        return PT_ERR_INIT;
+    }
     memset(&g_posix, 0, sizeof(g_posix));
     g_posix.discovery_fd = -1;
     g_posix.tcp_listen_fd = -1;
@@ -351,21 +383,21 @@ static PT_Status posix_init(PT_Context_Internal *ctx)
     g_posix.listening = 0;
     {
         int i;
-        for (i = 0; i < PT_DEFAULT_MAX_PEERS; i++) g_posix.closing[i].fd = -1;
+        for (i = 0; i < PT_MAX_PEERS; i++) g_posix.closing[i].fd = -1;
     }
 
     /* Discovery UDP socket (port 7353) */
     g_posix.discovery_fd = create_udp_socket(PT_DISCOVERY_PORT, 1);
     if (g_posix.discovery_fd < 0) {
-        CLOG_ERR("Failed to create discovery socket");
+        log_port_failure("UDP", PT_DISCOVERY_PORT);
         return PT_ERR_INIT;
     }
 
     /* TCP listener socket (port 7354) */
     g_posix.tcp_listen_fd = create_tcp_listener(PT_TCP_PORT);
     if (g_posix.tcp_listen_fd < 0) {
-        CLOG_ERR("Failed to create TCP listener socket");
-        close(g_posix.discovery_fd);
+        log_port_failure("TCP", PT_TCP_PORT);
+        close_fd(&g_posix.discovery_fd);
         return PT_ERR_INIT;
     }
 
@@ -374,14 +406,13 @@ static PT_Status posix_init(PT_Context_Internal *ctx)
      * this socket for non-discovery ports (e.g. clog on port 7356). */
     g_posix.udp_msg_fd = create_udp_socket(PT_UDP_MSG_PORT, 1);
     if (g_posix.udp_msg_fd < 0) {
-        CLOG_ERR("Failed to create UDP message socket");
-        close(g_posix.discovery_fd);
-        close(g_posix.tcp_listen_fd);
+        log_port_failure("UDP", PT_UDP_MSG_PORT);
+        close_fd(&g_posix.discovery_fd);
+        close_fd(&g_posix.tcp_listen_fd);
         return PT_ERR_INIT;
     }
 
     scan_interfaces(ctx);
-    ctx->platform_state = &g_posix;
 
     {
         /* Assign s_addr rather than type-punning unsigned long* -> in_addr*
@@ -394,16 +425,15 @@ static PT_Status posix_init(PT_Context_Internal *ctx)
         (void)addr;     /* unused when CLOG_MIN_LEVEL strips the line */
     }
 
+    g_posix.open = 1;
+
     return PT_OK;
 }
 
 static void closing_abort(PosixClosing *c)
 {
-    if (c->fd >= 0) {
-        close(c->fd);
-        pt_parting_release(&c->out);
-    }
-    c->fd = -1;
+    if (c->fd >= 0) pt_parting_release(&c->out);
+    close_fd(&c->fd);
 }
 
 /* Send what the socket takes.  0 if the link is broken. */
@@ -418,6 +448,7 @@ static int closing_send(PosixClosing *c)
             return errno == EAGAIN || errno == EWOULDBLOCK ||
                    errno == ENOBUFS || errno == EINTR;
         }
+        if (sent == 0) return 1;    /* nothing taken: the next poll */
         pt_parting_took(&c->out, (size_t)sent);
     }
     if (!c->shut) {
@@ -449,7 +480,7 @@ static void service_closing(const PT_Context_Internal *ctx)
 {
     int i;
 
-    for (i = 0; i < ctx->max_peers && i < PT_DEFAULT_MAX_PEERS; i++) {
+    for (i = 0; i < ctx->max_peers && i < PT_MAX_PEERS; i++) {
         PosixClosing *c = &g_posix.closing[i];
         if (c->fd < 0) continue;
         if (pt_parting_over(&c->out, ctx) || !closing_send(c) ||
@@ -463,34 +494,21 @@ static void posix_shutdown(PT_Context_Internal *ctx)
 {
     int i;
 
-    for (i = 0; i < PT_DEFAULT_MAX_PEERS; i++) {
+    for (i = 0; i < PT_MAX_PEERS; i++) {
         closing_abort(&g_posix.closing[i]);
     }
 
     /* Close per-peer TCP connections */
     for (i = 0; i < ctx->max_peers; i++) {
-        if (ctx->peers[i].in_use &&
-            ctx->peers[i].platform_peer.tcp_fd >= 0) {
-            close(ctx->peers[i].platform_peer.tcp_fd);
-            ctx->peers[i].platform_peer.tcp_fd = -1;
+        if (ctx->peers[i].in_use) {
+            close_fd(&ctx->peers[i].platform_peer.tcp_fd);
         }
     }
 
-    if (g_posix.discovery_fd >= 0) {
-        close(g_posix.discovery_fd);
-        g_posix.discovery_fd = -1;
-    }
-    if (g_posix.tcp_listen_fd >= 0) {
-        close(g_posix.tcp_listen_fd);
-        g_posix.tcp_listen_fd = -1;
-    }
-    if (g_posix.udp_msg_fd >= 0) {
-        close(g_posix.udp_msg_fd);
-        g_posix.udp_msg_fd = -1;
-    }
-
-    ctx->platform_state = NULL;
-    (void)ctx;
+    close_fd(&g_posix.discovery_fd);
+    close_fd(&g_posix.tcp_listen_fd);
+    close_fd(&g_posix.udp_msg_fd);
+    g_posix.open = 0;
 }
 
 static int send_datagram(int fd, in_addr_t ip, unsigned short port,
@@ -506,6 +524,13 @@ static int send_datagram(int fd, in_addr_t ip, unsigned short port,
                   (struct sockaddr *)&addr, sizeof(addr)) >= 0;
 }
 
+/* What a refused datagram was: no room for it now, or no way out. */
+static PT_Status refused(void)
+{
+    return (errno == EAGAIN || errno == EWOULDBLOCK || errno == ENOBUFS) ?
+        PT_ERR_QUEUE_FULL : PT_ERR_SEND_FAILED;
+}
+
 /* 255.255.255.255 leaves by one interface (the default route's) and is
    accepted whatever mask the receiver has; every other subnet gets its own
    broadcast address.  Without a default route they all do. */
@@ -517,7 +542,10 @@ static PT_Status posix_udp_broadcast(PT_Context_Internal *ctx,
     int sent;
     int first;
 
-    if (port == PT_DISCOVERY_PORT) scan_interfaces(ctx);
+    if (port == PT_DISCOVERY_PORT) {
+        scan_interfaces(ctx);
+        if (ctx->local_ip == 0) return PT_ERR_SEND_FAILED;
+    }
 
     fd = (port == PT_DISCOVERY_PORT) ? g_posix.discovery_fd
                                      : g_posix.udp_msg_fd;
@@ -527,7 +555,7 @@ static PT_Status posix_udp_broadcast(PT_Context_Internal *ctx,
     for (i = first; i < g_posix.bcast_count; i++) {
         sent |= send_datagram(fd, g_posix.bcast[i], port, data, len);
     }
-    return sent ? PT_OK : PT_ERR_SEND_FAILED;
+    return sent ? PT_OK : refused();
 }
 
 static PT_Status posix_udp_send(PT_Context_Internal *ctx,
@@ -538,7 +566,7 @@ static PT_Status posix_udp_send(PT_Context_Internal *ctx,
     (void)ctx;
 
     return send_datagram(g_posix.udp_msg_fd, peer->ip_addr, port, data, len) ?
-        PT_OK : PT_ERR_SEND_FAILED;
+        PT_OK : refused();
 }
 
 static PT_Status posix_udp_listen(PT_Context_Internal *ctx,
@@ -556,14 +584,28 @@ static PT_Status posix_tcp_listen(PT_Context_Internal *ctx)
 
     if (g_posix.listening) return PT_OK;
 
+    /* kept until posix_shutdown closes it (no leak, as -fanalyzer has it) */
     if (listen(g_posix.tcp_listen_fd, 8) < 0) {
-        CLOG_ERR("listen() failed: %s", strerror(errno));
+        log_port_failure("TCP", PT_TCP_PORT);
         return PT_ERR_INIT;
     }
 
     g_posix.listening = 1;
     CLOG_INFO("Listening on TCP port %d", PT_TCP_PORT);
     return PT_OK;
+}
+
+static int dial_why(int err)
+{
+    switch (err) {
+    case ECONNREFUSED: return PT_WHY_REFUSED;
+    case ETIMEDOUT:    return PT_WHY_TIMEOUT;
+    case EHOSTUNREACH:
+    case EHOSTDOWN:
+    case ENETUNREACH:
+    case ENETDOWN:     return PT_WHY_UNREACHABLE;
+    default:           return PT_WHY_UNKNOWN;
+    }
 }
 
 static PT_Status posix_tcp_connect(PT_Context_Internal *ctx,
@@ -576,8 +618,8 @@ static PT_Status posix_tcp_connect(PT_Context_Internal *ctx,
     (void)ctx;
 
     fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) return PT_ERR_SEND_FAILED;
-    if (!fd_fits_select(fd)) return PT_ERR_SEND_FAILED;
+    if (fd < 0) return PT_ERR_DIAL_FAILED;
+    if (!fd_fits_select(fd)) return PT_ERR_DIAL_FAILED;
 
     make_nonblocking(fd);
     set_nosigpipe(fd);
@@ -591,8 +633,9 @@ static PT_Status posix_tcp_connect(PT_Context_Internal *ctx,
     if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
         /* interrupted, a non-blocking connect carries on by itself */
         if (errno != EINPROGRESS && errno != EINTR) {
+            peer->dial_why = dial_why(errno);
             close(fd);
-            return PT_ERR_SEND_FAILED;
+            return PT_ERR_DIAL_FAILED;
         }
     }
 
@@ -632,8 +675,8 @@ static void posix_tcp_disconnect(PT_Context_Internal *ctx,
     peer->platform_peer.tcp_fd = -1;
     /* A healthy link is closed in the background; a dial or a broken link
        is dropped. */
-    if (peer->state != PT_PEER_CONNECTED || peer->tx_failed ||
-        slot >= PT_DEFAULT_MAX_PEERS) {
+    if (!pt_close_parts(peer, peer->state == PT_PEER_CONNECTED) ||
+        slot >= PT_MAX_PEERS) {
         close(fd);
         return;
     }
@@ -642,7 +685,7 @@ static void posix_tcp_disconnect(PT_Context_Internal *ctx,
     closing_abort(&g_posix.closing[slot]);
     g_posix.closing[slot].fd = fd;
     g_posix.closing[slot].shut = 0;
-    pt_parting_begin(&g_posix.closing[slot].out, ctx, peer);
+    pt_parting_begin(&g_posix.closing[slot].out, peer);
 }
 
 /* True if any peer slot holds fd.  A re-entrant on_connected can release the
@@ -652,7 +695,7 @@ static int fd_held_by_peer(const PT_Context_Internal *ctx, int fd)
 {
     int i;
     /* or by the background close, if on_connected already disconnected */
-    for (i = 0; i < PT_DEFAULT_MAX_PEERS; i++) {
+    for (i = 0; i < PT_MAX_PEERS; i++) {
         if (g_posix.closing[i].fd == fd) return 1;
     }
     for (i = 0; i < ctx->max_peers; i++) {
@@ -695,26 +738,48 @@ static int watch_sockets(const PT_Context_Internal *ctx)
     return maxfd;
 }
 
-/* Discovery datagrams, a bounded number per poll. */
-static void drain_discovery(PT_Context_Internal *ctx)
+/* The datagrams waiting on one socket, a bounded number per poll. */
+static void drain_datagrams(PT_Context_Internal *ctx, int fd,
+                            void (*take)(PT_Context_Internal *, const void *,
+                                         size_t, unsigned long))
 {
     int i;
 
-    if (g_posix.discovery_fd < 0 ||
-        !FD_ISSET(g_posix.discovery_fd, &g_posix.ev_readfds)) return;
+    if (fd < 0 || !FD_ISSET(fd, &g_posix.ev_readfds)) return;
 
     for (i = 0; i < UDP_DRAIN_MAX; i++) {
-        unsigned char buf[PT_DISCOVERY_MAX + 16];
+        unsigned char buf[2048];
         struct sockaddr_in from;
         socklen_t fromlen = sizeof(from);
         ssize_t n;
 
-        n = recvfrom(g_posix.discovery_fd, buf, sizeof(buf), 0,
+        n = recvfrom(fd, buf, sizeof(buf), 0,
                      (struct sockaddr *)&from, &fromlen);
-        if (n <= 0) break;
-        pt_discovery_receive(ctx, buf, (size_t)n,
-                             from.sin_addr.s_addr);
+        if (n < 0) break;       /* 0 is an empty datagram */
+        take(ctx, buf, (size_t)n, from.sin_addr.s_addr);
     }
+}
+
+/* For programs that hold several contexts on one port (peertalk-hub, which
+   includes this file): accept the connection yourself, find the context that
+   has its caller, and give it here.  ctx is NULL if none has.  A connection
+   that no peer takes is closed; do not use newfd after the call. */
+static void adopt_inbound(PT_Context_Internal *ctx, int newfd, in_addr_t ip)
+{
+    PT_PlatformPeer ppeer;
+    int opt = 1;
+
+    if (!fd_fits_select(newfd)) return;     /* it closed it */
+    make_nonblocking(newfd);
+    set_nosigpipe(newfd);
+    setsockopt(newfd, IPPROTO_TCP, TCP_NODELAY, &opt, sizeof(opt));
+
+    memset(&ppeer, 0, sizeof(ppeer));
+    ppeer.tcp_fd = newfd;
+    if (ctx) pt_handle_incoming_connection(ctx, ip, &ppeer);
+
+    /* A caller no peer took is hung up on, or its fd would leak. */
+    if (!ctx || !fd_held_by_peer(ctx, newfd)) close(newfd);
 }
 
 /* One inbound TCP connection. */
@@ -723,57 +788,13 @@ static void accept_inbound(PT_Context_Internal *ctx)
     struct sockaddr_in from;
     socklen_t fromlen = sizeof(from);
     int newfd;
-    int opt = 1;
 
     if (!g_posix.listening || g_posix.tcp_listen_fd < 0 ||
         !FD_ISSET(g_posix.tcp_listen_fd, &g_posix.ev_readfds)) return;
 
     newfd = accept(g_posix.tcp_listen_fd,
                    (struct sockaddr *)&from, &fromlen);
-    if (newfd >= 0 && !fd_fits_select(newfd)) newfd = -1;
-    if (newfd >= 0) {
-        PT_PlatformPeer ppeer;
-        const PT_Peer_Internal *accepted;
-
-        make_nonblocking(newfd);
-        set_nosigpipe(newfd);
-        setsockopt(newfd, IPPROTO_TCP, TCP_NODELAY, &opt, sizeof(opt));
-
-        memset(&ppeer, 0, sizeof(ppeer));
-        ppeer.tcp_fd = newfd;
-
-        accepted = pt_handle_incoming_connection(
-            ctx, from.sin_addr.s_addr, &ppeer);
-
-        /* Verify the fd was adopted by a peer; if not, close it
-           to avoid fd leak when connection is rejected (T069). */
-        if ((!accepted || accepted->platform_peer.tcp_fd != newfd) &&
-            !fd_held_by_peer(ctx, newfd)) {
-            close(newfd);
-        }
-    }
-}
-
-/* UDP message datagrams, a bounded number per poll. */
-static void drain_messages(PT_Context_Internal *ctx)
-{
-    int i;
-
-    if (g_posix.udp_msg_fd < 0 ||
-        !FD_ISSET(g_posix.udp_msg_fd, &g_posix.ev_readfds)) return;
-
-    for (i = 0; i < UDP_DRAIN_MAX; i++) {
-        unsigned char buf[2048];
-        struct sockaddr_in from;
-        socklen_t fromlen = sizeof(from);
-        ssize_t n;
-
-        n = recvfrom(g_posix.udp_msg_fd, buf, sizeof(buf), 0,
-                     (struct sockaddr *)&from, &fromlen);
-        if (n <= 0) break;
-        pt_messaging_process_udp_data(ctx, buf, (size_t)n,
-                                      from.sin_addr.s_addr);
-    }
+    if (newfd >= 0) adopt_inbound(ctx, newfd, from.sin_addr.s_addr);
 }
 
 /* Build fd sets, run one non-blocking select(), and handle everything
@@ -803,9 +824,29 @@ static void posix_select_round(PT_Context_Internal *ctx)
         return;
     }
 
-    drain_discovery(ctx);
+    drain_datagrams(ctx, g_posix.discovery_fd, pt_discovery_receive);
     accept_inbound(ctx);
-    drain_messages(ctx);
+    drain_datagrams(ctx, g_posix.udp_msg_fd, pt_messaging_process_udp_data);
+}
+
+static long posix_tcp_read(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
+{
+    int fd = peer->platform_peer.tcp_fd;
+    size_t space = peer->tcp_recv_size - peer->tcp_recv_len;
+    ssize_t n;
+
+    (void)ctx;
+    if (fd < 0 || space == 0) return 0;
+    n = recv(fd, (char *)peer->tcp_recv_buf + peer->tcp_recv_len, space, 0);
+    if (n > 0) {
+        peer->tcp_recv_len += (size_t)n;
+        return (long)n;
+    }
+    /* nothing yet, a spurious readiness or a signal: try again later */
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+        return 0;
+    }
+    return -1;
 }
 
 /* Event iterator: on the first call of a round, run the select() and
@@ -833,6 +874,7 @@ static int posix_next_event(PT_Context_Internal *ctx, PT_Event *out)
             int err = 0;
             socklen_t errlen = sizeof(err);
             getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &errlen);
+            ctx->peers[i].dial_why = dial_why(err);
 
             g_posix.ev_cursor = i + 1;
             out->type = PT_EVT_CONNECTED;
@@ -841,35 +883,15 @@ static int posix_next_event(PT_Context_Internal *ctx, PT_Event *out)
             return 1;
         }
 
-        /* Readable data on a connected peer? */
+        /* Readable data, or the end of the link, on a connected peer? */
         if (ctx->peers[i].state == PT_PEER_CONNECTED &&
             FD_ISSET(fd, &g_posix.ev_readfds)) {
-            size_t space = ctx->peers[i].tcp_recv_size -
-                           ctx->peers[i].tcp_recv_len;
-            if (space > 0) {
-                ssize_t n = recv(fd,
-                         (char *)ctx->peers[i].tcp_recv_buf +
-                             ctx->peers[i].tcp_recv_len,
-                         space, 0);
-                if (n > 0) {
-                    ctx->peers[i].tcp_recv_len += (size_t)n;
-                    g_posix.ev_cursor = i + 1;
-                    out->type = PT_EVT_DATA;
-                    out->peer = &ctx->peers[i];
-                    return 1;
-                } else if (n == 0) {
-                    g_posix.ev_cursor = i + 1;
-                    out->type = PT_EVT_CLOSED;
-                    out->peer = &ctx->peers[i];
-                    return 1;
-                } else if (errno != EAGAIN && errno != EWOULDBLOCK &&
-                           errno != EINTR) {
-                    g_posix.ev_cursor = i + 1;
-                    out->type = PT_EVT_CLOSED;
-                    out->peer = &ctx->peers[i];
-                    return 1;
-                }
-                /* spurious readiness or a signal: try next round */
+            long n = posix_tcp_read(ctx, &ctx->peers[i]);
+            if (n != 0) {
+                g_posix.ev_cursor = i + 1;
+                out->type = n > 0 ? PT_EVT_DATA : PT_EVT_CLOSED;
+                out->peer = &ctx->peers[i];
+                return 1;
             }
         }
     }
@@ -895,6 +917,7 @@ static PT_PlatformOps posix_ops = {
     posix_tcp_connect,
     posix_tcp_send,
     posix_tcp_disconnect,
+    posix_tcp_read,
     NULL,   /* cleanup_streams: POSIX sockets don't need explicit cleanup */
     posix_next_event
 };
@@ -905,3 +928,13 @@ PT_PlatformOps *posix_get_ops(void)
 }
 
 #endif /* PT_PLATFORM_POSIX */
+
+/* ---- for a hub (pt_other_app.h) ---- */
+
+void PT_OnOtherApp(PT_Context *ctx, PT_OtherAppCallback cb, void *user_data)
+{
+    PT_Context_Internal *in = (PT_Context_Internal *)ctx;
+    if (!in) return;
+    in->callbacks.on_other_app = cb;
+    in->callbacks.on_other_app_data = user_data;
+}

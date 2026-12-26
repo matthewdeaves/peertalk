@@ -6,7 +6,8 @@
  * Both sides auto-connect on discovery. After connecting, wait 5s,
  * disconnect. After first disconnect, reconnect. After 2nd disconnect, done.
  *
- * PASS criteria: connect_count >= 2 AND disconnect_count >= 2
+ * PASS criteria: connect_count >= 2, disconnect_count >= 2, then the other
+ * peer reported lost, and no failed check.
  */
 
 #include "test_common.h"
@@ -39,16 +40,16 @@ static int has_dot(const char *s)
 
 static void on_discovered(PT_Peer *peer, void *data)
 {
-    const char *addr = PT_PeerAddress(peer);
+    const char *addr = PT_GetPeerAddress(peer);
     (void)data;
-    TEST_LOG("[DISCOVERED] %s@%s", PT_PeerName(peer), addr);
+    TEST_LOG("[DISCOVERED] %s@%s", PT_GetPeerName(peer), addr);
 
     if (!addr[0] || !has_dot(addr)) {
-        TEST_LOG("*** FAIL: PT_PeerAddress empty or invalid for discovered peer ***");
+        TEST_FAIL("PT_GetPeerAddress empty or invalid for discovered peer");
     }
 
     if (test_should_connect(peer)) {
-        TEST_LOG("  -> Connecting to %s...", PT_PeerName(peer));
+        TEST_LOG("  -> Connecting to %s...", PT_GetPeerName(peer));
         PT_Connect(g_ctx, peer);
     }
 }
@@ -57,23 +58,23 @@ static void on_peer_lost(PT_Peer *peer, void *data)
 {
     (void)data;
     g_peers_lost++;
-    TEST_LOG("[PEER LOST] %s (count=%d)", PT_PeerName(peer), g_peers_lost);
+    TEST_LOG("[PEER LOST] %s (count=%d)", PT_GetPeerName(peer), g_peers_lost);
 }
 
 static void on_connected(PT_Peer *peer, void *data)
 {
-    const char *addr = PT_PeerAddress(peer);
+    const char *addr = PT_GetPeerAddress(peer);
     (void)data;
     g_connect_count++;
     g_connect_time = test_time_sec();
     test_mark_connected();
 
     TEST_LOG("[CONNECTED] %s@%s (#%d, state: %s)",
-             PT_PeerName(peer), addr, g_connect_count,
+             PT_GetPeerName(peer), addr, g_connect_count,
              test_state_str(PT_GetPeerState(peer)));
 
     if (!addr[0] || !has_dot(addr)) {
-        TEST_LOG("*** FAIL: PT_PeerAddress empty or invalid for connected peer ***");
+        TEST_FAIL("PT_GetPeerAddress empty or invalid for connected peer");
     }
 }
 
@@ -84,7 +85,7 @@ static void on_disconnected(PT_Peer *peer,
     (void)data;
     g_disconnect_count++;
     TEST_LOG("[DISCONNECTED] %s (reason: %s, #%d)",
-             PT_PeerName(peer), test_reason_str(reason),
+             PT_GetPeerName(peer), test_reason_str(reason),
              g_disconnect_count);
 
     /* After 2 disconnects, wait for peer-lost */
@@ -99,11 +100,9 @@ static void on_disconnected(PT_Peer *peer,
     }
 }
 
-static void on_error(PT_Peer *peer, PT_Status error, const char *desc,
-                     void *data)
+static int lifecycle_done(void)
 {
-    (void)peer; (void)data;
-    TEST_WARN("[ERROR] %d: %s", (int)error, desc ? desc : "");
+    return g_connect_count >= 2 && g_disconnect_count >= 2 && g_peers_lost > 0;
 }
 
 int main(int argc, char **argv)
@@ -112,47 +111,17 @@ int main(int argc, char **argv)
     unsigned long poll_count = 0;
     int passed;
 
-    test_install_signal_handler();
-    test_init_toolbox();
-    test_init_logging("test_lifecycle");
-
-    TEST_LOG("=== test_lifecycle ===");
-    TEST_LOG("Name: %s", name);
-
-    if (PT_Init(&g_ctx, name) != PT_OK) {
-        TEST_WARN("PT_Init FAILED");
-        TEST_LOG("*** FAIL: PT_Init failed ***");
-        test_shutdown_logging();
-        return 1;
-    }
-    TEST_LOG("PT_Init OK");
-    test_remote_log_enable(g_ctx);
+    if (!test_start(&g_ctx, name, "test_lifecycle")) return 1;
 
     PT_OnPeerDiscovered(g_ctx, on_discovered, NULL);
     PT_OnPeerLost(g_ctx, on_peer_lost, NULL);
     PT_OnConnected(g_ctx, on_connected, NULL);
     PT_OnDisconnected(g_ctx, on_disconnected, NULL);
-    PT_OnError(g_ctx, on_error, NULL);
 
-    if (PT_StartDiscovery(g_ctx) != PT_OK) {
-        TEST_WARN("PT_StartDiscovery FAILED");
-        TEST_LOG("*** FAIL: Discovery failed ***");
-        PT_Shutdown(g_ctx);
-        test_shutdown_logging();
-        return 1;
-    }
-    TEST_LOG("Discovery started, waiting...");
+    if (!test_discover(g_ctx)) return 1;
     test_mark_start();
 
-    while (g_running) {
-        PT_Poll(g_ctx);
-        poll_count++;
-
-        if (test_solo_timeout()) {
-            TEST_LOG("Solo timeout (%ds). Exiting.",
-                     TEST_SOLO_TIMEOUT_SEC);
-            break;
-        }
+    while (g_running && test_poll(g_ctx, &poll_count)) {
 
         /* Disconnect after 5 seconds connected */
         if (g_connect_count > 0 &&
@@ -204,15 +173,15 @@ int main(int argc, char **argv)
     TEST_LOG("Connects: %d, Disconnects: %d",
              g_connect_count, g_disconnect_count);
 
-    passed = (g_connect_count >= 2) && (g_disconnect_count >= 2);
+    passed = test_verdict(lifecycle_done());
 
     if (passed) {
         TEST_LOG("*** PASS ***");
     } else if (!g_ever_connected) {
         TEST_LOG("*** FAIL: no peer connected ***");
     } else {
-        TEST_LOG("*** FAIL: conn=%d disc=%d ***",
-                 g_connect_count, g_disconnect_count);
+        TEST_LOG("*** FAIL: conn=%d disc=%d lost=%d failed=%d ***",
+                 g_connect_count, g_disconnect_count, g_peers_lost, g_test_failures);
     }
 
     PT_Shutdown(g_ctx);
