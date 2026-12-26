@@ -457,6 +457,13 @@ static void consume_frames(PT_Peer_Internal *peer, size_t at)
     memmove(peer->tcp_recv_buf, peer->tcp_recv_buf + at, peer->tcp_recv_len);
 }
 
+static void refuse_oversize(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
+{
+    CLOG_WARN("Oversize frame from %s", pt_who(peer));
+    pt_fire_error(ctx, peer, PT_ERR_NO_ROOM, "Incoming frame too large");
+    pt_handle_peer_disconnect(ctx, peer, PT_DISCONNECT_ERROR);
+}
+
 /* One ordinary frame (4-byte header). */
 static int process_frame(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
                          const unsigned char *frame, size_t have,
@@ -523,8 +530,12 @@ void pt_messaging_process_tcp_data(PT_Context_Internal *ctx,
 
         /* the first frame of a link whose far end has no name yet: his
            hello has it, and then the application is told of him */
-        if (!peer->linked && payload_len <= PT_MAX_MESSAGE_SIZE &&
-            have >= PT_TCP_HEADER_SIZE + payload_len) {
+        if (!peer->linked && have >= PT_TCP_HEADER_SIZE + payload_len) {
+            /* one too large was never a link to tell of */
+            if (payload_len > PT_MAX_MESSAGE_SIZE) {
+                refuse_oversize(ctx, peer);
+                return;
+            }
             /* his hello: a keep-alive the size of a name, with a NUL at
                the end.  2.0's idle one is 6 bytes and 1.x's is empty. */
             if (frame[2] == PT_MSG_TYPE_KEEPALIVE &&
@@ -550,10 +561,7 @@ void pt_messaging_process_tcp_data(PT_Context_Internal *ctx,
         if (next == PT_FRAME_OVERSIZE) {
             /* no sender of ours does this, and on a small buffer the
                stream would stall here for ever */
-            CLOG_WARN("Oversize frame from %s", pt_who(peer));
-            pt_fire_error(ctx, peer, PT_ERR_NO_ROOM,
-                          "Incoming frame too large");
-            pt_handle_peer_disconnect(ctx, peer, PT_DISCONNECT_ERROR);
+            refuse_oversize(ctx, peer);
             return;
         }
 
