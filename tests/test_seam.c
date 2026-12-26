@@ -1734,6 +1734,31 @@ static void test_chunk_total_one(void)
 }
 
 /* A stranger whose first frame is no frame of ours was never connected. */
+static void test_stranger_largest_first_frame(void)
+{
+    static const unsigned char HDR[PT_TCP_HEADER_SIZE] = {
+        PT_MAX_MESSAGE_SIZE >> 8, PT_MAX_MESSAGE_SIZE & 0xFF, MSG_TYPE, 0 };
+    static const unsigned char body[PT_MAX_MESSAGE_SIZE];
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_PlatformPeer incoming;
+    PT_Peer_Internal *p;
+    printf("[stranger_largest_first_frame]\n");
+
+    reset_all_peers();
+    memset(&incoming, 0, sizeof(incoming));
+    p = incoming_from(0x0A000063UL, &incoming);
+    stage_bytes(p, HDR, sizeof(HDR));
+    stage_bytes(p, body, sizeof(body));
+    reset_recorders();
+
+    pt_messaging_process_tcp_data(g_ctx, p);
+
+    CHECK(g_connected == 1 && g_messages == 1 && g_errors == 0 &&
+          p->state == PT_PEER_CONNECTED, "the largest message is taken");
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
 static void test_stranger_oversize_first_frame(void)
 {
     static const unsigned char HDR[PT_TCP_HEADER_SIZE] = {
@@ -1938,6 +1963,16 @@ static void test_broadcast_results(void)
     p->txq_len = p->txq_size;       /* and the first one full */
     CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2) == PT_ERR_QUEUE_FULL &&
           q->txq_len == 0, "the first counts too");
+    /* "hi" takes a header and itself in a queue, and behind it must stay
+       room for a goodbye: a byte less, and nobody is given it */
+    p->txq_len = 0;
+    q->txq_len = q->txq_size - (2 * PT_TCP_HEADER_SIZE + 2 - 1);
+    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2) == PT_ERR_QUEUE_FULL &&
+          p->txq_len == 0, "one a byte short: nobody is given it");
+    q->txq_len--;
+    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2) == PT_OK &&
+          p->txq_len == PT_TCP_HEADER_SIZE + 2, "with that byte, both are");
+    q->txq_len = 0;
     g_tcp_window = -1;
     p->txq_len = 0;
 
@@ -7971,6 +8006,7 @@ static void (*const g_tests[])(void) = {
     test_chunk_total_one,
     test_chunk_oversize_rejected,
     test_stranger_oversize_first_frame,
+    test_stranger_largest_first_frame,
     test_message_size_limit,
     test_full_message_round_trip,
     test_incoming_size_limit,

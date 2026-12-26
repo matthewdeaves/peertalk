@@ -274,7 +274,7 @@ static int all_have_room(PT_Context_Internal *ctx, size_t len)
 {
     int i;
 
-    for (i = 0; i < ctx->peer_top; i++) {
+    for (i = 0; i < ctx->peer_top; i++) {   /* mull-ignore: cxx_lt_to_le, a slot more is not in use */
         PT_Peer_Internal *p = &ctx->peers[i];
 
         if (p->in_use && PT_LINK_UP(p) && !p->tx_failed &&
@@ -307,7 +307,7 @@ PT_Status PT_Broadcast(PT_Context *pub_ctx, unsigned char type,
     /* all or nobody: to try again must not give anyone the message twice */
     if (reliable && !all_have_room(ctx, len)) return PT_ERR_QUEUE_FULL;
 
-    for (i = 0; i < ctx->peer_top; i++) {
+    for (i = 0; i < ctx->peer_top; i++) {   /* mull-ignore: cxx_lt_to_le, a slot more is not in use */
         if (ctx->peers[i].in_use && PT_LINK_UP(&ctx->peers[i])) {
             PT_Status st = PT_Send(pub_ctx,
                                    (PT_Peer *)&ctx->peers[i],

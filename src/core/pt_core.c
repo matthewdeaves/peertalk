@@ -1433,7 +1433,7 @@ int PT_GetPeerRank(const PT_Context *pub_ctx, const PT_Peer *pub_peer)
     /* Count connected peers + self with IP below target */
     if (pt_ip_cmp(self_ip, target_ip) < 0) rank++;
 
-    for (i = 0; i < ctx->peer_top; i++) {
+    for (i = 0; i < ctx->peer_top; i++) {   /* mull-ignore: cxx_lt_to_le, a slot more is not in use */
         if (!ctx->peers[i].in_use) continue;
         if (!PT_LINK_UP(&ctx->peers[i])) continue;
         if (pt_ip_cmp(ctx->peers[i].ip_addr, target_ip) < 0) rank++;
