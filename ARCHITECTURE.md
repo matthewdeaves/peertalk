@@ -407,7 +407,18 @@ If an application needs to reject a peer that claims another peer's identity, th
 ## Asked for, not in 2.0.0
 
 Bytes of the application's own in the announcement, so that a program can show
-what a machine offers before connecting to it (`PT_SetNotice`).
+what a machine offers before connecting to it (`PT_SetNotice`): it took about
+650 bytes of 68000 code, and the code budget does not have them. It can come
+later without a new wire version, because a receiver reads an announcement as
+far as the name and ignores what follows.
+
+Small messages put into one datagram: PeerTalk would have to hold every message
+back until the next `PT_Poll`, and a program can put them into one message
+itself. One broadcast datagram for `PT_Broadcast`: it reaches machines that are
+not linked, and each pays to throw it away. Only the newest of a type: PeerTalk
+would need room for one of each type from each peer, and a number in the
+message does it for the program. A lasting name of a machine, or a word that it
+will be busy: a program can send either as a message once linked.
 
 Auto-mesh for one peer (`PT_WantPeer`) and the round trip time to a peer
 (`PT_PeerDelay`): no program calls either yet. The keep-alive keeps six zero

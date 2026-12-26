@@ -2170,6 +2170,25 @@ static void test_discovery_announce(void)
 
 /* Every malformed / non-matching packet must be dropped with no slot
    allocated and no callback -- these guard the validation ladder. */
+/* what a later release may add is not a reason to drop an announcement */
+static void test_discovery_more_after_name(void)
+{
+    unsigned char pkt[PT_DISCOVERY_MAX];
+    size_t len;
+    printf("[discovery_more_after_name]\n");
+
+    reset_all_peers();
+    g_ctx->local_ip = 0x0A000001UL;
+    len = build_discovery(pkt, PT_WIRE_VERSION,
+                          PT_DISCOVERY_FLAG_ANNOUNCE, "Bob");
+    memcpy(pkt + len, "more", 4);
+    reset_recorders();
+    heard(pkt, len + 4, 0x0A000009UL);
+    CHECK(g_discovered == 1 && g_ctx->peer_count == 1 &&
+          strcmp(g_ctx->peers[0].name, "Bob") == 0,
+          "bytes after the name are ignored");
+}
+
 static void test_discovery_rejects(void)
 {
     unsigned char pkt[PT_DISCOVERY_MAX];
@@ -7869,6 +7888,7 @@ static void (*const g_tests[])(void) = {
     /* Discovery v2 parse */
     test_discovery_announce,
     test_discovery_rejects,
+    test_discovery_more_after_name,
     test_discovery_version_warning,
     test_discovery_own_address,
     test_discovery_leave,
