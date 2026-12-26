@@ -457,7 +457,6 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
     peer->last_tcp_activity = ctx->current_time;
     peer->last_tcp_send = ctx->current_time;
     peer->mesh_wait = 0;
-    peer->connect_start = 0;
     peer->held = 0;
 
     CLOG_INFO("Incoming TCP connection from %s accepted", pt_who(peer));
@@ -476,7 +475,6 @@ void pt_handle_peer_disconnect(PT_Context_Internal *ctx,
 
     peer->state = PT_PEER_DISCONNECTED;
     pt_peer_reset_rx(peer);
-    peer->connect_start = 0;
     /* discovery may have been stopped for a while: give the peer the full
        time to be redialled before it counts as lost */
     peer->last_seen = ctx->current_time;
@@ -504,7 +502,6 @@ static void pt_release_transport(PT_Context_Internal *ctx,
     } else if (peer->connect_start > 0) {
         pt_abort_dial(ctx, peer);
     }
-    peer->dial_held = 0;
 }
 
 /* Fire on_peer_lost and free the slot.  A callback (on_disconnected during
