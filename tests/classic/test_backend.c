@@ -1298,6 +1298,29 @@ static int held_dial(void)
     return c;
 }
 
+/* A peer that leaves takes what was queued with it: the next one in its slot
+   is dialled at once. */
+static void t_leave_frees_slot(void)
+{
+    static const unsigned char leave[] = {'P','T','L','K',2,1,'h','i',0};
+    static unsigned char msg[3000];
+    int c;
+
+    fake_free_mem = 1500000L;
+    start();
+    c = accept_one(PEER_IP);
+    fill(msg, sizeof(msg), 5);
+    fake_set_window(c, 0);
+    PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg));
+    fake_udp(7353, leave, sizeof(leave), PEER_IP);
+    poll_n(2);
+    disc_pkt(OTHER_IP);
+    poll_n(2);
+    CHECK(PT_Connect(ctx, PT_GetPeer(ctx, 0)) == PT_OK, "dial accepted");
+    poll_n(3);
+    CHECK(fake_dialed(OTHER_IP) >= 0, "and under way at once");
+}
+
 /* The peer gets in first: that link serves, and nothing is dialled. */
 static void t_held_dial_incoming(void)
 {
@@ -3360,6 +3383,7 @@ static const Test tests[] = {
     {"leave_then_end", t_leave_then_end},
     {"leave_mid_round", t_leave_mid_round},
     {"cancel_redial", t_cancel_redial},
+    {"leave_frees_slot", t_leave_frees_slot},
     {"held_dial_incoming", t_held_dial_incoming},
     {"held_dial_no_drain", t_held_dial_no_drain},
     {"held_dial_cancelled", t_held_dial_cancelled},

@@ -247,7 +247,11 @@ static void drop_departed(PT_Context_Internal *ctx, unsigned long source_ip)
        connections, so this is heard first.  Removing the peer then
        releases any transport it still has.  Attribution is by
        source IP, as for every UDP packet (ARCHITECTURE.md, trust
-       boundary). */
+       boundary).
+
+       It reads nothing more: abort, so that no close of it is left reading
+       the queue of whoever takes its slot. */
+    if (peer->state == PT_PEER_CONNECTED) peer->tx_failed = 1;
     pt_handle_peer_disconnect(ctx, peer, PT_QUIT);
     pt_remove_peer(ctx, peer);
 }
