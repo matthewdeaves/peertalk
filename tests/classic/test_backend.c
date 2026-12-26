@@ -2189,6 +2189,17 @@ static int log_lines_with(const char *word)
     return n;
 }
 
+/* A Mac with next to nothing free still asks for two links. */
+static void t_memory_floor(void)
+{
+    fake_free_mem = 40000L;
+    keep_log_at(CLOG_LVL_INFO);
+    setup();
+    CHECK(log_lines_with("Mac sizing: 2 links") == 1, "two links");
+    PT_Shutdown(ctx);
+    clog_shutdown();
+}
+
 #ifdef PT_PLATFORM_OT
 /* The log wired to the debug broadcast, as games do it. */
 static void debug_line(const char *msg, int len, void *u)
@@ -3412,6 +3423,7 @@ static const Test tests[] = {
     {"shutdown_begins_no_close", t_shutdown_begins_no_close},
     {"memory", t_memory},
     {"memory_huge", t_memory_huge},
+    {"memory_floor", t_memory_floor},
     {"send_on_accept", t_send_on_accept},
     {"send_on_redial", t_send_on_redial},
 #ifndef PT_PLATFORM_OT

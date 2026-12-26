@@ -2223,6 +2223,21 @@ static void test_discovery_rejects(void)
     CHECK(g_discovered == 0 && g_ctx->peer_count == 0,
           "unterminated name dropped");
 
+    /* Cut to less than any announcement holds, with a whole one behind it:
+       nothing past the length may be read */
+    memcpy(pkt, "PTLK", 4);
+    pkt[4] = PT_WIRE_VERSION;
+    memset(pkt + 5, 0, sizeof(pkt) - 5);
+    pkt[PT_DISCOVERY_HEADER + 1] = 'x';          /* identity "x" */
+    memcpy(pkt + PT_DISCOVERY_HEADER + 3, "Bob", 3);
+    strcpy(g_ctx->app_id, "x");
+    reset_recorders();
+    heard(pkt, PT_DISCOVERY_HEADER, 0x0A000009UL);
+    heard(pkt, PT_DISCOVERY_HEADER + 1, 0x0A000009UL);
+    CHECK(g_discovered == 0 && g_ctx->peer_count == 0,
+          "nothing read past a short packet");
+    g_ctx->app_id[0] = '\0';
+
     /* each in a buffer of exactly its size, for the sanitiser */
     {
         static const unsigned char NO_NAME[6] =
@@ -3065,6 +3080,13 @@ static void test_peer_timeouts(void)
     pt_check_peer_timeouts(g_ctx);
     CHECK(g_disconnected == 1, "inactivity: on_disconnected fired");
     CHECK(g_last_reason == PT_TIMEOUT, "inactivity: reason is TIMEOUT");
+
+    /* dialled again later: what was last heard of him is new with the link */
+    g_ctx->current_time = 1000 + 3 * PT_TCP_TIMEOUT;
+    pt_complete_connect(g_ctx, p, 1);
+    pt_check_peer_timeouts(g_ctx);
+    CHECK(p->state == PT_PEER_CONNECTED && g_disconnected == 1,
+          "redialled: the old silence does not count against the new link");
 
     g_ctx->platform_ops = saved;
     reset_all_peers();
@@ -5941,6 +5963,7 @@ static void test_reused_slot_starts_clean(void)
     p->last_tcp_send = p->connect_start = p->mesh_wait = 3;
     p->dial_held = p->inbound = p->linked = p->auto_dial = p->held = 1;
     p->dial_why = PT_WHY_REFUSED;
+    p->backoff = PT_BACKOFF_MAX;
     p->dial_warned = p->reassembly_type = 1;
     p->tcp_recv_len = p->reassembly_total = p->reassembly_received = 4;
     p->txq_head = p->txq_len = 5;
@@ -5959,6 +5982,7 @@ static void test_reused_slot_starts_clean(void)
           "no times");
     CHECK((q->dial_held | q->inbound | q->linked | q->auto_dial |
            q->held | q->dial_why | q->dial_warned) == 0, "no marks");
+    CHECK(q->backoff == 0, "no wait before the first dial");
     CHECK((q->tcp_recv_len | q->reassembly_total | q->reassembly_received |
            q->txq_head | q->txq_len) == 0 &&
           (q->reassembly_type | q->tx_failed | q->v2) == 0, "no bytes");

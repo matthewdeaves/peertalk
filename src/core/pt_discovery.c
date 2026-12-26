@@ -151,6 +151,10 @@ static int parse_discovery(const unsigned char *pkt, size_t len,
 {
     size_t at = PT_DISCOVERY_HEADER;
 
+    /* a packet that is refused leaves nothing behind to be read */
+    *app = NULL;
+    *name = NULL;
+
     /* Validate minimum size: header + at least 1 byte name + null */
     if (len < PT_DISCOVERY_HEADER + 2) return 0;
 
