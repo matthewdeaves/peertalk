@@ -175,7 +175,7 @@ graph LR
     style udp fill:#438dd5,stroke:#2e6295,color:#fff
 ```
 
-The fourth byte of the discovery header after the magic is a flag: announce, leave, or full. **Full** is an ordinary announcement, broadcast as a call is refused for want of a link, just before the close; a dial that fails after it reads `PT_ERR_NO_ROOM`. 1.x takes it for one more announcement. It is one datagram: lost or late, the dial reads `PT_ERR_SEND_FAILED`.
+The fourth byte of the discovery header after the magic is a flag: announce, leave, or full. **Full** is an ordinary announcement, broadcast as a call is refused for want of a link, just before the close; a dial that fails after it reads `PT_ERR_NO_ROOM`. 1.x takes it for one more announcement. It is one datagram: lost or late, the dial fails like any other (`PT_ERR_DIAL_FAILED`).
 
 ## Discovery and Connection Sequence
 

@@ -166,8 +166,12 @@ void      PT_Shutdown(PT_Context *ctx);
    subnet, and accepts their connections. A peer that is not connected is
    lost after 15 s without an announcement, or at once when it shuts down.
    PT_StopDiscovery only stops announcing: it still listens, and others will
-   drop this machine after 15 s unless connected to it. Nothing is reported,
-   and no connection accepted, before PT_StartDiscovery.
+   drop this machine after 15 s unless connected to it. It also ends the
+   healing of the mesh: once both ends have stopped, a link cut for more
+   than 15 s does not come back until one of them starts again. So do not
+   call it to "close the lobby" while a game runs; PT_Shutdown needs no call
+   to it first. Nothing is reported, and no connection accepted, before
+   PT_StartDiscovery.
 
    PT_OK means the ports are open and announcing has begun. It does not mean
    the network is up: an announcement that cannot be sent is logged (at most
@@ -270,6 +274,10 @@ int       PT_ShouldInitiate(const PT_Context *ctx, const PT_Peer *peer);
 
    This is the topology layer any full-mesh LAN app needs (the app decides
    WHEN to play and WHO is who; PeerTalk decides who is connected to whom).
+   It dials the peers discovery knows: after PT_StopDiscovery on both ends
+   there are none within 15 s, and a lost link stays lost until
+   PT_StartDiscovery is called again.
+
    It is opt-in and composes with the primitives: an app wanting a different
    topology (e.g. a star/host model) simply leaves it off and calls PT_Connect
    itself. Enable once after PT_Init; PT_StartDiscovery still gates which peers

@@ -92,8 +92,7 @@ endif()
 # Static library
 add_library(peertalk STATIC ${CORE_SOURCES} ${PLATFORM_SOURCES})
 # A classic Mac links 8 peers. A program that wants the memory of the eighth
-# back (17 to 97 KB, by network and free memory: ARCHITECTURE.md) may build
-# with fewer.
+# back may build with fewer (docs/details.md says what 8 links take).
 if(DEFINED PT_MAC_MAX_PEERS)
     target_compile_definitions(peertalk PRIVATE
         PT_MAC_MAX_PEERS=${PT_MAC_MAX_PEERS})
@@ -190,8 +189,8 @@ if(PT_PLATFORM STREQUAL "POSIX" AND CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOUR
     # whitelist. jscpd takes a share of all lines, renamed copies included. What
     # it finds in src is lines of one shape (the callback setters, a backend's
     # table of functions, fields set one by one), not one rule written twice.
-    # The thresholds are a ratchet just above that share (2.18% and 1.65%), so
-    # that another clone of 10 lines fails. Lower them when the share drops.
+    # The thresholds are a ratchet just above that share: lower them when it
+    # drops.
     set(jscpd jscpd --min-lines 10 --ignore-identifiers --reporters console
               --formats-exts c:c,h)
     add_custom_target(health
@@ -322,6 +321,9 @@ if(PT_PLATFORM STREQUAL "POSIX")
         endif()
         add_test(NAME layers
                  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-layers.sh)
+        add_test(NAME docs
+                 COMMAND ${CMAKE_COMMAND} -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}
+                         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/docs.cmake)
         add_test(NAME m68k_flags
                  COMMAND ${CMAKE_COMMAND}
                          -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}

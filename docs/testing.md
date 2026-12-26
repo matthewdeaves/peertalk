@@ -33,6 +33,10 @@ fake transports (on Linux, part of `ctest`: `ctest --test-dir build -R classic_`
 
 Check a new test by breaking the code it covers and seeing it fail.
 
+`ctest` also holds the documents to the program (`tests/docs.cmake`): links and
+anchors, the log lines the troubleshooting guide quotes, the status names, and
+a list of figures. A figure worth quoting belongs on that list.
+
 ### Soak and fuzz
 
 `tests/sim` runs the core over a network made of memory, in simulated time, so

@@ -23,7 +23,8 @@ for up to four players across four decades of Macs.
 - **No security.** Nothing is encrypted or checked for who sent it. Use it on
   a network you trust, and treat what arrives as untrusted input.
 - **No conversion of your data.** Byte order is yours to handle between
-  68k/PPC (big-endian) and Intel/ARM.
+  68k/PPC (big-endian) and Intel/ARM. So are character sets: a classic Mac
+  types names in MacRoman, a modern machine usually in UTF-8.
 - **No big transfers.** A message is at most 4096 bytes; split anything longer.
 - **No large crowds.** A classic Mac links to at most 8 other machines.
 - **One program per machine** can use it at a time.
@@ -110,7 +111,7 @@ Every function and every rule for calling it is in one header,
 
 v1.14.1 is the latest release. These pages and the examples describe the source
 on `main`, which has later changes: see
-[upgrading](docs/details.md#upgrading-to-the-release-after-1141). To build what
+[upgrading](docs/details.md#upgrading-to-200). To build what
 is described here, put a commit from `main` in `GIT_TAG` and drop
 `GIT_SHALLOW`.
 

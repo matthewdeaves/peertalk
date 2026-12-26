@@ -33,7 +33,7 @@ you name one.
 - **Found but never connected** usually means TCP port 7354 is blocked on one
   side, or that neither program called `PT_EnableAutoMesh` or `PT_Connect`.
   `Too many machines: no room for another` means one side has all its links
-  taken: a classic Mac has at most 8.
+  taken: a classic Mac links at most 8.
 - **Classic Mac.** TCP/IP must be set up and working: MacTCP, or Open Transport
   TCP/IP, with an address on the same network.
 
@@ -50,8 +50,9 @@ TCP connected to Ben
 ```
 
 The machine that is called logs `Incoming TCP connection from ... accepted`
-in place of the last line. A classic Mac has `max_peers=8` at most. Where the
-log stops says where to look.
+in place of the last line. A classic Mac logs up to `max_peers=15`, the
+machines it can know of, which is more than it can link. Where the log stops
+says where to look.
 
 ## `PT_Init` or `PT_StartDiscovery` returns `PT_ERR_INIT`
 
