@@ -502,6 +502,27 @@ static int process_frame(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
     return PT_FRAME_CONSUME;
 }
 
+/* The first frame of a link whose far end has no name yet: his hello has
+   it, and then the application is told of him.  0 once the link is gone. */
+static int first_frame(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
+                       const unsigned char *frame, size_t payload_len)
+{
+    /* one too large was never a link to tell of */
+    if (payload_len > PT_MAX_MESSAGE_SIZE) {
+        refuse_oversize(ctx, peer);
+        return 0;
+    }
+    /* his hello: a keep-alive the size of a name, with a NUL at the end.
+       2.0's idle one is 6 bytes and 1.x's is empty. */
+    if (frame[2] == PT_MSG_TYPE_KEEPALIVE &&
+        payload_len == sizeof(peer->name) &&
+        frame[PT_TCP_HEADER_SIZE + PT_NAME_MAX] == 0) {
+        memcpy(peer->name, frame + PT_TCP_HEADER_SIZE, payload_len);
+    }
+    pt_announce(ctx, peer);
+    return peer->state == PT_PEER_CONNECTED;
+}
+
 void pt_messaging_process_tcp_data(PT_Context_Internal *ctx,
                                    PT_Peer_Internal *peer)
 {
@@ -530,24 +551,8 @@ void pt_messaging_process_tcp_data(PT_Context_Internal *ctx,
             ((unsigned short)frame[0] << 8) |
             (unsigned short)frame[1]);
 
-        /* the first frame of a link whose far end has no name yet: his
-           hello has it, and then the application is told of him */
-        if (!peer->linked && have >= PT_TCP_HEADER_SIZE + payload_len) {
-            /* one too large was never a link to tell of */
-            if (payload_len > PT_MAX_MESSAGE_SIZE) {
-                refuse_oversize(ctx, peer);
-                return;
-            }
-            /* his hello: a keep-alive the size of a name, with a NUL at
-               the end.  2.0's idle one is 6 bytes and 1.x's is empty. */
-            if (frame[2] == PT_MSG_TYPE_KEEPALIVE &&
-                payload_len == sizeof(peer->name) &&
-                frame[PT_TCP_HEADER_SIZE + PT_NAME_MAX] == 0) {
-                memcpy(peer->name, frame + PT_TCP_HEADER_SIZE, payload_len);
-            }
-            pt_announce(ctx, peer);
-            if (peer->state != PT_PEER_CONNECTED) return;
-        }
+        if (!peer->linked && have >= PT_TCP_HEADER_SIZE + payload_len &&
+            !first_frame(ctx, peer, frame, payload_len)) return;
 
         if (payload_len > PT_MAX_MESSAGE_SIZE) {
             next = PT_FRAME_OVERSIZE;   /* even where the buffer is larger */

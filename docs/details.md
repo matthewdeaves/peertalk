@@ -126,13 +126,13 @@ quarter more. Times are at 7.83 MHz.
 | `PT_Poll` with nothing to do, one peer | 1,068 | 0.14 |
 | `PT_Poll` with nothing to do | 1,950 | 0.25 |
 | `PT_Poll` that sends eight keep-alives (every 2 s when idle) | 44,252 | 5.7 |
-| `PT_Poll` with one keep-alive in | 4,128 | 0.53 |
+| `PT_Poll` with one keep-alive in | 4,132 | 0.53 |
 | `PT_Send`, fast, 32 bytes | 2,514 | 0.32 |
 | `PT_Send`, reliable, 32 bytes | 4,874 | 0.62 |
 | `PT_Broadcast`, fast, 32 bytes to eight | 21,074 | 2.7 |
 | a fast message in, 32 bytes, to the end of its callback | 2,110 | 0.27 |
-| `PT_Poll` with one reliable message of 32 bytes in | 4,426 | 0.57 |
-| `PT_Poll` with twenty reliable messages of 8 bytes in one read | 16,594 | 2.1 |
+| `PT_Poll` with one reliable message of 32 bytes in | 4,432 | 0.57 |
+| `PT_Poll` with twenty reliable messages of 8 bytes in one read | 16,562 | 2.1 |
 
 MacTCP's share of an empty poll (looking at its blocks and streams) is measured
 on an emulated Mac SE at its own speed: 0.69 ms with nobody there, 0.8 ms with
