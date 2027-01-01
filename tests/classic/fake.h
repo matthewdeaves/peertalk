@@ -69,6 +69,7 @@ extern int fake_fail_alloc;   /* NewPtrClear */
 extern int fake_fail_create;  /* TCPCreate/UDPCreate or OTOpenEndpoint */
 extern int fake_fail_udp;     /* Nth UDPCreate from now fails */
 extern int fake_fail_init;    /* 1 = driver / Open Transport, 2 = address */
+extern int fake_fail_upp;     /* the next callback pointer is not had */
 /* The next port asked for is another program's. */
 void fake_port_taken(void);
 extern int fake_dials; /* outgoing dials ever started */

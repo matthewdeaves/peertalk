@@ -34,7 +34,8 @@ typedef pascal void (*TCPNotifyUPP)(StreamPtr, unsigned short, Ptr,
                                     unsigned short, ICMPReport *);
 typedef pascal void (*UDPNotifyUPP)(StreamPtr, unsigned short, Ptr,
                                     ICMPReport *);
-#define NewTCPNotifyUPP(f)      (f)
+extern int fake_fail_upp;       /* the next TCP UPP is not had */
+#define NewTCPNotifyUPP(f)      (fake_fail_upp ? (fake_fail_upp = 0, (TCPNotifyUPP)0) : (f))
 #define NewUDPNotifyUPP(f)      (f)
 #define DisposeTCPNotifyUPP(f)  ((void)(f))
 #define DisposeUDPNotifyUPP(f)  ((void)(f))

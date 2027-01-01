@@ -1792,6 +1792,9 @@ static void t_init_status(void)
     fake_fail_alloc = 2;
     CHECK(init_status() == PT_ERR_NO_MEMORY, "no buffers: no memory");
     fake_fail_alloc = 0;
+    fake_fail_upp = 1;
+    CHECK(init_status() == PT_ERR_NO_MEMORY, "no callback: no memory");
+    CHECK(fake_open_handles() == 0 && fake_allocated == 0, "nothing left");
     fake_port_taken();
     CHECK(init_status() == PT_ERR_PORT_TAKEN, "a port another has");
     CHECK(fake_open_handles() == 0 && fake_allocated == 0, "nothing left");
@@ -3013,7 +3016,7 @@ static void t_udp_reopen(void)
     open = fake_open_handles();
     PT_StopAnnouncing(ctx);
     fake_fail_udp = 1;
-    CHECK(PT_StartDiscovery(ctx) != PT_OK, "said at once");
+    CHECK(PT_StartDiscovery(ctx) == PT_ERR_INIT, "said at once");
     fake_ticks += 60;
     poll_n(2);
     CHECK(fake_open_handles() == open, "had back");

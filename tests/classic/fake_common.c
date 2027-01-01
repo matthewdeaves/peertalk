@@ -22,6 +22,7 @@ long          fake_sys_allocated = 0;
 int           fake_no_sys_heap = 0;
 long          fake_sys_free = 1L << 30;
 int           fake_fail_init = 0;
+int           fake_fail_upp = 0;
 int           fake_bad_request = 0;
 unsigned long fake_local_ip = 0x0A000002UL;
 unsigned long fake_other_ip = 0;

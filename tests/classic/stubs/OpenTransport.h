@@ -17,7 +17,9 @@ typedef void           *OTConfigurationRef;
 typedef void (*OTNotifyProcPtr)(void *, OTEventCode, OTResult, void *);
 typedef OTNotifyProcPtr OTNotifyUPP;
 extern int fake_upps;           /* made and not yet disposed of */
-#define NewOTNotifyUPP(f)     (fake_upps++, (f))
+extern int fake_fail_upp;       /* the next UPP is not had */
+#define NewOTNotifyUPP(f)     (fake_fail_upp ? (fake_fail_upp = 0, (OTNotifyUPP)0) \
+                                             : (fake_upps++, (f)))
 #define DisposeOTNotifyUPP(f) ((void)(f), fake_upps--)
 
 #define kOTNoError             0L
