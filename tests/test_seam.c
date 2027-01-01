@@ -7735,8 +7735,8 @@ static void test_heard_again_after_a_drop(void)
     CHECK(g_discovered == 1, "a name of one letter is heard");
     g_ctx->peers[0].state = PT_PEER_DISCONNECTED;
     heard(pkt, n, ip_from_bytes(10, 0, 0, 9));
-    CHECK(g_discovered == 2 && g_ctx->peers[0].state == PT_PEER_DISCOVERED,
-          "discovered again");
+    CHECK(g_discovered == 1 && g_ctx->peers[0].state == PT_PEER_DISCOVERED,
+          "to be dialled again, and not said found twice");
     reset_all_peers();
 }
 

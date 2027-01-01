@@ -91,9 +91,9 @@ typedef enum {
     PT_PEER_CONNECTED,    /* PT_Send works */
     PT_PEER_DISCONNECTED  /* the link has just gone.  The peer's next
                              announcement (usually within 2 s) makes it
-                             DISCOVERED again, with PT_OnPeerDiscovered, so
-                             note who dropped out in PT_OnDisconnected.  Also
-                             what a NULL peer gives */
+                             DISCOVERED again, with no callback, so note who
+                             dropped out in PT_OnDisconnected.  Also what a
+                             NULL peer gives */
 } PT_PeerState;
 
 typedef enum {
@@ -381,9 +381,10 @@ void PT_Poll(PT_Context *ctx);
    per type for messages): registering again replaces it, NULL removes it.
    Register before PT_StartDiscovery. */
 
-/* A machine has announced itself for the first time, or again after its
-   connection ended or a dial to it failed: it is then reported again without
-   having been lost.
+/* A machine is here: it has announced itself, or connected to us. Said once
+   for each, until PT_OnPeerLost: not again when its connection ends or a dial
+   to it fails. Auto-mesh dials it again by itself; a program that does its own
+   dialling calls PT_Connect again, after a pause.
    It always comes before PT_OnConnected, also for a machine that connects
    to us before we hear it: PT_Connect does nothing for that one. */
 void PT_OnPeerDiscovered(PT_Context *ctx, PT_PeerCallback cb,

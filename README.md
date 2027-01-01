@@ -133,11 +133,11 @@ Every function and every rule for calling it is in one header,
 ## How it works
 
 - **Finding peers.** Each machine announces itself with a UDP broadcast. You get
-  one callback when a peer appears and another when it goes. The first one comes
-  again when a connection ends and the peer is still there, with no loss in
-  between, so do not count players by it.
+  one callback when a peer appears and one when it goes, and none in between:
+  a link that ends does not report the peer again.
 - **Connecting.** Call `PT_EnableAutoMesh(ctx, 1)` and PeerTalk connects to
-  everyone it finds. Prefer to choose? Call `PT_Connect`.
+  everyone it finds, and brings back a link that was cut. Prefer to choose?
+  Call `PT_Connect`, and call it again after a pause if the link ends.
 - **Sending.** Register each message type as `PT_RELIABLE` (TCP, in order, up to
   4096 bytes) or `PT_FAST` (UDP, may be lost, up to 1400 bytes). Then `PT_Send`
   to one peer or `PT_Broadcast` to all.

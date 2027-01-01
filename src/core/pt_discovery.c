@@ -241,12 +241,12 @@ static void refresh_peer(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
     /* Update last_seen */
     peer->last_seen = ctx->current_time;
     memcpy(peer->name, name, strlen(name) + 1);     /* it may have changed */
-    /* Re-fire on_discovered for disconnected peers (R43) */
+    /* Still there after its link went.  Not "found" again: that is said once,
+       until the peer is lost. */
     if (peer->state == PT_PEER_DISCONNECTED) {
         peer->state = PT_PEER_DISCOVERED;
         peer->linked = 0;   /* a redial that fails leaves it so */
-        CLOG_INFO("Re-discovered disconnected peer: %s", pt_who(peer));
-        pt_report_found(ctx, peer);
+        CLOG_INFO("Heard again after its link went: %s", pt_who(peer));
     }
 }
 

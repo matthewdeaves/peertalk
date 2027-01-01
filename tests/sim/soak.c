@@ -7,8 +7,9 @@
  *
  * It fails if a reliable message arrives out of order, twice or damaged,
  * goes missing on a link that never broke, if a link or memory is left
- * behind, if a link stays half open, or if the eight do not all find each
- * other again once the network behaves.
+ * behind, if a link stays half open, if a machine is reported found twice
+ * with no loss between, or if the eight do not all find each other again
+ * once the network behaves, a cut link coming back by itself.
  */
 
 #include "sim.h"
@@ -29,6 +30,7 @@ static struct {
     int away[SIM_NODES];                /* seconds until it comes back */
     int frozen[SIM_NODES];              /* ... until it polls again */
     int awake[SIM_NODES];               /* seconds polling without a break */
+    int found[SIM_NODES][SIM_NODES];    /* reported, not yet lost: [by][of] */
     long delivered, fast, drops, joins;
     int failed;
 } g;
@@ -132,6 +134,24 @@ static void on_disconnected(PT_Peer *peer, PT_DisconnectReason why,
     g.drops++;
 }
 
+/* "found" once when a machine appears, "lost" once when it is gone, and
+   nothing in between, whatever becomes of the link. */
+static void on_found(PT_Peer *peer, void *user)
+{
+    int me = *(const int *)user;
+    int of = machine_of(peer);
+
+    if (g.found[me][of]++) fail("found again and not lost between", me, of);
+}
+
+static void on_lost(PT_Peer *peer, void *user)
+{
+    int me = *(const int *)user;
+    int of = machine_of(peer);
+
+    if (g.found[me][of]-- != 1) fail("lost and not found", me, of);
+}
+
 static void join(int i)
 {
     PT_Context *ctx = (PT_Context *)sim_join(i, i >= SIM_NODES - 2);
@@ -141,9 +161,12 @@ static void join(int i)
     PT_OnMessage(ctx, RELIABLE_MSG, on_reliable, me);
     PT_OnMessage(ctx, FAST_MSG, on_fast, me);
     PT_OnDisconnected(ctx, on_disconnected, me);
+    PT_OnPeerDiscovered(ctx, on_found, me);
+    PT_OnPeerLost(ctx, on_lost, me);
     PT_RegisterMessage(ctx, FAST_MSG, PT_FAST);
     PT_EnableAutoMesh(ctx, 1);
     PT_StartDiscovery(ctx);
+    memset(g.found[i], 0, sizeof(g.found[i]));
     for (j = 0; j < SIM_NODES; j++) link_broke(i, j);
     g.awake[i] = 0;
     g.joins++;
@@ -343,6 +366,27 @@ static void settle(void)
     }
 }
 
+/* Every link of one machine fails while all stay up: auto-mesh brings each
+   back with nothing said by discovery (on_found fails the run if it is). */
+static void cut_comes_back(void)
+{
+    PT_Context_Internal *ctx = sim_node(0);
+    int i;
+
+    for (i = 0; i < ctx->max_peers; i++) {
+        pt_handle_peer_disconnect(ctx, &ctx->peers[i], PT_DISCONNECT_ERROR);
+    }
+    for (i = 1; i < SIM_NODES; i++) {
+        if (connected(0, i)) fail("not cut", 0, i);
+    }
+    run(15, 0);
+    for (i = 1; i < SIM_NODES; i++) {
+        if (!connected(0, i) || !connected(i, 0)) {
+            fail("a cut link did not come back", 0, i);
+        }
+    }
+}
+
 int main(int argc, char **argv)
 {
     unsigned long minutes = argc > 1 ? strtoul(argv[1], NULL, 10) : 30;
@@ -357,6 +401,7 @@ int main(int argc, char **argv)
     if (!g.failed) across_the_wrap();
     run((minutes * 60) - g_second, 1);
     if (!g.failed) settle();
+    if (!g.failed) cut_comes_back();
 
     for (i = 0; i < SIM_NODES; i++) sim_leave(i);
     if (sim_stray_links()) fail("a link left open at the end", -1, -1);
