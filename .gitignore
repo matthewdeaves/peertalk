@@ -53,5 +53,4 @@ Thumbs.db
 *.swo
 *~
 build-static/
-tools/autorun.local
 out/
