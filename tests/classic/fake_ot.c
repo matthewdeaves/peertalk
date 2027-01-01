@@ -49,6 +49,7 @@ typedef struct {
 
 static struct FakeEP s_ep[NEP];
 static Dgram         s_q[NUDP];
+int fake_udp_short_from;
 static int           s_nq;
 static int           s_no_orderly, s_fail_accept, s_fail_bind, s_opens;
 static EndpointRef   s_listener;
@@ -500,7 +501,7 @@ OSStatus OTRcvUData(EndpointRef ep, TUnitData *u, OTFlags *flags)
         if (s_q[i].off == 0) {
             a = (InetAddress *)(void *)u->addr.buf;
             OTInitInetAddress(a, 4000, s_q[i].ip);
-            u->addr.len = sizeof(*a);
+            u->addr.len = fake_udp_short_from ? 2 : sizeof(*a);
         }
         n = s_q[i].len - s_q[i].off;
         if (n > u->udata.maxlen) n = u->udata.maxlen;

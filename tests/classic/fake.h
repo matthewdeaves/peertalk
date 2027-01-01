@@ -87,6 +87,7 @@ extern int fake_interrupt_calls;
 
 extern unsigned long fake_local_ip; /* OT interface address, 0 = none yet */
 extern unsigned long fake_netmask;  /* ... and its mask */
+extern int    fake_udp_short_from;    /* OT: a sender cut short of its IP */
 extern unsigned long fake_other_ip; /* a second OT interface, 0 = none */
 
 void   fake_udp(int port, const void *data, size_t len, unsigned long ip);

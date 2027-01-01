@@ -2895,6 +2895,20 @@ static void t_own_broadcast_is_nobody(void)
     CHECK(PT_GetPeerCount(ctx) == 1, "the next subnet's .255 is one");
     fake_netmask = 0xFFFFFF00UL;
 }
+
+/* A sender address too short to hold an IP names nobody. */
+static void t_short_sender(void)
+{
+    start();
+    fake_udp_short_from = 1;
+    disc_pkt(PEER_IP);
+    poll_n(2);
+    CHECK(PT_GetPeerCount(ctx) == 0, "not taken for a peer");
+    fake_udp_short_from = 0;
+    disc_pkt(PEER_IP);
+    poll_n(2);
+    CHECK(PT_GetPeerCount(ctx) == 1, "a whole one is");
+}
 #endif
 #ifdef PT_PLATFORM_MACTCP
 /* A UDPWrite that hangs is waited on for three seconds at quit. */
@@ -3890,6 +3904,7 @@ static const Test tests[] = {
     {"udp_restart_no_write", t_udp_restart_no_write},
 #else
     {"own_broadcast_is_nobody", t_own_broadcast_is_nobody},
+    {"short_sender", t_short_sender},
 #endif
     {"restart_announces", t_restart_announces},
     {"send_after_their_close", t_send_after_their_close},
