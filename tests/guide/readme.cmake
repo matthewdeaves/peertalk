@@ -1,0 +1,22 @@
+# cmake -DPAGE=README.md -DOUT=file -P readme.cmake
+# The C blocks under "A quick look", in order, are one program: what a reader
+# copies has to compile.
+file(READ "${PAGE}" page)
+string(FIND "${page}" "## A quick look" at)
+if(at EQUAL -1)
+    message(FATAL_ERROR "no 'A quick look' in ${PAGE}")
+endif()
+string(SUBSTRING "${page}" ${at} -1 page)
+string(FIND "${page}" "\n## " at)
+string(SUBSTRING "${page}" 0 ${at} page)
+set(code "")
+string(FIND "${page}" "```c\n" at)
+while(NOT at EQUAL -1)
+    math(EXPR at "${at} + 5")
+    string(SUBSTRING "${page}" ${at} -1 page)
+    string(FIND "${page}" "\n```" at)
+    string(SUBSTRING "${page}" 0 ${at} block)
+    string(APPEND code "${block}\n\n")
+    string(FIND "${page}" "```c\n" at)
+endwhile()
+file(WRITE "${OUT}" "${code}")

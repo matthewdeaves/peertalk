@@ -354,6 +354,18 @@ if(PT_PLATFORM STREQUAL "POSIX")
                                -Wno-unused-parameter)
         target_link_libraries(test_guide PRIVATE peertalk clog)
         add_test(NAME guide COMMAND test_guide)
+        # and so does the program on the front page, which only has to build
+        add_custom_command(OUTPUT readme_code.c
+            COMMAND ${CMAKE_COMMAND}
+                    -DPAGE=${CMAKE_CURRENT_SOURCE_DIR}/README.md
+                    -DOUT=${CMAKE_BINARY_DIR}/readme_code.c
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/guide/readme.cmake
+            DEPENDS README.md tests/guide/readme.cmake)
+        add_executable(readme_example ${CMAKE_BINARY_DIR}/readme_code.c)
+        target_compile_options(readme_example PRIVATE -Wall -Wextra -Werror
+                               -Wno-unused-parameter)
+        target_compile_definitions(readme_example PRIVATE _DEFAULT_SOURCE)
+        target_link_libraries(readme_example PRIVATE peertalk clog)
         add_test(NAME soak COMMAND test_soak 5)
         if(NOT PT_FUZZ)
             file(GLOB FUZZ_CASES ${CMAKE_CURRENT_SOURCE_DIR}/tests/sim/corpus/*)

@@ -48,34 +48,68 @@ A 64-bit big-endian host (ppc64, s390x) is not supported.
 
 ## A quick look
 
+A whole program, in order. The top of the file:
+
 ```c
+#include <stdio.h>     /* printf */
 #include <unistd.h>    /* usleep */
 #include <clog.h>
 #include <peertalk.h>
 
-PT_Context *ctx;
+#define MSG_CHAT 1     /* your own message types: 0 to 253 */
+static PT_Context *ctx;
+```
 
-clog_init("MyApp", CLOG_LVL_WARN);   /* first, so that a failure says why */
-if (PT_Init(&ctx, "Alice") != PT_OK) /* the name the others see */
-    return 1;
-if (PT_SetAppID(ctx, "my game 1") != PT_OK)   /* meet only others running */
-    return 1;                                 /* this: 15 bytes at most */
+What PeerTalk calls back:
 
-PT_OnPeerDiscovered(ctx, on_discovered, NULL);
-PT_OnConnected(ctx, on_connected, NULL);
-PT_OnMessage(ctx, MSG_CHAT, on_chat, NULL);
-
-PT_RegisterMessage(ctx, MSG_CHAT, PT_RELIABLE);
-PT_StartDiscovery(ctx);
-PT_EnableAutoMesh(ctx, 1);   /* stay connected to everyone we discover */
-
-while (running) {
-    PT_Poll(ctx);            /* everything happens in here */
-    usleep(10000);           /* your game's frame, or a pause */
+```c
+static void on_connected(PT_Peer *peer, void *user_data)
+{
+    PT_Send(ctx, peer, MSG_CHAT, "hello", 5);
 }
 
-PT_Shutdown(ctx);
-clog_shutdown();
+static void on_chat(PT_Peer *peer, unsigned char type, const void *data,
+                    size_t len, void *user_data)
+{
+    printf("%s: %.*s\n", PT_GetPeerName(peer), (int)len, (const char *)data);
+}
+```
+
+Starting up:
+
+```c
+static int start(const char *name)
+{
+    clog_init("MyApp", CLOG_LVL_WARN);   /* first, so a failure says why */
+    if (PT_Init(&ctx, name) != PT_OK)    /* the name the others see */
+        return 0;
+    if (PT_SetAppID(ctx, "my game 1") != PT_OK)  /* meet only others */
+        return 0;                                /* running this */
+    PT_RegisterMessage(ctx, MSG_CHAT, PT_RELIABLE);
+    PT_OnConnected(ctx, on_connected, NULL);
+    PT_OnMessage(ctx, MSG_CHAT, on_chat, NULL);
+    PT_EnableAutoMesh(ctx, 1);           /* stay connected to everyone */
+    return PT_StartDiscovery(ctx) == PT_OK;
+}
+```
+
+And the main loop:
+
+```c
+int main(void)
+{
+    int frames = 3000;         /* half a minute; yours ends on quit */
+
+    if (!start("Alice"))
+        return 1;
+    while (frames-- > 0) {
+        PT_Poll(ctx);          /* everything happens in here */
+        usleep(10000);         /* your game's frame, or a pause */
+    }
+    PT_Shutdown(ctx);
+    clog_shutdown();
+    return 0;
+}
 ```
 
 `PT_Poll` never waits, so a loop with nothing else to do needs a pause, or it
@@ -114,21 +148,13 @@ These pages and the examples describe 2.0.0. Coming from 1.x, see
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(clog
-    GIT_REPOSITORY https://github.com/matthewdeaves/clog.git
-    GIT_TAG        v1.7.3
-    GIT_SHALLOW    TRUE
-)
 set(CLOG_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-FetchContent_MakeAvailable(clog)
-
-FetchContent_Declare(peertalk
-    GIT_REPOSITORY https://github.com/matthewdeaves/peertalk.git
-    GIT_TAG        v2.0.0
-    GIT_SHALLOW    TRUE
-)
 set(PEERTALK_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-FetchContent_MakeAvailable(peertalk)
+FetchContent_Declare(clog GIT_TAG v1.7.3 GIT_SHALLOW TRUE
+    GIT_REPOSITORY https://github.com/matthewdeaves/clog.git)
+FetchContent_Declare(peertalk GIT_TAG v2.0.0 GIT_SHALLOW TRUE
+    GIT_REPOSITORY https://github.com/matthewdeaves/peertalk.git)
+FetchContent_MakeAvailable(clog peertalk)
 target_link_libraries(myapp PRIVATE peertalk clog)
 ```
 
