@@ -63,8 +63,8 @@
 #define PT_TCP_TIMEOUT          8  /* seconds of TCP inactivity */
 #define PT_TCP_STALLED          20 /* the same, while UDP still arrives */
 #define PT_KEEPALIVE_INTERVAL   2  /* seconds between TCP keepalives */
-#define PT_KEEPALIVE_SPARSE     5  /* while fast messages go to a 2.0 peer */
-#define PT_KEEPALIVE_SIZE       6  /* payload of a 2.0 keepalive */
+#define PT_KEEPALIVE_SPARSE     5  /* while fast messages go to the peer */
+#define PT_KEEPALIVE_SIZE       6  /* payload of an idle keepalive */
 #define PT_CONNECT_TIMEOUT      15  /* seconds to establish TCP */
 #define PT_MESH_RETRY_INTERVAL  2   /* seconds between auto-mesh dial sweeps */
 #define PT_MESH_FALLBACK        10  /* then the higher IP dials too */
@@ -263,7 +263,6 @@ typedef struct PT_Peer_Internal {
     unsigned long last_udp;         /* last fast message from it */
     unsigned long last_tcp_send;    /* for keepalive scheduling */
     unsigned long last_fast;        /* last fast message to it */
-    unsigned short v2;              /* its keepalives say 2.0 or later */
     unsigned long connect_start;    /* when the pending dial was made */
     unsigned long mesh_wait;        /* auto-mesh: waiting for their dial */
     int           in_use;

@@ -164,7 +164,6 @@ void pt_peer_reset_rx(PT_Peer_Internal *peer)
     peer->txq_len = 0;
     peer->tx_failed = 0;
     peer->last_fast = 0;
-    peer->v2 = 0;
 }
 
 /* Cancel a dial in flight: release the half-open transport.  Does not touch peer->state. */
@@ -274,13 +273,13 @@ static void pt_read_old_link(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
     }
 }
 
-/* A live peer sends a keepalive at least every interval.  A 2.0 peer
-   sends them further apart while its fast messages arrive, so those count
-   for it too. */
+/* A live peer sends a keepalive at least every interval.  It sends them
+   further apart while its fast messages arrive, so those count for it
+   too. */
 static int pt_link_quiet(const PT_Context_Internal *ctx,
                          const PT_Peer_Internal *peer)
 {
-    if (peer->v2 && peer->last_udp != 0 &&
+    if (peer->last_udp != 0 &&
         PT_ELAPSED(ctx->current_time, peer->last_udp) <=
             PT_KEEPALIVE_INTERVAL + 1) return 0;
     return PT_ELAPSED(ctx->current_time, peer->last_tcp_activity) >
@@ -989,12 +988,12 @@ static int pt_link_dead(const PT_Context_Internal *ctx,
     return PT_ELAPSED(ctx->current_time, peer->last_udp) >= PT_TCP_TIMEOUT;
 }
 
-/* Seconds of TCP silence before a keepalive.  A 2.0 peer that our fast
-   messages reach has another sign of life and needs fewer. */
+/* Seconds of TCP silence before a keepalive.  A peer that our fast messages
+   reach has another sign of life and needs fewer. */
 static unsigned long pt_keepalive_due(const PT_Context_Internal *ctx,
                                       PT_Peer_Internal *peer)
 {
-    if (peer->v2 && peer->last_fast != 0 &&
+    if (peer->last_fast != 0 &&
         pt_age(&peer->last_fast, ctx->current_time) <
             PT_KEEPALIVE_INTERVAL) return PT_KEEPALIVE_SPARSE;
     return PT_KEEPALIVE_INTERVAL;

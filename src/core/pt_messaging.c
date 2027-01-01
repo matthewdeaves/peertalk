@@ -188,9 +188,8 @@ static PT_Status send_reliable(PT_Context_Internal *ctx,
 /* Internal: TCP keepalive and goodbye (zero-payload frames)           */
 /* ------------------------------------------------------------------ */
 
-/* A 2.0 keepalive carries six bytes, so that its sender is known for 2.0
-   and can be sent to less often.  They are zero, which says nothing: a later
-   version may put something there.  1.14 sends none and skips them. */
+/* A keep-alive carries six zero bytes.  They say nothing: room for the
+   stamps a round trip would take. */
 void pt_messaging_send_keepalive(PT_Context_Internal *ctx,
                                  PT_Peer_Internal *peer)
 {
@@ -202,7 +201,8 @@ void pt_messaging_send_keepalive(PT_Context_Internal *ctx,
 }
 
 /* The first frame on a link we dialled: a keepalive whose payload is our
-   name, NUL-padded to its full 32 bytes, so that the far end has it though he never heard us.  1.14 skips it.
+   name, NUL-padded to its full 32 bytes, so
+   that the far end has it though he never heard us.
    Only the caller sends it: he has the other's name, or he could not have
    called. */
 void pt_messaging_send_hello(PT_Context_Internal *ctx,
@@ -520,7 +520,6 @@ static int process_frame(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
        whole declared frame goes, so a non-zero length cannot desync the
        stream); goodbye (255) disconnects. */
     if (msg_type == PT_MSG_TYPE_KEEPALIVE) {
-        if (payload_len >= PT_KEEPALIVE_SIZE) peer->v2 = 1;
         /* a caller's hello: answer, for he tells nobody until he hears us */
         if (payload_len == sizeof(peer->name)) {
             pt_messaging_send_keepalive(ctx, peer);
@@ -550,7 +549,7 @@ static int first_frame(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
         return 0;
     }
     /* his hello: a keep-alive the size of a name, with a NUL at the end.
-       2.0's idle one is 6 bytes and 1.x's is empty. */
+       An idle one is 6 bytes. */
     if (frame[2] == PT_MSG_TYPE_KEEPALIVE &&
         payload_len == sizeof(peer->name) &&
         frame[PT_TCP_HEADER_SIZE + PT_NAME_MAX] == 0) {

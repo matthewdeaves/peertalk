@@ -3684,12 +3684,9 @@ static PT_Peer_Internal *kept_peer(void)
     return p;
 }
 
-/* Six zero bytes go with a keepalive, and whoever sends six is 2.0. */
+/* Six zero bytes go with a keepalive. */
 static void test_keepalive_payload(void)
 {
-    static const unsigned char OLD[] = { 0, 0, PT_MSG_TYPE_KEEPALIVE, 0 };
-    static const unsigned char NEW[] = { 0, 6, PT_MSG_TYPE_KEEPALIVE, 0,
-                                         0, 0, 0, 0, 0, 0 };
     static const unsigned char ZERO[PT_KEEPALIVE_SIZE] = { 0 };
     PT_PlatformOps *saved;
     PT_Peer_Internal *p;
@@ -3697,16 +3694,10 @@ static void test_keepalive_payload(void)
     printf("[keepalive_payload]\n");
     saved = install_mock_ops();
     p = kept_peer();
-    feed_bytes(p, OLD, sizeof(OLD));
-    CHECK(!p->v2, "1.14: empty");
     pt_messaging_send_keepalive(g_ctx, p);
     CHECK(g_tcp_last_frame[1] == PT_KEEPALIVE_SIZE &&
           memcmp(g_tcp_last_frame + PT_TCP_HEADER_SIZE, ZERO,
                  sizeof(ZERO)) == 0, "ours: six zero bytes");
-    feed_bytes(p, NEW, sizeof(NEW));
-    CHECK(p->v2, "six bytes heard: 2.0");
-    PT_Disconnect((PT_Context *)g_ctx, (PT_Peer *)p);
-    CHECK(!p->v2, "gone with the link: the next may be 1.14");
 
     g_ctx->platform_ops = saved;
     reset_all_peers();
@@ -3731,11 +3722,8 @@ static void test_keepalive_sparse(void)
     saved = install_mock_ops();
     p = kept_peer();
     p->last_fast = 1000 + PT_KEEPALIVE_INTERVAL;
-    CHECK(due_after(p, PT_KEEPALIVE_INTERVAL) == 1, "1.14: as before");
-
-    p->v2 = 1;
     CHECK(due_after(p, PT_KEEPALIVE_INTERVAL) == 0,
-          "2.0 with fast messages going: not yet");
+          "with fast messages going: not yet");
     p->last_fast = 1000 + PT_KEEPALIVE_SPARSE;
     CHECK(due_after(p, PT_KEEPALIVE_SPARSE) == 1, "but after five seconds");
     p->last_fast = 1000;
@@ -3743,10 +3731,9 @@ static void test_keepalive_sparse(void)
           "with them stopped: as before");
 
     /* a second call while connected: replaced only if the old link is
-       quiet, and fast messages from a 2.0 peer are not quiet */
+       quiet, and a peer's fast messages are not quiet */
     p = kept_peer();
     p->inbound = 1;
-    p->v2 = 1;
     g_ctx->current_time = 1000 + PT_KEEPALIVE_INTERVAL + 3;
     p->last_udp = g_ctx->current_time;
     CHECK(incoming_from(p->ip_addr, &p->platform_peer) == NULL,
@@ -3754,9 +3741,9 @@ static void test_keepalive_sparse(void)
     p->last_udp = g_ctx->current_time - (PT_KEEPALIVE_INTERVAL + 1);
     CHECK(incoming_from(p->ip_addr, &p->platform_peer) == NULL,
           "heard as long ago as two keepalives may be apart");
-    p->v2 = 0;
+    p->last_udp = 0;
     CHECK(incoming_from(p->ip_addr, &p->platform_peer) != NULL,
-          "a 1.14 peer silent by TCP has restarted");
+          "a peer silent by both has restarted");
 
     p = kept_peer();
     PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, "hi", 2);
@@ -6123,7 +6110,6 @@ static void test_stamps_after_wrap(void)
 
     /* a fast message from before the wrap must not pass for a new one */
     g_ctx->current_time = 100;
-    p->v2 = 1;
     p->last_udp = p->last_fast = BEFORE_THE_WRAP;
     p->last_tcp_send = p->last_tcp_activity = 100;
     pt_check_peer_timeouts(g_ctx);
@@ -6559,7 +6545,6 @@ static void test_reused_slot_starts_clean(void)
     p->tcp_recv_len = p->reassembly_total = p->reassembly_received = 4;
     p->txq_head = p->txq_len = 5;
     p->tx_failed = 1;
-    p->v2 = 1;
     p->last_fast = 7;
     p->in_use = 0;
 
@@ -6576,7 +6561,7 @@ static void test_reused_slot_starts_clean(void)
     CHECK(q->backoff == 0, "no wait before the first dial");
     CHECK((q->tcp_recv_len | q->reassembly_total | q->reassembly_received |
            q->txq_head | q->txq_len) == 0 &&
-          (q->reassembly_type | q->tx_failed | q->v2) == 0, "no bytes");
+          (q->reassembly_type | q->tx_failed) == 0, "no bytes");
     CHECK(q->last_fast == 0, "no fast message yet");
     CHECK(q->tcp_recv_buf == was.tcp_recv_buf && q->txq == was.txq,
           "its buffers kept");
@@ -8005,19 +7990,19 @@ static void test_caller_without_a_name(void)
     PT_Peer_Internal *p;
 
     printf("[caller_without_a_name]\n");
-    /* what a 2.0 peer says while idle is no name */
+    /* what a peer says while idle is no name */
     memset(b, 0, 10);
     b[1] = PT_KEEPALIVE_SIZE;
     b[2] = PT_MSG_TYPE_KEEPALIVE;
     p = called_by_stranger(b, 4 + PT_KEEPALIVE_SIZE);
     CHECK(p && g_connected == 1 && p->name[0] == '\0', "zeros are no name");
 
-    /* 1.x: an empty keepalive, or a message straight away */
+    /* an empty keepalive, or a message straight away */
     memset(b, 0, 4);
     b[2] = PT_MSG_TYPE_KEEPALIVE;
     p = called_by_stranger(b, 4);
     CHECK(p && g_connected == 1 && p->name[0] == '\0',
-          "a 1.x peer is announced by his first frame, without a name");
+          "with no hello the first frame announces him, without a name");
     p = called_by_stranger(MSG_HI, sizeof(MSG_HI));
     CHECK(p && strcmp(g_order, "CM") == 0, "on_connected before his message");
     p = called_by_stranger(GOODBYE, sizeof(GOODBYE));
