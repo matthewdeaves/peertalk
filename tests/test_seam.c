@@ -468,13 +468,18 @@ static PT_Status mock_udp_broadcast(PT_Context_Internal *c, unsigned short p,
     return PT_OK;
 }
 
+static unsigned g_leaves_straight;      /* the slots a leave was sent to */
+
 static PT_Status mock_udp_send(PT_Context_Internal *c,
                                const PT_Peer_Internal *pe,
                                unsigned short p, const void *d, size_t l)
 {
-    (void)c; (void)pe; (void)p;
     memcpy(g_udp_last, d, l < sizeof(g_udp_last) ? l : sizeof(g_udp_last));
     g_udp_last_len = l;
+    if (p == PT_DISCOVERY_PORT && l > 5 &&
+        ((const unsigned char *)d)[5] == PT_DISCOVERY_FLAG_LEAVE) {
+        g_leaves_straight |= 1u << (pe - c->peers);
+    }
     return PT_OK;
 }
 
@@ -7277,6 +7282,7 @@ static void test_shutdown_and_rename(void)
     c = (PT_Context_Internal *)pub;
     ops = *c->platform_ops;
     ops.udp_broadcast = mock_udp_broadcast;
+    ops.udp_send = mock_udp_send;
     ops.tcp_disconnect = counting_disconnect;
     c->platform_ops = &ops;
 
@@ -7306,9 +7312,13 @@ static void test_shutdown_and_rename(void)
     CHECK(g_udp_last[5] == PT_DISCOVERY_FLAG_ANNOUNCE, "and is not kept");
     g_udp_last_len = 0;
     g_udp_last[5] = PT_DISCOVERY_FLAG_ANNOUNCE;
+    g_leaves_straight = 0;
     PT_Shutdown(pub);
     CHECK(g_udp_last_len > 0 && g_udp_last[5] == PT_DISCOVERY_FLAG_LEAVE,
           "shutdown announces the leave");
+    /* one lost broadcast must not make a quit look like a broken link */
+    CHECK(g_leaves_straight == 1u,
+          "and tells each connected machine itself, and no other");
     CHECK(g_tcp_closes == 0, "no link is closed one by one");
     CHECK(link >= 0 && fcntl(link, F_GETFD) == -1, "the backend drops it");
 }
