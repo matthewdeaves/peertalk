@@ -3830,7 +3830,7 @@ static void test_debug_send_huge_len(void)
 {
     PT_PlatformOps *saved = install_mock_ops();
     char *msg;
-    size_t huge = (size_t)1 << 32;
+    size_t huge = ((size_t)1 << 16) << 16;  /* 4 GB; 0 where size_t is 32 */
     printf("[debug_send_huge_len]\n");
 
     if (sizeof(size_t) < 8) {
