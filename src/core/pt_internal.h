@@ -542,6 +542,8 @@ const char *pt_who(const PT_Peer_Internal *peer);
 void      pt_fire_error(PT_Context_Internal *ctx,
                         PT_Peer_Internal *peer,
                         PT_Status err, const char *desc);
+/* No room for another machine: tell the app, once a minute. */
+void      pt_no_room(PT_Context_Internal *ctx);
 /* Every link is taken: tell the network, and the app once a minute. */
 void      pt_no_link(PT_Context_Internal *ctx);
 /* May a peer be at this address?  Not at none, loopback, multicast or a broadcast address, nor at one of our own. */

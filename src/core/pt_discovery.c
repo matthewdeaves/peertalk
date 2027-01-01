@@ -306,10 +306,7 @@ static void add_peer(PT_Context_Internal *ctx, unsigned long source_ip,
 {
     PT_Peer_Internal *peer = pt_alloc_peer(ctx);
     if (!peer) {
-        if (pt_warn_due(ctx, &ctx->slots_warned)) {
-            pt_fire_error(ctx, NULL, PT_ERR_NO_ROOM,
-                          PT_NO_ROOM_TEXT);
-        }
+        pt_no_room(ctx);
         return;
     }
 

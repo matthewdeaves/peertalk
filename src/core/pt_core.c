@@ -363,14 +363,20 @@ static int pt_dial_gives_way(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
     return 1;
 }
 
+/* No room for another machine, whether a slot or a link: tell the app,
+   once a minute. */
+void pt_no_room(PT_Context_Internal *ctx)
+{
+    if (pt_warn_due(ctx, &ctx->slots_warned)) {
+        pt_fire_error(ctx, NULL, PT_ERR_NO_ROOM, PT_NO_ROOM_TEXT);
+    }
+}
+
 /* Every link is taken: tell the network, and the app once a minute. */
 void pt_no_link(PT_Context_Internal *ctx)
 {
     pt_discovery_broadcast_flag(ctx, PT_DISCOVERY_FLAG_FULL);
-    if (pt_warn_due(ctx, &ctx->slots_warned)) {
-        pt_fire_error(ctx, NULL, PT_ERR_NO_ROOM,
-                      PT_NO_ROOM_TEXT);
-    }
+    pt_no_room(ctx);
 }
 
 /* A slot for a caller never heard of; NULL if every one is taken, or no
@@ -390,10 +396,7 @@ static PT_Peer_Internal *pt_new_caller(PT_Context_Internal *ctx,
            a core-side POSIX close() would be a second close of the same fd
            (double-close / fd-reuse hazard) and would reach across the
            platform seam. */
-        if (pt_warn_due(ctx, &ctx->slots_warned)) {
-            pt_fire_error(ctx, NULL, PT_ERR_NO_ROOM,
-                          PT_NO_ROOM_TEXT);
-        }
+        pt_no_room(ctx);
         return NULL;
     }
     if (!pt_memory_lend(ctx, peer)) {
