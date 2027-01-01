@@ -32,9 +32,10 @@
 #include <stddef.h>   /* offsetof */
 #include <dlfcn.h>
 #include <ifaddrs.h>
+#include <sys/types.h>
+#include <sys/socket.h>   /* socketpair; before net/if.h on old Mac OS X */
 #include <net/if.h>
 #include <arpa/inet.h>   /* htonl */
-#include <sys/socket.h>  /* socketpair -- real stream for the POSIX send test */
 #include <errno.h>
 #include <sys/select.h>  /* FD_SETSIZE */
 #include <sys/time.h>  /* gettimeofday */
@@ -3888,6 +3889,12 @@ static void test_posix_partial_send_reports_count(void)
         return;
     }
     fcntl(sv[0], F_SETFL, fcntl(sv[0], F_GETFL, 0) | O_NONBLOCK);
+#ifdef SO_NOSIGPIPE
+    {
+        int on = 1;     /* as the backend does for its own links */
+        setsockopt(sv[0], SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
+    }
+#endif
     p->platform_peer.tcp_fd = sv[0];
 
     took = posix->tcp_send(g_ctx, p, big, sizeof(big));
