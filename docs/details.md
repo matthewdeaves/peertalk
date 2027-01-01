@@ -120,18 +120,18 @@ says how these were counted.
 
 | With eight peers connected unless it says otherwise | Cycles | ms |
 |---|---:|---:|
-| `PT_Poll` with nothing to do, no peers | 942 | 0.12 |
-| `PT_Poll` with nothing to do, one peer | 1,068 | 0.14 |
-| `PT_Poll` with nothing to do | 1,950 | 0.25 |
-| `PT_Poll` that sends eight keep-alives (every 2 s when idle) | 44,252 | 5.7 |
-| `PT_Poll` with one keep-alive in | 4,122 | 0.53 |
+| `PT_Poll` with nothing to do, no peers | 952 | 0.12 |
+| `PT_Poll` with nothing to do, one peer | 1,078 | 0.14 |
+| `PT_Poll` with nothing to do | 1,960 | 0.25 |
+| `PT_Poll` that sends eight keep-alives (every 2 s when idle) | 44,398 | 5.7 |
+| `PT_Poll` with one keep-alive in | 4,132 | 0.53 |
 | `PT_Send`, fast, 32 bytes | 2,514 | 0.32 |
 | `PT_Send`, reliable, 32 bytes | 4,874 | 0.62 |
 | `PT_Broadcast`, fast, 32 bytes to eight | 11,946 | 1.5 |
 | a fast message in, 32 bytes, to the end of its callback | 2,110 | 0.27 |
-| `PT_Poll` with one reliable message of 32 bytes in | 4,420 | 0.56 |
-| `PT_Poll` with twenty reliable messages of 8 bytes in one read | 16,626 | 2.1 |
-| `PT_Poll` with a hundred reliable messages of 1 byte in one read | 108,148 | 13.8 |
+| `PT_Poll` with one reliable message of 32 bytes in | 4,430 | 0.57 |
+| `PT_Poll` with twenty reliable messages of 8 bytes in one read | 16,636 | 2.1 |
+| `PT_Poll` with a hundred reliable messages of 1 byte in one read | 108,158 | 13.8 |
 
 A game of four Macs, each sending every other one a 40-byte fast message ten
 times a second and polling every tick, takes this long in PeerTalk:

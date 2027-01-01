@@ -733,7 +733,7 @@ static int watch_sockets(const PT_Context_Internal *ctx)
         if (!ctx->peers[i].in_use || fd < 0) continue;
         if (ctx->peers[i].state == PT_PEER_CONNECTED) {
             watch_fd(fd, &g_posix.ev_readfds, &maxfd);
-        } else if (ctx->peers[i].dial == PT_DIAL_PENDING) {
+        } else if (ctx->peers[i].dial > PT_DIAL_IDLE) {
             watch_fd(fd, &g_posix.ev_writefds, &maxfd);
         }
     }
@@ -871,7 +871,7 @@ static int posix_next_event(PT_Context_Internal *ctx, PT_Event *out)
         if (!ctx->peers[i].in_use || fd < 0) continue;
 
         /* Outgoing connect completed (writable)? */
-        if (ctx->peers[i].dial == PT_DIAL_PENDING &&
+        if (ctx->peers[i].dial > PT_DIAL_IDLE &&
             FD_ISSET(fd, &g_posix.ev_writefds)) {
             int err = 0;
             socklen_t errlen = sizeof(err);

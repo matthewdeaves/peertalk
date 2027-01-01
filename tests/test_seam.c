@@ -2395,23 +2395,24 @@ static void test_disconnect_in_any_read(void)
 }
 
 /* What one thing that can happen to a peer may make of its dial: a mask of
-   PT_DIAL_* bits for each dial it had before. */
-#define D(x) (1 << PT_DIAL_##x)
-#define STAYS { D(IDLE), D(WAITING), D(PENDING) }
+   PT_DIAL_* bits for each dial it had before (WAITING, IDLE, PENDING). */
+#define AT(dial) ((dial) - PT_DIAL_WAITING)     /* the states from 0 */
+#define D(x) (1 << AT(PT_DIAL_##x))
+#define STAYS { D(WAITING), D(IDLE), D(PENDING) }
 
 enum { EV_CONNECT, EV_DISCONNECT, EV_CALLED, EV_ANSWER, EV_TIME, EV_HOLD,
        EV_POLL, EV_COUNT };
 
 static const unsigned char g_dial_may[EV_COUNT][3] = {
-    /* Connect */    { D(IDLE) | D(WAITING) | D(PENDING), D(WAITING),
+    /* Connect */    { D(WAITING), D(IDLE) | D(WAITING) | D(PENDING),
                        D(PENDING) },
     /* Disconnect */ STAYS,
-    /* Called */     { D(IDLE), D(IDLE) | D(WAITING), D(IDLE) | D(PENDING) },
-    /* Answer */     { D(IDLE), D(WAITING), D(IDLE) },
-    /* Time */       { D(IDLE), D(WAITING), D(IDLE) | D(PENDING) },
+    /* Called */     { D(IDLE) | D(WAITING), D(IDLE), D(IDLE) | D(PENDING) },
+    /* Answer */     { D(WAITING), D(IDLE), D(IDLE) },
+    /* Time */       { D(WAITING), D(IDLE), D(IDLE) | D(PENDING) },
     /* Hold */       STAYS,
-    /* Poll */       { D(IDLE) | D(WAITING) | D(PENDING),
-                       D(WAITING) | D(PENDING) | D(IDLE),
+    /* Poll */       { D(WAITING) | D(PENDING) | D(IDLE),
+                       D(IDLE) | D(WAITING) | D(PENDING),
                        D(IDLE) | D(PENDING) }
 };
 
@@ -2462,7 +2463,9 @@ static int dial_fits(const PT_Peer_Internal *p)
 /* What must hold besides, after that event took the dial from `was`. */
 static int dial_wrong(const PT_Peer_Internal *p, int event, int was)
 {
-    if (!(g_dial_may[event][was] & (1 << p->dial)) || !dial_fits(p)) return 1;
+    if (!(g_dial_may[event][AT(was)] & (1 << AT(p->dial))) || !dial_fits(p)) {
+        return 1;
+    }
     if (p->dial == PT_DIAL_PENDING && was != PT_DIAL_PENDING &&
         PT_ELAPSED(pt_platform_time(), p->connect_start) > 1) return 1;
     if (event == EV_TIME && p->dial == PT_DIAL_PENDING &&
@@ -2517,6 +2520,7 @@ static void test_dial_changes(void)
 
 #undef D
 #undef STAYS
+#undef AT
 
 /* ------------------------------------------------------------------ */
 /* UDP fast-message processing (pt_messaging_process_udp_data)          */
