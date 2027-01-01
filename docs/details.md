@@ -168,6 +168,10 @@ What to change in a program written for 2.0.0:
   longer runs again when a link ends or a dial fails. A program that dialled
   from there must call `PT_EnableAutoMesh(ctx, 1)`, which brings back a link
   that was cut, or call `PT_Connect` again itself after a pause.
+- **Old spellings are gone.** `PT_PeerName`, `PT_PeerAddress` and
+  `PT_LocalAddress` are `PT_GetPeerName`, `PT_GetPeerAddress` and
+  `PT_GetLocalAddress`; `PT_EnableDebugBroadcast` and `PT_DisableDebugBroadcast`
+  are `PT_StartDebugBroadcast` and `PT_StopDebugBroadcast`.
 - **`PT_OnPeerDiscovered` comes before `PT_OnConnected`**, also for a caller that
   nobody had heard announce.
 

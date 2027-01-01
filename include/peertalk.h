@@ -520,13 +520,6 @@ PT_Status PT_StartDebugBroadcast(PT_Context *ctx, unsigned short port);
 void      PT_DebugSend(PT_Context *ctx, const char *msg, size_t len);
 void      PT_StopDebugBroadcast(PT_Context *ctx);
 
-/* Shorter names for the same calls. */
-#define PT_PeerName      PT_GetPeerName
-#define PT_PeerAddress   PT_GetPeerAddress
-#define PT_LocalAddress  PT_GetLocalAddress
-#define PT_EnableDebugBroadcast PT_StartDebugBroadcast
-#define PT_DisableDebugBroadcast PT_StopDebugBroadcast
-
 #ifdef __cplusplus
 }
 #endif

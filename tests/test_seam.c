@@ -1238,9 +1238,9 @@ static void null_context_callbacks(void)
     PT_OnMessage(NULL, MSG_TYPE, NULL, NULL);
     PT_OnError(NULL, NULL, NULL);
     PT_EnableAutoMesh(NULL, 1);
-    PT_DisableDebugBroadcast(NULL);    /* the 1.14 name */
+    PT_StopDebugBroadcast(NULL);
     PT_DebugSend(NULL, "x", 1);
-    CHECK(PT_EnableDebugBroadcast(NULL, 0) == PT_ERR_INVALID_ARG &&
+    CHECK(PT_StartDebugBroadcast(NULL, 0) == PT_ERR_INVALID_ARG &&
           PT_SetName(NULL, "x") == PT_ERR_INVALID_ARG,
           "setters say so");
     CHECK(PT_GetPeerCount(NULL) == 0 && !PT_GetPeer(NULL, 0) &&
@@ -4845,24 +4845,6 @@ static void test_reserved_types(void)
     reset_all_peers();
 }
 
-/* parse_discovery as release 1.14.1 has it, to show what that release makes
-   of an announcement carrying an app identity. */
-static int parse_discovery_1_14_1(const unsigned char *pkt, size_t len,
-                                  const char **name, size_t *namelen)
-{
-    const char *nul;
-
-    if (len < PT_DISCOVERY_HEADER + 2) return 0;
-    if (pkt[0] != PT_MAGIC_0 || pkt[1] != PT_MAGIC_1 ||
-        pkt[2] != PT_MAGIC_2 || pkt[3] != PT_MAGIC_3) return 0;
-    if (pkt[4] != PT_WIRE_VERSION) return 0;
-    *name = (const char *)(pkt + PT_DISCOVERY_HEADER);
-    nul = (const char *)memchr(*name, '\0', len - PT_DISCOVERY_HEADER);
-    if (!nul) return 0;
-    *namelen = (size_t)(nul - *name);
-    return *namelen != 0 && *namelen <= PT_NAME_MAX;
-}
-
 /* What a program with this identity and name announces. */
 static size_t announcement(unsigned char *buf, const char *app,
                            const char *name, unsigned char flags)
@@ -4898,8 +4880,7 @@ static void test_app_id_packet(void)
 {
     PT_Context *pub = (PT_Context *)g_ctx;
     unsigned char pkt[PT_DISCOVERY_MAX];
-    const char *name;
-    size_t namelen, len;
+    size_t len;
     static const unsigned char plain[] =
         { 'P', 'T', 'L', 'K', 2, 0, 'B', 'o', 'b', 0 };
     static const unsigned char with[] =
@@ -4908,14 +4889,10 @@ static void test_app_id_packet(void)
     printf("[app_id_packet]\n");
     len = announcement(pkt, NULL, "Bob", PT_DISCOVERY_FLAG_ANNOUNCE);
     CHECK(len == sizeof(plain) && memcmp(pkt, plain, len) == 0,
-          "no identity: the bytes are as before");
-    CHECK(parse_discovery_1_14_1(pkt, len, &name, &namelen) == 1,
-          "1.14.1 reads them");
+          "no identity: the name follows the header");
     len = announcement(pkt, "g1", "Bob", PT_DISCOVERY_FLAG_ANNOUNCE);
     CHECK(len == sizeof(with) && memcmp(pkt, with, len) == 0,
           "with identity: as documented");
-    CHECK(parse_discovery_1_14_1(pkt, len, &name, &namelen) == 0,
-          "1.14.1 drops it");
     len = announcement(pkt, "123456789012345",
                        "1234567890123456789012345678901",
                        PT_DISCOVERY_FLAG_ANNOUNCE);
@@ -6176,22 +6153,6 @@ static void test_held_dial_is_the_apps(void)
     PT_Poll((PT_Context *)g_ctx);
     CHECK(g_errors == 1, "its failure is reported");
     g_ctx->platform_ops = saved;
-    reset_all_peers();
-}
-
-/* 1.x code still says the old names. */
-static void test_old_names(void)
-{
-    PT_Context *pub = (PT_Context *)g_ctx;
-    PT_Peer *p;
-
-    printf("[old_names]\n");
-    reset_all_peers();
-    p = (PT_Peer *)fresh_peer(PT_PEER_DISCOVERED);
-    CHECK(PT_PeerName(p) == PT_GetPeerName(p) &&
-          PT_PeerAddress(p) == PT_GetPeerAddress(p) &&
-          PT_LocalAddress(pub) == PT_GetLocalAddress(pub),
-          "the old names are the same calls");
     reset_all_peers();
 }
 
@@ -8565,7 +8526,6 @@ static void (*const g_tests[])(void) = {
     test_fast_oversize_incoming,
     test_repeated_faults,
     test_failed_dials_reported,
-    test_old_names,
     test_mesh_timer_after_wrap,
     test_stamps_after_wrap,
     test_app_dial_after_auto_mesh,
