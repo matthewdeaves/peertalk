@@ -1,14 +1,14 @@
 # cppcheck suppressions for the PeerTalk SDK.
-#
 # Policy: never silently ignore a static-analysis finding.  Every entry here
 # is a documented rationale for why the finding is not actionable.  Real
 # defects, dead code, and unused variables are NOT suppressed -- fix those.
+# (No line of a lone hash here: cppcheck 2.13, which CI has, takes it for an entry.)
 
 # --- Library analysed without its consumers -------------------------------
 # cppcheck sees only src/ (the library), not tests/ or the demo apps, so:
 #  * every exported PT_* function looks "never used" (unusedFunction), and
 #  * public entry points only called by a sibling in the same .c (e.g.
-#    PT_Send from PT_Broadcast, PT_EnableDebugBroadcast) look TU-local
+#    PT_Send from PT_Broadcast, PT_StartDebugBroadcast) look TU-local
 #    (staticFunction).
 # They are the SDK's public interface (include/peertalk.h) and must stay
 # extern.  Two internal helpers -- pt_complete_connect / pt_drain_disconnect

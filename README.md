@@ -16,47 +16,125 @@ finds the others by itself, and talks to them as an equal.
 See it at work in [FuseBots](https://github.com/matthewdeaves/FuseBots), a game
 for up to four players across four decades of Macs.
 
+## What it does not do
+
+- **No internet play.** It finds machines on the same subnet only. Nothing
+  crosses a router, and there is no matchmaking or NAT traversal. No IPv6.
+- **No security.** Nothing is encrypted or checked for who sent it. Use it on
+  a network you trust, and treat what arrives as untrusted input.
+- **No conversion of your data.** Byte order is yours to handle between
+  68k/PPC (big-endian) and Intel/ARM. So are character sets: a classic Mac
+  types names in MacRoman, a modern machine usually in UTF-8.
+- **No big transfers.** A message is at most 4096 bytes; split anything longer.
+- **No large crowds.** A classic Mac links to at most 8 other machines.
+- **One program per machine** can use it at a time.
+- **No matching of programs unless you ask.** Name yours with `PT_SetAppID`, as
+  below, or every PeerTalk program on the network joins every other.
+
 ## Works on
 
-| Computer | Networking |
-|---|---|
-| Mac SE and other 68k Macs | MacTCP |
-| Power Macs with classic Mac OS | MacTCP or Open Transport |
-| Mac OS X 10.4 and later, PowerPC, Intel and Apple Silicon | Built in |
-| Linux | Built in |
+| Mac | System | Build for |
+|---|---|---|
+| Mac SE and other 68000 Macs | 6 or 7 | 68k, MacTCP |
+| 68030 and 68040 | with MacTCP | 68k, MacTCP |
+| 68030 and 68040 | 7.6.1 to 8.1 with Open Transport | 68k, Open Transport (it builds; never run on a real Mac) |
+| Power Mac | with MacTCP | PPC, MacTCP |
+| Power Mac | 7.6.1 to 9 with Open Transport | PPC, Open Transport |
+| Power Mac | 8.6 to 9 with CarbonLib | Carbon (the example has run on emulated Mac OS 9.2.2; never on a real Mac) |
+| Mac OS X 10.4 and later (PowerPC, Intel, Apple Silicon) | | native |
+| Linux | | native |
+
+A 64-bit big-endian host (ppc64, s390x) is not supported.
 
 ## A quick look
 
+A whole program, in order. The top of the file:
+
 ```c
-#include "peertalk.h"
+#include <stdio.h>     /* printf */
+#include <unistd.h>    /* usleep */
+#include <clog.h>
+#include <peertalk.h>
 
-PT_Context *ctx;
-PT_Init(&ctx, "MyApp");
-
-PT_OnPeerDiscovered(ctx, on_discovered, NULL);
-PT_OnConnected(ctx, on_connected, NULL);
-PT_OnMessage(ctx, MSG_CHAT, on_chat, NULL);
-
-PT_RegisterMessage(ctx, MSG_CHAT, PT_RELIABLE);
-PT_StartDiscovery(ctx);
-PT_EnableAutoMesh(ctx, 1);   /* stay connected to everyone we discover */
-
-while (running) {
-    PT_Poll(ctx);            /* everything happens in here */
-}
-
-PT_Shutdown(ctx);
+#define MSG_CHAT 1     /* your own message types: 0 to 253 */
+static PT_Context *ctx;
 ```
 
-Every function is explained in one header,
+What PeerTalk calls back:
+
+```c
+static void on_connected(PT_Peer *peer, void *user_data)
+{
+    PT_Send(ctx, peer, MSG_CHAT, "hello", 5);
+}
+
+static void on_chat(PT_Peer *peer, unsigned char type, const void *data,
+                    size_t len, void *user_data)
+{
+    printf("%s: %.*s\n", PT_GetPeerName(peer), (int)len, (const char *)data);
+}
+```
+
+Starting up:
+
+```c
+static int start(const char *name)
+{
+    clog_init("MyApp", CLOG_LVL_WARN);   /* first, so a failure says why */
+    if (PT_Init(&ctx, name) != PT_OK)    /* the name the others see */
+        return 0;
+    if (PT_SetAppID(ctx, "my game 1") != PT_OK)  /* meet only others */
+        return 0;                                /* running this */
+    PT_RegisterMessage(ctx, MSG_CHAT, PT_RELIABLE);
+    PT_OnConnected(ctx, on_connected, NULL);
+    PT_OnMessage(ctx, MSG_CHAT, on_chat, NULL);
+    PT_EnableAutoMesh(ctx, 1);           /* stay connected to everyone */
+    return PT_StartDiscovery(ctx) == PT_OK;
+}
+```
+
+And the main loop:
+
+```c
+int main(void)
+{
+    int frames = 3000;         /* half a minute; yours ends on quit */
+
+    if (!start("Alice"))
+        return 1;
+    while (frames-- > 0) {
+        PT_Poll(ctx);          /* everything happens in here */
+        usleep(10000);         /* your game's frame, or a pause */
+    }
+    PT_Shutdown(ctx);
+    clog_shutdown();
+    return 0;
+}
+```
+
+`PT_Poll` never waits, so a loop with nothing else to do needs a pause, or it
+takes a whole processor. On a classic Mac `WaitNextEvent` is the pause.
+
+Two complete programs: [`examples/classic/`](examples/classic) is a classic Mac
+application with its event loop, and [`examples/chat.c`](examples/chat.c) is a
+small chat for Mac OS X and Linux:
+
+```sh
+cmake -B build && cmake --build build
+./build/peertalk_chat alice      # and on another machine: bob
+```
+
+Every function and every rule for calling it is in one header,
 [`include/peertalk.h`](include/peertalk.h).
 
 ## How it works
 
 - **Finding peers.** Each machine announces itself with a UDP broadcast. You get
-  one callback when a peer appears and another when it goes.
+  one callback when a peer appears and another when it goes. The first one comes
+  again when a connection ends and the peer is still there, with no loss in
+  between, so do not count players by it.
 - **Connecting.** Call `PT_EnableAutoMesh(ctx, 1)` and PeerTalk connects to
-  everyone it finds. Prefer to choose? Call `PT_Connect` yourself.
+  everyone it finds. Prefer to choose? Call `PT_Connect`.
 - **Sending.** Register each message type as `PT_RELIABLE` (TCP, in order, up to
   4096 bytes) or `PT_FAST` (UDP, may be lost, up to 1400 bytes). Then `PT_Send`
   to one peer or `PT_Broadcast` to all.
@@ -65,37 +143,26 @@ Every function is explained in one header,
 
 ## Add it to your project
 
+These pages and the examples describe 2.0.0. Coming from 1.x, see
+[upgrading](docs/details.md#upgrading-to-200).
+
 ```cmake
 include(FetchContent)
-FetchContent_Declare(clog
-    GIT_REPOSITORY https://github.com/matthewdeaves/clog.git
-    GIT_TAG        v1.5.1
-    GIT_SHALLOW    TRUE
-)
 set(CLOG_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-FetchContent_MakeAvailable(clog)
-
-FetchContent_Declare(peertalk
-    GIT_REPOSITORY https://github.com/matthewdeaves/peertalk.git
-    GIT_TAG        v1.14.1
-    GIT_SHALLOW    TRUE
-)
 set(PEERTALK_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-FetchContent_MakeAvailable(peertalk)
+FetchContent_Declare(clog GIT_TAG v1.7.3 GIT_SHALLOW TRUE
+    GIT_REPOSITORY https://github.com/matthewdeaves/clog.git)
+FetchContent_Declare(peertalk GIT_TAG v2.0.0 GIT_SHALLOW TRUE
+    GIT_REPOSITORY https://github.com/matthewdeaves/peertalk.git)
+FetchContent_MakeAvailable(clog peertalk)
 target_link_libraries(myapp PRIVATE peertalk clog)
 ```
 
-## Three rules
-
-1. Call `PT_Poll` often. If your app goes quiet for 8 seconds, the others drop it.
-2. Don't call `PT_Poll` from inside a callback.
-3. On a Classic Mac, allocate the memory your app must have before `PT_Init`.
-   PeerTalk sizes itself from what is left.
-
 ## Read more
 
-- [PeerTalk in detail](docs/details.md): lost connections, memory use, how much
-  an old Mac can take, and moving up from 1.13
+- [PeerTalk in detail](docs/details.md): memory use, how much an old Mac can
+  take, and what changes when you upgrade
+- [When machines do not see each other](docs/troubleshooting.md)
 - [Building it yourself](docs/building.md) and [testing](docs/testing.md)
 - [How it is designed](ARCHITECTURE.md)
 

@@ -7,7 +7,7 @@
  * messages of increasing sizes (10B to 4KB on Mac, 10B to 65KB on POSIX)
  * with 1s spacing. Both validate integrity of received messages.
  *
- * PASS: sent > 0, received >= 1, integrity OK
+ * PASS: every size sent, every size received, in order and intact
  * Auto-exit: After all sizes sent + grace period, or solo timeout
  */
 
@@ -25,10 +25,6 @@ static const size_t test_sizes[] = {
     10, 100, 500, 1000, 2000, PT_MAX_MESSAGE_SIZE
 };
 #define NUM_TEST_SIZES 6
-#ifndef PT_PLATFORM_POSIX
-/* Classic Mac: no malloc after init */
-#define CHAT_SEND_BUF_SIZE PT_MAX_MESSAGE_SIZE
-#endif
 
 static int g_size_index = 0;
 static unsigned long g_last_send_time = 0;
@@ -37,47 +33,15 @@ static unsigned long g_all_sent_time = 0;
 
 static void send_chat_msg(void)
 {
+    static char send_buf[PT_MAX_MESSAGE_SIZE]; /* no malloc on a classic Mac */
     size_t msg_len;
     size_t i;
-#ifdef PT_PLATFORM_POSIX
-    char *buf;
-#else
-    static char send_buf[CHAT_SEND_BUF_SIZE];
-#endif
 
     if (g_size_index >= NUM_TEST_SIZES || !g_peer) {
         return;
     }
 
     msg_len = test_sizes[g_size_index];
-
-#ifdef PT_PLATFORM_POSIX
-    buf = (char *)malloc(msg_len);
-    if (!buf) return;
-
-    for (i = 0; i < msg_len; i++) {
-        buf[i] = (char)('A' + (i % 26));
-    }
-
-    TEST_LOG("[SEND] %lu bytes", (unsigned long)msg_len);
-
-    if (PT_Send(g_ctx, g_peer, MSG_CHAT, buf, msg_len) != PT_OK) {
-        TEST_WARN("Send failed (%lu bytes)",
-                  (unsigned long)msg_len);
-    } else {
-        g_msgs_sent++;
-    }
-
-    free(buf);
-#else
-    /* Classic Mac: use static buffer, skip messages that don't fit */
-    if (msg_len > CHAT_SEND_BUF_SIZE) {
-        TEST_LOG("[SKIP] %lu bytes > buffer",
-                 (unsigned long)msg_len);
-        g_size_index++;
-        return;
-    }
-
     for (i = 0; i < msg_len; i++) {
         send_buf[i] = (char)('A' + (i % 26));
     }
@@ -85,12 +49,11 @@ static void send_chat_msg(void)
     TEST_LOG("[SEND] %lu bytes", (unsigned long)msg_len);
 
     if (PT_Send(g_ctx, g_peer, MSG_CHAT, send_buf, msg_len) != PT_OK) {
-        TEST_WARN("Send failed (%lu bytes)",
+        TEST_FAIL("send failed (%lu bytes)",
                   (unsigned long)msg_len);
     } else {
         g_msgs_sent++;
     }
-#endif
 
     g_size_index++;
     g_last_send_time = test_time_sec();
@@ -99,7 +62,7 @@ static void send_chat_msg(void)
 static void on_discovered(PT_Peer *peer, void *data)
 {
     (void)data;
-    TEST_LOG("[DISCOVERED] %s", PT_PeerName(peer));
+    TEST_LOG("[DISCOVERED] %s", PT_GetPeerName(peer));
 
     if (test_should_connect(peer)) {
         PT_Connect(g_ctx, peer);
@@ -112,20 +75,23 @@ static void on_connected(PT_Peer *peer, void *data)
     g_connected = 1;
     g_peer = peer;
     test_mark_connected();
-    TEST_LOG("[CONNECTED] %s", PT_PeerName(peer));
+    TEST_LOG("[CONNECTED] %s", PT_GetPeerName(peer));
     TEST_LOG("Sending %d test messages...", NUM_TEST_SIZES);
 }
 
-static void on_chat(PT_Peer *peer, const void *data,
+static void on_chat(PT_Peer *peer, unsigned char type, const void *data,
                      size_t len, void *user)
 {
     const char *msg = (const char *)data;
     int valid = 1;
     size_t i;
-    (void)user;
+    (void)user; (void)type;
     (void)peer;
 
-    for (i = 0; i < len; i++) {
+    if (g_msgs_received >= NUM_TEST_SIZES ||
+        len != test_sizes[g_msgs_received]) valid = 0;
+
+    for (i = 0; valid && i < len; i++) {
         if (msg[i] != (char)('A' + (i % 26))) {
             valid = 0;
             break;
@@ -145,17 +111,10 @@ static void on_disconnected(PT_Peer *peer,
 {
     (void)data;
     TEST_LOG("[DISCONNECTED] %s (%s)",
-             PT_PeerName(peer), test_reason_str(reason));
+             PT_GetPeerName(peer), test_reason_str(reason));
     g_connected = 0;
     g_peer = NULL;
     g_running = 0;
-}
-
-static void on_error(PT_Peer *peer, PT_Status error, const char *desc,
-                     void *data)
-{
-    (void)peer; (void)data;
-    TEST_WARN("[ERROR] %d: %s", (int)error, desc ? desc : "");
 }
 
 int main(int argc, char **argv)
@@ -164,21 +123,7 @@ int main(int argc, char **argv)
     unsigned long poll_count = 0;
     int passed;
 
-    test_install_signal_handler();
-    test_init_toolbox();
-    test_init_logging("test_chat");
-
-    TEST_LOG("=== test_chat ===");
-    TEST_LOG("Name: %s", name);
-
-    if (PT_Init(&g_ctx, name) != PT_OK) {
-        TEST_WARN("PT_Init FAILED");
-        TEST_LOG("*** FAIL: PT_Init failed ***");
-        test_shutdown_logging();
-        return 1;
-    }
-    TEST_LOG("PT_Init OK");
-    test_remote_log_enable(g_ctx);
+    if (!test_start(&g_ctx, name, "test_chat")) return 1;
 
     PT_RegisterMessage(g_ctx, MSG_CHAT, PT_RELIABLE);
 
@@ -186,27 +131,11 @@ int main(int argc, char **argv)
     PT_OnConnected(g_ctx, on_connected, NULL);
     PT_OnDisconnected(g_ctx, on_disconnected, NULL);
     PT_OnMessage(g_ctx, MSG_CHAT, on_chat, NULL);
-    PT_OnError(g_ctx, on_error, NULL);
 
-    if (PT_StartDiscovery(g_ctx) != PT_OK) {
-        TEST_WARN("PT_StartDiscovery FAILED");
-        TEST_LOG("*** FAIL: Discovery failed ***");
-        PT_Shutdown(g_ctx);
-        test_shutdown_logging();
-        return 1;
-    }
-    TEST_LOG("Discovery started, waiting...");
+    if (!test_discover(g_ctx)) return 1;
     test_mark_start();
 
-    while (g_running) {
-        PT_Poll(g_ctx);
-        poll_count++;
-
-        if (test_solo_timeout()) {
-            TEST_LOG("Solo timeout (%ds). Exiting.",
-                     TEST_SOLO_TIMEOUT_SEC);
-            break;
-        }
+    while (g_running && test_poll(g_ctx, &poll_count)) {
 
         /* Send messages with 1s spacing */
         if (g_connected && !g_all_sent) {
@@ -236,8 +165,8 @@ int main(int argc, char **argv)
     TEST_LOG("Sent: %d, Received: %d", g_msgs_sent, g_msgs_received);
     TEST_LOG("Integrity: %s", g_integrity_ok ? "ok" : "CORRUPT");
 
-    passed = g_integrity_ok && (g_msgs_sent > 0) &&
-             (g_msgs_received >= 1);
+    passed = test_verdict(g_integrity_ok && (g_msgs_sent == NUM_TEST_SIZES) &&
+                          (g_msgs_received == NUM_TEST_SIZES));
 
     if (passed) {
         TEST_LOG("*** PASS ***");

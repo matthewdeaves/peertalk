@@ -28,6 +28,7 @@ OUT="$REPO/build-docker/mesh"
 mounts=(-v "$REPO":/pt -v "$CLOG":/clog:ro)
 run=(docker run --cpus 0.66 --user "$(id -u)" "${mounts[@]}" -w /pt)
 
+# shellcheck disable=SC2317  # the trap below calls it
 cleanup() {
     docker rm -f "$ID-a" "$ID-b" "$ID-c" >/dev/null 2>&1
     docker network rm "$ID" >/dev/null 2>&1

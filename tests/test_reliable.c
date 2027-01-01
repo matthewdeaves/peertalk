@@ -49,7 +49,7 @@ static unsigned long g_moves_done_time = 0;
 
 static const char *safe_peer_name(const PT_Peer *peer)
 {
-    const char *n = PT_PeerName(peer);
+    const char *n = PT_GetPeerName(peer);
     return (n && n[0]) ? n : "(unknown)";
 }
 
@@ -69,7 +69,7 @@ static void send_move(PT_Peer *peer)
              move.to_row, move.to_col);
 
     if (PT_Send(g_ctx, peer, MSG_MOVE, &move, sizeof(move)) != PT_OK) {
-        TEST_WARN("Failed to send move %d", move.move_num);
+        TEST_FAIL("could not send move %d", g_moves_sent + 1);
     }
     g_moves_sent++;
     g_my_turn = 0;
@@ -79,7 +79,9 @@ static void on_discovered(PT_Peer *peer, void *data)
 {
     (void)data;
     TEST_LOG("[DISCOVERED] %s", safe_peer_name(peer));
-    if (!g_connected && !g_moves_done) {
+    /* one side dials, goes first and sends the broadcast; the other is
+       judged on receiving it */
+    if (!g_connected && !g_moves_done && PT_ShouldInitiate(g_ctx, peer)) {
         g_initiated = 1;
         PT_Connect(g_ctx, peer);
     }
@@ -101,14 +103,14 @@ static void on_connected(PT_Peer *peer, void *data)
     }
 }
 
-static void on_move(PT_Peer *peer, const void *data,
+static void on_move(PT_Peer *peer, unsigned char type, const void *data,
                      size_t len, void *user)
 {
     const MoveMsg *move;
-    (void)user;
+    (void)user; (void)type;
 
     if (len < sizeof(MoveMsg)) {
-        TEST_WARN("Invalid move size: %lu", (unsigned long)len);
+        TEST_FAIL("invalid move size: %lu", (unsigned long)len);
         return;
     }
 
@@ -173,10 +175,10 @@ static void on_move(PT_Peer *peer, const void *data,
 }
 
 /* T076: Game-over broadcast callback */
-static void on_game_over(PT_Peer *peer, const void *data,
+static void on_game_over(PT_Peer *peer, unsigned char type, const void *data,
                           size_t len, void *user)
 {
-    (void)peer; (void)user;
+    (void)peer; (void)user; (void)type;
     if (len >= 9 && memcmp(data, "GAME_OVER", 9) == 0) {
         TEST_LOG("[RECV] Broadcast: GAME_OVER from %s",
                  safe_peer_name(peer));
@@ -195,34 +197,13 @@ static void on_disconnected(PT_Peer *peer,
     g_running = 0;
 }
 
-static void on_error(PT_Peer *peer, PT_Status error, const char *desc,
-                     void *data)
-{
-    (void)peer; (void)data;
-    TEST_WARN("[ERROR] %d: %s", (int)error, desc ? desc : "");
-}
-
 int main(int argc, char **argv)
 {
     const char *name = test_parse_name(argc, argv);
     unsigned long poll_count = 0;
     int passed;
 
-    test_install_signal_handler();
-    test_init_toolbox();
-    test_init_logging("test_reliable");
-
-    TEST_LOG("=== test_reliable ===");
-    TEST_LOG("Name: %s", name);
-
-    if (PT_Init(&g_ctx, name) != PT_OK) {
-        TEST_WARN("PT_Init FAILED");
-        TEST_LOG("*** FAIL: PT_Init failed ***");
-        test_shutdown_logging();
-        return 1;
-    }
-    TEST_LOG("PT_Init OK");
-    test_remote_log_enable(g_ctx);
+    if (!test_start(&g_ctx, name, "test_reliable")) return 1;
 
     PT_RegisterMessage(g_ctx, MSG_MOVE, PT_RELIABLE);
     PT_RegisterMessage(g_ctx, MSG_GAME_OVER, PT_RELIABLE);
@@ -232,27 +213,11 @@ int main(int argc, char **argv)
     PT_OnDisconnected(g_ctx, on_disconnected, NULL);
     PT_OnMessage(g_ctx, MSG_MOVE, on_move, NULL);
     PT_OnMessage(g_ctx, MSG_GAME_OVER, on_game_over, NULL);
-    PT_OnError(g_ctx, on_error, NULL);
 
-    if (PT_StartDiscovery(g_ctx) != PT_OK) {
-        TEST_WARN("PT_StartDiscovery FAILED");
-        TEST_LOG("*** FAIL: Discovery failed ***");
-        PT_Shutdown(g_ctx);
-        test_shutdown_logging();
-        return 1;
-    }
-    TEST_LOG("Discovery started, waiting...");
+    if (!test_discover(g_ctx)) return 1;
     test_mark_start();
 
-    while (g_running) {
-        PT_Poll(g_ctx);
-        poll_count++;
-
-        if (test_solo_timeout()) {
-            TEST_LOG("Solo timeout (%ds). Exiting.",
-                     TEST_SOLO_TIMEOUT_SEC);
-            break;
-        }
+    while (g_running && test_poll(g_ctx, &poll_count)) {
 
         /* T076: Broadcast phase — first mover broadcasts game-over
            after moves are done, then wait for receipt or timeout */
@@ -287,9 +252,9 @@ int main(int argc, char **argv)
     {
         int broadcast_ok = g_initiated ? g_broadcast_sent
                                        : g_broadcast_received;
-        passed = (g_moves_sent == TOTAL_TURNS &&
-                  g_moves_received == TOTAL_TURNS &&
-                  g_order_valid && g_payload_valid && broadcast_ok);
+        passed = test_verdict(g_moves_sent == TOTAL_TURNS &&
+                              g_moves_received == TOTAL_TURNS &&
+                              g_order_valid && g_payload_valid && broadcast_ok);
     }
 
     if (passed) {

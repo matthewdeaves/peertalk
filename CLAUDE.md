@@ -26,60 +26,26 @@ These 11 principles govern ALL implementation decisions. Full text: `.specify/me
 ## Project Structure
 
 ```
-include/peertalk.h          # Single public header (C89, 31 functions)
+include/peertalk.h          # Single public header (C89)
 src/core/                   # Platform-independent core
 src/platform/posix/         # BSD sockets + select()
 src/platform/mactcp/        # MacTCP async parameter blocks (68k)
 src/platform/opentransport/ # OT endpoints + notifiers (PPC)
-tests/                      # Four test apps (C11 on POSIX)
+examples/chat.c             # A complete program (Mac OS X and Linux)
+tests/                      # Test apps (C11 on POSIX) and test_seam
 specs/001-peertalk-sdk/     # Spec, plan, tasks, contracts, research
 ```
 
 ## Build Commands
 
-clog dependency: `$CLOG_DIR` (defaults to `~/clog`) — built from source via `add_subdirectory` (no pre-built library needed).
+clog dependency: fetched from GitHub, or built from a local checkout with `-DCLOG_DIR=$CLOG_DIR` (no pre-built library needed).
 
-```bash
-# POSIX (build/)
-mkdir -p build && cd build && cmake .. -DCLOG_DIR=$CLOG_DIR && make
-
-# 68k MacTCP (build-68k/) — for Mac SE
-mkdir -p build-68k && cd build-68k && \
-cmake .. -DCMAKE_TOOLCHAIN_FILE=$RETRO68_TOOLCHAIN/m68k-apple-macos/cmake/retro68.toolchain.cmake \
-  -DPT_PLATFORM=MACTCP -DCLOG_DIR=$CLOG_DIR && make
-
-# PPC Open Transport (build-ppc-ot/) — for Performa 6400
-mkdir -p build-ppc-ot && cd build-ppc-ot && \
-cmake .. -DCMAKE_TOOLCHAIN_FILE=$RETRO68_TOOLCHAIN/powerpc-apple-macos/cmake/retroppc.toolchain.cmake \
-  -DPT_PLATFORM=OT -DCLOG_DIR=$CLOG_DIR && make
-
-# 68k Open Transport (build-68k-ot/) — for Performa 630
-mkdir -p build-68k-ot && cd build-68k-ot && \
-cmake .. -DCMAKE_TOOLCHAIN_FILE=$RETRO68_TOOLCHAIN/m68k-apple-macos/cmake/retro68.toolchain.cmake \
-  -DPT_PLATFORM=OT -DCLOG_DIR=$CLOG_DIR && make
-
-# PPC MacTCP (build-ppc-mactcp/) — for Performa 6200
-mkdir -p build-ppc-mactcp && cd build-ppc-mactcp && \
-cmake .. -DCMAKE_TOOLCHAIN_FILE=$RETRO68_TOOLCHAIN/powerpc-apple-macos/cmake/retroppc.toolchain.cmake \
-  -DPT_PLATFORM=MACTCP -DCLOG_DIR=$CLOG_DIR && make
-
-# Carbon (build-carbon/) — carbonised OT backend, RetroConsole GUI app.
-# Runtime target is Classic Mac OS 8.6-9 (has OT + CarbonLib), NOT OS X:
-# Open Transport is absent from every OS X version (CarbonLib is present but
-# there's no OT CFM lib), so a Carbon-OT app dies with cfragNoLibraryErr on
-# OS X — verified on the G3 (10.3.9) and G5 (10.5). On OS X PPC use the native
-# fat POSIX build above (BSD sockets). No 8.6-9 machine is in the fleet, so
-# this target currently builds-clean but has no local runtime.
-mkdir -p build-carbon && cd build-carbon && \
-cmake .. -DCMAKE_TOOLCHAIN_FILE=$RETRO68_TOOLCHAIN/powerpc-apple-macos/cmake/retrocarbon.toolchain.cmake \
-  -DPT_PLATFORM=OT -DCLOG_DIR=$CLOG_DIR && make
-
-# Fat Mac OS X (PPC + Intel, 10.4-10.7) -- NOT CMake. Reuses pt_posix.c on
-# a vintage Intel Lion host (Xcode 3.2.6 / 10.4u SDK). Driven over ssh:
-#   rsync repo + clog to the host, then:
-CLOG_DIR=~/clog tools/build-macosx-fat.sh   # run on the OS X build host
-# See tools/build-macosx-fat.md for the full workflow + known warnings.
-```
+The commands for POSIX and every classic target are in [docs/building.md](docs/building.md), and only there.
+The names used for the classic build folders: `build-68k` (Mac SE), `build-ppc-ot` (Performa 6400),
+`build-68k-ot` (Performa 630), `build-ppc-mactcp` (Performa 6200) and `build-carbon`. The fat Mac OS X build is
+`tools/build-macosx-fat.sh`, run on a vintage Intel Lion host: see `tools/build-macosx-fat.md`.
+Open Transport is absent from every Mac OS X version, so the Carbon build is for Classic Mac OS 8.6-9 only.
+What has run where is in [docs/testing.md](docs/testing.md).
 
 ## Architecture Notes
 
@@ -105,55 +71,47 @@ regressions rather than merely exercising code. Wire new tests into `main()`.
 core + backend. It runs `tools/cppcheck.sh`, clang-tidy (bugprone/cert/
 clang-analyzer/..., minus the known-noise checks listed in the script),
 scan-build, `test_seam` under ASan+UBSan, the classic-backend tests and the
-layering check; any finding fails it. Pass stage names (`layers cppcheck tidy
-scan sanitize classic`) to run a subset. Needs LLVM's
+layering check and the `health` target; any finding fails it. Pass stage names
+(`layers c89 health cppcheck tidy scan sanitize`) to run a subset. Needs LLVM's
 clang-tidy/scan-build (`brew install llvm`; found at
 `/opt/homebrew/opt/llvm/bin` automatically).
+
+`cmake --build build --target health` (needs lizard 1.24.3, cppcheck and jscpd
+5.4.4) holds functions to 80 lines of code and complexity 15, with no dead code
+and no new clone of 10 lines. Sizes are lizard and not clang-tidy, which has no
+cyclomatic limit (its cognitive one fails other functions than this one did).
+Include layering stays `tools/check-layers.sh`: the rules cover system headers,
+`#if` branches and call names, which include folders per CMake target cannot
+refuse.
 
 ### TCP Keepalive
 
 PeerTalk sends keepalive frames (type `PT_MSG_TYPE_KEEPALIVE` = 254) every `PT_KEEPALIVE_INTERVAL` (2 s) on an idle link, and drops a link with no incoming TCP data for `PT_TCP_TIMEOUT` (8 s). Apps that send only `PT_FAST` messages therefore keep their links, and a dead peer is noticed in about 8 s. An app must keep calling `PT_Poll` (also in menus and during loads longer than a few seconds).
 
-- Zero-payload 4-byte TCP frame: `[0x00 0x00 0xFE 0x00]`
+- A keep-alive is a 10-byte TCP frame: the 4-byte header `[0x00 0x06 0xFE 0x00]` and six zero bytes. 1.14 sends none of the six and skips them
+- A peer that sends the six is 2.0 or later: while fast messages go to it, a keep-alive goes every `PT_KEEPALIVE_SPARSE` (5 s)
 - `last_tcp_send` per peer tracks when TCP data was last sent; keepalive fires when idle
-- Receiver silently consumes keepalive (no callback registered, `TCPRcv` updates `last_tcp_activity`)
+- Receiver silently consumes keepalive (no callback); receipt updates `last_tcp_activity`
 - Type 254 is reserved — `PT_RegisterMessage` rejects it (like type 255/GOODBYE)
 
 ### Disconnect Semantics (QUIT vs ERROR)
 
-`on_disconnected`'s reason reflects the *transport* event, and `PT_QUIT` requires a buffered **goodbye frame** (`PT_MSG_TYPE_GOODBYE` = 255) arriving before the close:
-
-- **`PT_Disconnect` / `PT_DisconnectAll`** (mid-run) send a goodbye first → the partner buffers it → **`PT_QUIT`**.
-- **`PT_Shutdown`** deliberately sends **no** goodbye (sends are queued and asynchronous, and shutdown does not wait: a goodbye to a dead peer would hold up quitting) and closes gracelessly on every backend (OT `OTSndDisconnect`/MacTCP `TCPAbort` → RST; POSIX `close()` → FIN). A peer still connected at our shutdown therefore sees **`PT_DISCONNECT_ERROR`**, *uniformly across all three platforms* — this is by design, not an OT wart.
-- The **clean-quit signal at shutdown is the UDP leave broadcast** (`PT_DISCOVERY_FLAG_LEAVE`, v1.11.0), which fires the partner's **`on_peer_lost`**. On the partner, handling our RST marks its slot for us DISCONNECTED but leaves `in_use` set, so its leave handler still finds us whichever arrives first and `on_peer_lost` fires either way. The TCP side is not order-independent: if the leave beats the TCP close, the partner releases the connection itself (reason `ERROR`) and discards any TCP data it has not yet read, so it can lose in-flight messages and never sees `QUIT`. Documented behaviour, not a bug to redesign around. Apps that need "did the peer leave cleanly?" should watch `on_peer_lost`, not the `on_disconnected` reason. Hardware-confirmed on the OT Mac (test_chat, Mac quits mid-exchange): partner logs `ERROR`, both sides exit cleanly, `Integrity: ok`.
+`PT_QUIT` means a goodbye frame (`PT_Disconnect`, `PT_DisconnectAll`) or a UDP leave (`PT_Shutdown`) was heard; anything else is `PT_DISCONNECT_ERROR`. A disconnect holds under auto-mesh. Details: `ARCHITECTURE.md`.
 
 ### Debug Broadcast Channel
 
 PeerTalk provides a general-purpose UDP debug broadcast channel (no clog coupling — Principle VII). Apps wire clog or any other output into it if desired.
 
-- `PT_EnableDebugBroadcast(ctx, 0)` — enables on default port `PT_DEBUG_PORT` (7356). Pass non-zero to override.
+- `PT_StartDebugBroadcast(ctx, 0)` — starts it on default port `PT_DEBUG_PORT` (7356). Pass non-zero to override.
 - `PT_DebugSend(ctx, msg, len)` — auto-prefixes `[name@ip] `, appends newline, broadcasts via UDP. No-op if disabled.
-- `PT_DisableDebugBroadcast(ctx)` — tears down cleanly, idempotent.
+- `PT_StopDebugBroadcast(ctx)` — tears down cleanly, idempotent.
 - Uses a separate static buffer (not `udp_send_buf`) to avoid conflicts with `PT_Send` during callbacks.
 - `PT_SetName()` rebuilds the debug prefix automatically if broadcast is active.
 - Monitor with: `socat -u UDP-RECV:7356,reuseaddr -`
 
 ### Remote Test-Log Capture (no FTP)
 
-The test harness (`tests/test_common.h`) mirrors every `TEST_LOG`/`TEST_WARN` line to the debug broadcast (each test app calls `test_remote_log_enable(ctx)` after `PT_Init`). So a full run log streams over UDP port 7356, tagged `[name@ip]` — the way to get logs off a machine with **no FTP** (the Mac SE), since a GUI APPL's stdout can't reach the LaunchAPPL out-file (see the Classic Mac test-apps gotcha).
-
-Procedure (run the sink + a POSIX peer on the host, launch the Mac binary, then read the capture):
-
-```bash
-# 1. capture (truncates per run -> always a clean log)
-timeout 55 socat -u UDP-RECV:7356,reuseaddr - > run.log &
-# 2. a POSIX peer for the Mac to talk to (also broadcasts; interleaved, tagged by IP)
-timeout 55 ./build/test_lifecycle --name POSIXHOST &
-# 3. run on the Mac (MCP execute_binary), then:
-grep '192.0.2.55' run.log    # SE's own lines; verdict line is "*** PASS ***"
-```
-
-Both sides' logs land in one file; filter by IP. Verified on the Mac SE (68k/MacTCP) and a PPC/OT Mac.
+See "Getting a run log off a machine with no FTP" in [docs/testing.md](docs/testing.md).
 
 ### Peer Ranking
 
@@ -163,7 +121,7 @@ Both sides' logs land in one file; filter by IP. Verified on the Mac SE (68k/Mac
 
 - **Listener counter**: `g_mactcp.listener_count` tracks active listeners via increment/decrement instead of scanning every TCP stream at the end of each poll.
 - **Pooled param blocks**: `g_mactcp.recv_pb` (TCPRcv) and `g_mactcp.bfr_ret_pb` (UDPBfrReturn) are pre-initialized at `mactcp_init()` with immutable fields (`ioCRefNum`, `csCode`, `ioCompletion`). Hot-path poll only sets per-call fields (`tcpStream`, `rcvBuff`, `rcvBuffLen`). Eliminates 4+ `memset()` calls per poll cycle.
-- **Cached discovery packet**: `ctx->discovery_pkt[]` is pre-built by `pt_discovery_build_packet()` at init and on `PT_SetName()`. Broadcast sends the cached buffer directly — no `strlen()`, `memcpy()`, or stack allocation per broadcast.
+- **Cached discovery packet**: `ctx->discovery_pkt[]` is pre-built by `pt_discovery_build_packet()` at init and on `PT_SetName()` and `PT_SetAppID()`. Broadcast sends the cached buffer directly — no `strlen()`, `memcpy()`, or stack allocation per broadcast.
 
 ## Code Style
 
@@ -198,8 +156,9 @@ platform decisions that this file cites as R1-R50.
 - Upgrade all nodes together across v1.14.0: keepalive went from 20 s to 2 s and a link silent for 8 s is dropped, so
   an older peer is timed out, and so is an app that stops calling `PT_Poll` for more than 8 s.
 - `PT_OK` from a reliable send means the message is delivered or the peer is reported disconnected. The largest reliable
-  message is bounded by the send queue (about 5.5 KB on a small Mac).
-- One instance per network namespace: a second fails in `PT_Init` (ports 7353-7355 are taken).
+  message is `PT_MAX_MESSAGE_SIZE` (4096 bytes) on every machine.
+- One instance per network namespace: another program gets `PT_ERR_PORT_TAKEN` (ports 7353-7355), a second context in the
+  same program `PT_ERR_ALREADY_RUNNING`.
 - The Carbon build runs on Classic Mac OS 8.6-9 only. OS X uses the POSIX backend: Open Transport has no CFM library there.
 - The platform seam stays a static vtable; non-lifecycle I/O calls shared core functions directly. Declined with reasons in
   `research.md` R50: accept and UDP as events, retiring `udp_listen`, a dynamic event-handler registry.

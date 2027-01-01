@@ -1,5 +1,7 @@
 # Public API Contract: peertalk.h
 
+Historical design record: `include/peertalk.h` is the API as it is.
+
 **Branch**: `001-peertalk-sdk` | **Date**: 2026-02-28
 
 This document defines the complete public API surface of the
@@ -397,7 +399,7 @@ poll-based architecture eliminates the need for locks.
 
 | Value | Reserved For |
 |-------|-------------|
-| Message type 254 | Internal TCP keepalive |
+| Message type 254 | Internal TCP keepalive; from 2.0.0 six bytes of timing (older peers skip them) |
 | Message type 255 | Internal goodbye message |
 | Discovery magic "PTLK" | Protocol identification |
 | Discovery version 2 | Current wire protocol version |

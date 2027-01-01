@@ -10,6 +10,7 @@ typedef struct ICMPReport ICMPReport;
 
 #define inProgress         1
 #define connectionClosing  (-23005)
+#define openFailed         (-23015)
 #define commandTimeout     (-23016)
 #define connectionTerminated (-23012)
 
@@ -33,7 +34,8 @@ typedef pascal void (*TCPNotifyUPP)(StreamPtr, unsigned short, Ptr,
                                     unsigned short, ICMPReport *);
 typedef pascal void (*UDPNotifyUPP)(StreamPtr, unsigned short, Ptr,
                                     ICMPReport *);
-#define NewTCPNotifyUPP(f)      (f)
+extern int fake_fail_upp;       /* the next TCP UPP is not had */
+#define NewTCPNotifyUPP(f)      (fake_fail_upp ? (fake_fail_upp = 0, (TCPNotifyUPP)0) : (f))
 #define NewUDPNotifyUPP(f)      (f)
 #define DisposeTCPNotifyUPP(f)  ((void)(f))
 #define DisposeUDPNotifyUPP(f)  ((void)(f))
@@ -58,7 +60,8 @@ typedef struct {
         struct {
             signed char ulpTimeoutValue, ulpTimeoutAction, validityFlags;
             unsigned char pushFlag, urgentFlag;
-            Ptr wdsPtr;
+            Ptr wdsPtr; unsigned long sendFree;
+            unsigned short sendLength; Ptr userDataPtr;
         } send;
         struct {
             signed char ulpTimeoutValue, ulpTimeoutAction, validityFlags;
@@ -88,12 +91,16 @@ typedef struct {
             Ptr userDataPtr;
         } create;
         struct {
+            unsigned short reserved;
             ip_addr remoteHost; tcp_port remotePort;
             Ptr wdsPtr; unsigned char checkSum;
+            unsigned short sendLength; Ptr userDataPtr;
+            tcp_port localPort;
         } send;
         struct {
             unsigned short timeOut; ip_addr remoteHost;
             tcp_port remotePort; Ptr rcvBuff; unsigned short rcvBuffLen;
+            unsigned short secondTimeStamp; Ptr userDataPtr;
         } receive;
     } csParam;
 } UDPiopb;
@@ -105,5 +112,7 @@ typedef struct {
     short          csCode;
     ip_addr        ourAddress;
 } GetAddrParamBlock;
+
+#define duplicateSocket        (-23017)
 
 #endif

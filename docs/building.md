@@ -2,44 +2,113 @@
 
 ## Prerequisites
 
-- [Retro68](https://github.com/autc04/Retro68) for Classic Mac cross-compilation (`$RETRO68_TOOLCHAIN`)
-- [clog](https://github.com/matthewdeaves/clog) — fetched automatically via FetchContent, or pass `-DCLOG_DIR=path` for a local checkout
+- CMake, make and a C compiler. That is all for Mac OS X and Linux.
+- For classic Mac, Retro68 with **Apple's Universal Interfaces**: see below.
+- [clog](https://github.com/matthewdeaves/clog) is fetched automatically, or
+  pass `-DCLOG_DIR=path` for a local checkout.
+
+## Retro68 and Apple's interfaces
+
+Retro68 comes with free "multiversal" headers. They have no `MacTCP.h` or
+`OpenTransport.h`, so PeerTalk does not build with them. You need Apple's
+Universal Interfaces (3.4 is the most tested; any 3.x should do). Apple put them
+in MPW, the Macintosh Programmer's Workshop: the file is the MPW 3.5 Golden
+Master, `MPW-GM.img.bin`. You have to find a copy yourself, and you may not
+pass it on.
+
+Then take one of two ways.
+
+**Build Retro68 yourself.** Follow [its own
+instructions](https://github.com/autc04/Retro68#readme): clone it with
+`--recursive`, put the interfaces in its `InterfacesAndLibraries` folder, and
+run `build-toolchain.bash` from an empty folder beside it. `$RETRO68_TOOLCHAIN`
+below is the `toolchain` folder it makes there.
+
+**Or use its public Docker image,** `ghcr.io/autc04/retro68`. It starts with the
+multiversal headers; give it your MPW file to get Apple's. Every classic target
+of PeerTalk builds in it then. `$RETRO68_TOOLCHAIN` is `/Retro68-build/toolchain`.
+
+```bash
+docker run -it --rm -v "$PWD:/root" \
+  -v /path/to/MPW-GM.img.bin:/mpw/MPW-GM.img.bin:ro \
+  -e INTERFACES=universal -e INTERFACESFILE=/mpw/MPW-GM.img.bin \
+  ghcr.io/autc04/retro68
+```
 
 ## Building
 
 ```bash
-# POSIX
-mkdir -p build && cd build && cmake .. && make
+# Mac OS X or Linux, with the example program build/peertalk_chat.
+# The cross builds below also make the classic example, peertalk_classic.
+# A program of yours links peertalk and clog: CMake brings the Open Transport
+# libraries with them.
+cmake -B build && cmake --build build
 
-# 68k MacTCP (Retro68 cross-compiler)
-mkdir -p build-68k && cd build-68k
-cmake .. -DCMAKE_TOOLCHAIN_FILE=$RETRO68_TOOLCHAIN/m68k-apple-macos/cmake/retro68.toolchain.cmake \
-  -DPT_PLATFORM=MACTCP && make
+T=$RETRO68_TOOLCHAIN
 
-# PPC Open Transport (Retro68 cross-compiler)
-mkdir -p build-ppc-ot && cd build-ppc-ot
-cmake .. -DCMAKE_TOOLCHAIN_FILE=$RETRO68_TOOLCHAIN/powerpc-apple-macos/cmake/retroppc.toolchain.cmake \
-  -DPT_PLATFORM=OT && make
+# 68k, MacTCP
+cmake -B build-68k -DPT_PLATFORM=MACTCP \
+  -DCMAKE_TOOLCHAIN_FILE=$T/m68k-apple-macos/cmake/retro68.toolchain.cmake
+# 68k, Open Transport
+cmake -B build-68k-ot -DPT_PLATFORM=OT \
+  -DCMAKE_TOOLCHAIN_FILE=$T/m68k-apple-macos/cmake/retro68.toolchain.cmake
+# PPC, MacTCP or Open Transport (-DPT_PLATFORM=MACTCP or OT)
+cmake -B build-ppc -DPT_PLATFORM=OT \
+  -DCMAKE_TOOLCHAIN_FILE=$T/powerpc-apple-macos/cmake/retroppc.toolchain.cmake
+# Carbon: Mac OS 8.6 to 9 with CarbonLib, Open Transport. Not Mac OS X,
+# which has no Open Transport: build natively there.
+cmake -B build-carbon -DPT_PLATFORM=OT \
+  -DCMAKE_TOOLCHAIN_FILE=$T/powerpc-apple-macos/cmake/retrocarbon.toolchain.cmake
+
+# then, for any of them
+cmake --build build-68k
 ```
+
+With no `CMAKE_BUILD_TYPE` and no `CFLAGS`, a build of PeerTalk itself is
+compiled with `-O2`. As part of your own project it takes your project's
+flags: ask for `-O2` there, or a 68000 takes nearly twice as long.
+
+## Running it on a classic Mac
+
+- **Your own 68000 code** must not be built with `-ffold-mem-offsets`, which
+  `-O2` turns on from GCC 14: GCC 16.1 loses the offsets of some stores with it.
+  Linking the `peertalk` target gives your program's files
+  `-fno-fold-mem-offsets`, where the compiler takes it. A library of yours that
+  does not link it needs the option itself. (1.14.1 does not hand it on: give
+  it to your program too.)
+- **Memory.** Give your application a `SIZE` resource of its own. Retro68's
+  default of 1 MB is too small once PeerTalk and the network drivers are in;
+  the examples ask for 2.5 MB, and 1.5 MB at least
+  ([`examples/classic/size.r`](../examples/classic/size.r), or
+  [`size-carbon.r`](../examples/classic/size-carbon.r) for Carbon, passed to
+  `add_application` with the sources).
+- **Getting it there.** `add_application(name ...)` makes `name.bin`
+  (MacBinary) and `name.dsk` (a disk image). A Mac application has a resource
+  fork, which an ordinary file copy loses, so move the `.bin`, which holds
+  both forks. Fetch it over FTP in binary mode (the Mac program Fetch unpacks
+  it as it arrives), or get it across any other way that keeps the bytes and
+  drop it on StuffIt Expander. Emulators can mount the `.dsk`.
+
+### All classic targets at once
+
+```bash
+RETRO68_TOOLCHAIN=/path/to/toolchain tools/build-classic.sh [OUTDIR]
+```
+
+### A release
+
+`tools/release.sh TAG` makes every file of a release from the tag: the Linux
+and classic Mac libraries, the source, the notes and the checksums. It needs
+git, Docker and two images of your own, named at the top of the script. It runs
+the Linux tests on the way, and publishes nothing.
 
 ### Fat Mac OS X binary (PPC + Intel, 10.4–10.7)
 
 The POSIX backend also builds as a single universal Mach-O that runs on any
 Mac OS X 10.4–10.7 machine, PowerPC or Intel. It needs a vintage build host
 (Intel Lion with Xcode 3.2.6 / the 10.4u SDK), not CMake — see
-[tools/build-macosx-fat.md](../tools/build-macosx-fat.md):
+[tools/build-macosx-fat.md](https://github.com/matthewdeaves/peertalk/blob/main/tools/build-macosx-fat.md).
 
 ```bash
 CLOG_DIR=~/clog tools/build-macosx-fat.sh   # run on the OS X build host
-```
-
-## Project Structure
-
-```
-include/peertalk.h          # Single public header (C89, 31 functions)
-src/core/                   # Platform-independent core
-src/platform/posix/         # BSD sockets + select()
-src/platform/mactcp/        # MacTCP async parameter blocks
-src/platform/opentransport/ # OT endpoints + notifiers
-tests/                      # test apps + test_seam core-logic unit tests
 ```

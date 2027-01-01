@@ -1,0 +1,13 @@
+# Functions allowed over the limits of the health target (CMakeLists.txt),
+# as file:function. Each needs a reason. Do not add a line to make it pass.
+
+# The fake MacTCP's one dispatch over every control call of the real driver.
+tests/classic/fake_mactcp.c:control
+# Each test program is one script, read top to bottom against its run log.
+tests/net_node.c:main
+tests/test_chat.c:main
+tests/test_fast.c:main
+tests/test_lifecycle.c:main
+tests/test_mesh.c:main
+tests/test_multi.c:main
+tests/test_reliable.c:main

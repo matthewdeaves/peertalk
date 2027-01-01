@@ -12,6 +12,8 @@
  *
  * Only compiled for 68k OT builds (CMAKE_SYSTEM_NAME = Retro68,
  * PT_PLATFORM = OT).
+ *
+ * The linker is their only caller, so analysers see no use and no prototype.
  */
 
 void __SLM11VTableDispatch(void) {}
