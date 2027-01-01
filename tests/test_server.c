@@ -1110,6 +1110,51 @@ static void test_descriptor_zero(void)
     close(saved);
 }
 
+/* A link dropped while a round is read takes its number out of the round: the
+   next socket to be given it is not read by what was seen of the old one. */
+static void reused_number(int dialling)
+{
+    PT_Context_Internal *in;
+    PT_Peer_Internal *a, *b;
+    PT_Event ev;
+    int one[2], two[2], fd;
+
+    start();
+    in = (PT_Context_Internal *)g_alpha.pt;
+    a = &in->peers[0];
+    b = &in->peers[1];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, one) == 0 &&
+          socketpair(AF_UNIX, SOCK_STREAM, 0, two) == 0, "two links");
+    CHECK(write(one[1], "x", 1) == 1 && write(two[1], "x", 1) == 1, "data");
+    a->in_use = b->in_use = 1;
+    a->state = PT_PEER_CONNECTED;
+    b->state = dialling ? PT_PEER_DISCOVERED : PT_PEER_CONNECTED;
+    b->dial = dialling ? PT_DIAL_PENDING : PT_DIAL_IDLE;
+    a->platform_peer.tcp_fd = one[0];
+    b->platform_peer.tcp_fd = two[0];
+    CHECK(in->platform_ops->next_event(in, &ev) && ev.peer == a,
+          "the other link's event first");
+    fd = two[0];
+    in->platform_ops->tcp_disconnect(in, b);
+    b->platform_peer.tcp_fd = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(b->platform_peer.tcp_fd == fd, "number given again");
+    CHECK(!in->platform_ops->next_event(in, &ev),
+          "nothing known yet of the new socket");
+    close(b->platform_peer.tcp_fd);
+    close(one[0]);
+    close(one[1]);
+    close(two[1]);
+    a->platform_peer.tcp_fd = b->platform_peer.tcp_fd = -1;
+    a->in_use = b->in_use = 0;
+    stop();
+}
+
+static void test_reused_number(void)
+{
+    reused_number(0);
+    reused_number(1);
+}
+
 /* ---- the callers counted ---- */
 
 static unsigned long caller(int n)
@@ -1307,7 +1352,8 @@ int main(void)
         test_names_offered, test_retries, test_sends, test_rounds,
         test_descriptor_zero, test_callers_apart, test_connected_once,
         test_silent_machine, test_shutdown_in_receive, test_round_cut_short,
-        test_shutdown_while_received, test_round_ends_with_its_context
+        test_shutdown_while_received, test_round_ends_with_its_context,
+        test_reused_number
     };
     size_t i;
 
