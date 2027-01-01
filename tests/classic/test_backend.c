@@ -2191,6 +2191,21 @@ static void t_shutdown_resets(void)
     CHECK(fake_aborted(c) == 1, "reset");
 }
 
+#ifdef PT_PLATFORM_OT
+/* PT_Shutdown resets a link that has news nobody has read: else OT refuses
+   the reset, and the link closes the slow way on the listener's port. */
+static void t_shutdown_resets_unread(void)
+{
+    int c;
+    start();
+    c = accept_one(PEER_IP);
+    fake_close(c, 1);
+    PT_Shutdown(ctx);
+    CHECK(fake_aborted(c) == 1, "reset with a release unread");
+    CHECK(!fake_abort_pending(c), "and over before the endpoint closes");
+}
+#endif
+
 /* A queued caller gives up as we turn it away. */
 static void t_refusal_after_abort(void)
 {
@@ -3840,6 +3855,9 @@ static const Test tests[] = {
     {"events_at_bind", t_events_at_bind},
     {"rebind_fails", t_rebind_fails},
     {"abort_keeps_pool", t_abort_keeps_pool},
+#ifdef PT_PLATFORM_OT
+    {"shutdown_resets_unread", t_shutdown_resets_unread},
+#endif
 #else
     {"close_unread_data", t_close_unread_data},
     {"peer_closed_first", t_peer_closed_first},

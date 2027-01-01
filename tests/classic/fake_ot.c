@@ -696,6 +696,8 @@ void fake_udp_stall_for(unsigned long ticks) { (void)ticks; }
 int fake_udp_writes(int broadcast) { return broadcast ? s_broadcasts : 0; }
 int fake_closed_orderly(int c) { return conn_any(c)->orderly; }
 int fake_aborted(int c) { return conn_any(c)->aborts; }
+/* an abort that was not over when the call returned */
+int fake_abort_pending(int c) { return conn_any(c)->aborting; }
 void fake_no_orderly_release(void) { s_no_orderly = 1; }
 void fake_set_peer_dead(int c) { conn(c)->dead = 1; }
 size_t fake_unread(int c)

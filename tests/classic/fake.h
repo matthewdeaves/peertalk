@@ -62,6 +62,7 @@ size_t fake_send_len(int c);                 /* ... bytes in the oldest */
 int    fake_udp_writes(int broadcast);       /* UDP writes done (OT: broadcasts) */
 int    fake_closed_orderly(int c);           /* TCPClose / orderly release */
 int    fake_aborted(int c);                  /* aborted while connected */
+int    fake_abort_pending(int c);             /* OT only */
 void   fake_no_orderly_release(void);        /* OT only */
 
 /* Failures for PT_Init: the Nth call from now fails (0 = none). */

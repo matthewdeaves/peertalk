@@ -289,16 +289,22 @@ static OSStatus reset_endpoint(OTEndpointSlot *slot)
     return err;
 }
 
+static void reset_link(EndpointRef ep)
+{
+    /* OTSndDisconnect returns kOTLookErr, and resets nothing, if events are
+       pending */
+    drain_endpoint_events(ep);
+    /* Synchronous, so the abort is over before the endpoint is unbound or
+       closed: an OTUnbind overtaking it fails and costs the endpoint. */
+    OTSetSynchronous(ep);
+    OTSetBlocking(ep);   /* mull-ignore: cxx_replace_scalar_call, these synchronous calls wait for nothing either way */
+    OTSndDisconnect(ep, NULL);
+}
+
 /* Abortive close: unsent data may be lost. */
 static void abort_endpoint(OTEndpointSlot *slot)
 {
-    /* OTSndDisconnect returns kOTLookErr if events are pending */
-    drain_endpoint_events(slot->ep);
-    /* Synchronous, so the abort is over before reset_endpoint unbinds: an
-       OTUnbind overtaking it fails and costs the endpoint. */
-    OTSetSynchronous(slot->ep);
-    OTSetBlocking(slot->ep);   /* mull-ignore: cxx_replace_scalar_call, these synchronous calls wait for nothing either way */
-    OTSndDisconnect(slot->ep, NULL);
+    reset_link(slot->ep);
     reset_endpoint(slot);
 }
 
@@ -693,7 +699,7 @@ static void ot_shutdown(PT_Context_Internal *ctx)
     pt_mac_leave_unwatch();
     for (i = 0; i < OT_MAX_ENDPOINTS; i++) {   /* mull-ignore: cxx_lt_to_le, one past is no endpoint */
         if (g_ot.tcp_eps[i].ep != kOTInvalidEndpointRef) {
-            OTSndDisconnect(g_ot.tcp_eps[i].ep, NULL);
+            reset_link(g_ot.tcp_eps[i].ep);
         }
     }
     release_all();
