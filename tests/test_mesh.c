@@ -18,7 +18,9 @@
  * On disconnect it retries connecting, so transient drops that recover are
  * distinguished from permanent dead links.
  *
- * PASS: >=1 live link and 0 dead links. FAIL: any dead link.
+ * PASS: >=1 live link and 0 dead links. FAIL: any dead link.  A link that
+ * carried heartbeats until its peer left counts as live: the machine started
+ * last ends after the others have quit.
  */
 
 #include "test_common.h"
@@ -33,6 +35,7 @@ static int  g_track_count = 0;
 static int  g_connects = 0;
 static int  g_disconnects = 0;
 static int  g_errors = 0;
+static int  g_parted = 0;   /* links that worked until their peer left */
 static int  g_num_discovered = 0;
 static int  g_conn_threshold = 2;  /* --peers N: defer connects until N discovered
                                       (default 2 = a 3-machine mesh; 0 = connect
@@ -114,6 +117,10 @@ static void on_disconnected(PT_Peer *p, PT_DisconnectReason r, void *d)
 {
     (void)d;
     g_disconnects++;
+    if (r == PT_QUIT) {
+        int i = track_index(PT_GetPeerAddress(p));
+        if (i >= 0 && g_track_hb[i] > 0) g_parted++;
+    }
     TEST_WARN("[DISC-] %s @ %s reason=%s (total=%d)",
               PT_GetPeerName(p), PT_GetPeerAddress(p), test_reason_str(r),
               g_disconnects);
@@ -139,9 +146,7 @@ static void on_error(PT_Peer *p, PT_Status e, const char *desc, void *d)
               p ? PT_GetPeerAddress(p) : "(none)", (int)e, desc ? desc : "");
 }
 
-/* A run that ends with no live link proved nothing, or lost the mesh.  A node
-   started late is given a shorter --secs, so that the others are still there
-   when it ends. */
+/* A run with no link that ever worked proved nothing, or lost the mesh. */
 static int mesh_failed(int dead, int live)
 {
     return dead > 0 || live == 0;
@@ -250,15 +255,16 @@ int main(int argc, char **argv)
             }
         }
     }
-    TEST_LOG("connects=%d disconnects=%d errors=%d live=%d dead=%d",
-             g_connects, g_disconnects, g_errors, live, dead);
+    TEST_LOG("connects=%d disconnects=%d errors=%d live=%d left=%d dead=%d",
+             g_connects, g_disconnects, g_errors, live, g_parted, dead);
+    live += g_parted;
 
     if (dead > 0) {
         TEST_LOG("*** FAIL: %d dead link(s) ***", dead);
     } else if (live > 0) {
         TEST_LOG("*** PASS ***");
     } else {
-        TEST_LOG("*** FAIL: no live link at the end ***");
+        TEST_LOG("*** FAIL: no link worked ***");
     }
 
     PT_Shutdown(g_ctx);
