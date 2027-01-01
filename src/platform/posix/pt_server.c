@@ -561,9 +561,21 @@ static void receive_connections(void)
     }
 }
 
+/* What is received outside PT_Poll is stamped with the context's time, which
+   before its first poll is 0: a machine heard then was never forgotten. */
+static void stamp_time(void)
+{
+    int i;
+
+    for (i = 0; i < PT_SERVER_CONTEXTS; i++) {
+        if (g.served[i].ctx) g.served[i].ctx->current_time = pt_platform_time();
+    }
+}
+
 void PT_ServerReceive(void)
 {
     check_interface();
+    stamp_time();
     /* In the order of the backend.  Links are read after this, in PT_Poll, so
        a machine that says it is leaving has "quit", not "broke". */
     receive_discovery();

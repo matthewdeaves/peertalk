@@ -983,7 +983,8 @@ static void test_callers_apart(void)
     CHECK(over == 0, "and full");
 }
 
-/* A link with more queued than the machine takes is not a new link. */
+/* A link with more queued than the machine takes is not a new link, and is
+   read all the same. */
 static void test_connected_once(void)
 {
     static char bulk[4000];
@@ -1002,9 +1003,38 @@ static void test_connected_once(void)
     }
     CHECK(in->peers[0].txq_len > 0, "some waits");
     while (recv(link, bulk, sizeof(bulk), MSG_DONTWAIT) > 0) { }
+    pause_ms(20);                   /* room to write again */
+    g_alpha.messages = 0;
+    {
+        static const unsigned char y[] = {0, 1, RELIABLE_T, 0, 'y'};
+
+        CHECK(send(link, y, sizeof(y), MSG_NOSIGNAL) == (ssize_t)sizeof(y),
+              "said");
+    }
+    pause_ms(20);
+    CHECK(in->peers[0].txq_len > 0, "some still waits");
+    PT_Poll(g_alpha.pt);
+    CHECK(g_alpha.messages == 1, "read in the same round");
     pump();
     CHECK(g_alpha.connected == 1, "told once");
     close(link);
+    stop();
+}
+
+/* A machine is forgotten when it stops announcing, even one heard before the
+   program's first PT_Poll; and what it last said is not heard again. */
+static void test_silent_machine(void)
+{
+    int i;
+
+    start();
+    announce("127.0.0.2", "alpha");
+    CHECK(PT_GetPeerCount(g_alpha.pt) == 1, "known");
+    for (i = 0; i < 60; i++) {
+        g_now++;
+        pump();
+    }
+    CHECK(PT_GetPeerCount(g_alpha.pt) == 0, "forgotten");
     stop();
 }
 
@@ -1015,7 +1045,8 @@ int main(void)
         test_announces_to_each, test_mute, test_watch, test_old_link_first,
         test_calls_a_second, test_interface_made_anew, test_open_fails,
         test_names_offered, test_retries, test_sends, test_rounds,
-        test_descriptor_zero, test_callers_apart, test_connected_once
+        test_descriptor_zero, test_callers_apart, test_connected_once,
+        test_silent_machine
     };
     size_t i;
 
