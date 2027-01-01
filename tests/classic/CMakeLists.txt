@@ -38,7 +38,7 @@ foreach(backend mactcp ot)
         fake_${backend}.c fake_common.c fake_toolbox.c test_backend.c
         ${clog_dir}/src/clog_posix.c)
     target_compile_definitions(test_${backend} PRIVATE CLOG_STRIP)
-    target_compile_options(test_${backend} PRIVATE -Wno-overlength-strings)
+    target_compile_options(test_${backend} PRIVATE -Wno-overlength-strings -Wno-unused-result)
 
     foreach(target classic_${backend} test_${backend})
         set_target_properties(${target} PROPERTIES C_STANDARD 90)

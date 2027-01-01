@@ -29,7 +29,7 @@
    no such interface.  PT_ERR_NO_NETWORK: it has no IPv4 address.
    PT_ERR_PORT_TAKEN or PT_ERR_INIT: a port would not open.
    PT_ERR_ALREADY_RUNNING: open already.  The log says more. */
-PT_Status PT_ServerOpen(const char *interface_name);
+PT_MUST_CHECK PT_Status PT_ServerOpen(const char *interface_name);
 
 /* After every context's PT_Shutdown. */
 void PT_ServerClose(void);

@@ -68,7 +68,8 @@ What PeerTalk calls back:
 ```c
 static void on_connected(PT_Peer *peer, void *user_data)
 {
-    PT_Send(ctx, peer, MSG_CHAT, "hello", 5);
+    if (PT_Send(ctx, peer, MSG_CHAT, "hello", 5) != PT_OK)
+        printf("hello not sent\n");
 }
 
 static void on_chat(PT_Peer *peer, unsigned char type, const void *data,

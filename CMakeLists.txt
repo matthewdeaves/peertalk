@@ -258,13 +258,14 @@ endif()
 
 # POSIX test executables
 if(PT_PLATFORM STREQUAL "POSIX")
+    # The tests drop answers on purpose; the pages and the examples do not.
     set(TEST_APPS test_fast test_reliable test_chat test_lifecycle test_multi test_mesh net_node)
     foreach(TEST_APP ${TEST_APPS})
         add_executable(${TEST_APP} tests/${TEST_APP}.c)
         target_include_directories(${TEST_APP} PRIVATE include tests)
         target_compile_definitions(${TEST_APP} PRIVATE ${PLATFORM_DEFINE})
         set_target_properties(${TEST_APP} PROPERTIES C_STANDARD 11)
-        target_compile_options(${TEST_APP} PRIVATE -Wall -Wextra -Wdeclaration-after-statement)
+        target_compile_options(${TEST_APP} PRIVATE -Wall -Wextra -Wno-unused-result -Wdeclaration-after-statement)
         target_link_libraries(${TEST_APP} PRIVATE peertalk clog)
     endforeach()
 
@@ -284,7 +285,7 @@ if(PT_PLATFORM STREQUAL "POSIX")
     target_include_directories(test_seam PRIVATE include src/core tests)
     target_compile_definitions(test_seam PRIVATE ${PLATFORM_DEFINE})
     set_target_properties(test_seam PROPERTIES C_STANDARD 11)
-    target_compile_options(test_seam PRIVATE -Wall -Wextra
+    target_compile_options(test_seam PRIVATE -Wall -Wextra -Wno-unused-result
         -include ${CMAKE_CURRENT_SOURCE_DIR}/tests/seam_ports.h)
     target_link_libraries(test_seam PRIVATE clog ${CMAKE_DL_LIBS})
 
@@ -293,7 +294,7 @@ if(PT_PLATFORM STREQUAL "POSIX")
     target_include_directories(test_posix PRIVATE include src/core)
     target_compile_definitions(test_posix PRIVATE ${PLATFORM_DEFINE})
     set_target_properties(test_posix PROPERTIES C_STANDARD 11)
-    target_compile_options(test_posix PRIVATE -Wall -Wextra
+    target_compile_options(test_posix PRIVATE -Wall -Wextra -Wno-unused-result
         -include ${CMAKE_CURRENT_SOURCE_DIR}/tests/seam_ports.h)
     target_link_libraries(test_posix PRIVATE clog)
 
@@ -303,7 +304,7 @@ if(PT_PLATFORM STREQUAL "POSIX")
         target_include_directories(test_server PRIVATE include src/core)
         target_compile_definitions(test_server PRIVATE ${PLATFORM_DEFINE})
         set_target_properties(test_server PROPERTIES C_STANDARD 11)
-        target_compile_options(test_server PRIVATE -Wall -Wextra
+        target_compile_options(test_server PRIVATE -Wall -Wextra -Wno-unused-result
             -include ${CMAKE_CURRENT_SOURCE_DIR}/tests/seam_ports.h)
         target_link_libraries(test_server PRIVATE clog)
     endif()
@@ -316,7 +317,7 @@ if(PT_PLATFORM STREQUAL "POSIX")
         target_include_directories(test_${SIM} PRIVATE include src/core)
         target_compile_definitions(test_${SIM} PRIVATE ${PLATFORM_DEFINE})
         set_target_properties(test_${SIM} PROPERTIES C_STANDARD 11)
-        target_compile_options(test_${SIM} PRIVATE -Wall -Wextra)
+        target_compile_options(test_${SIM} PRIVATE -Wall -Wextra -Wno-unused-result)
         target_link_libraries(test_${SIM} PRIVATE clog)
     endforeach()
     if(PT_FUZZ)
@@ -353,6 +354,16 @@ if(PT_PLATFORM STREQUAL "POSIX")
                          --target old_callback)
         set_tests_properties(old_callback_must_not_compile PROPERTIES
             PASS_REGULAR_EXPRESSION "is not a function")
+        # nor may a program drop the answer of a send without being told
+        add_library(ignored_send OBJECT EXCLUDE_FROM_ALL
+                    tests/must_not_compile/ignored_send.c)
+        target_include_directories(ignored_send PRIVATE include)
+        target_compile_options(ignored_send PRIVATE -Werror=unused-result)
+        add_test(NAME ignored_send_must_not_compile
+                 COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
+                         --target ignored_send)
+        set_tests_properties(ignored_send_must_not_compile PROPERTIES
+            PASS_REGULAR_EXPRESSION "unused.result")
         # The code a page shows compiles and understands the wire's bytes.
         add_custom_command(OUTPUT guide_code.h
             COMMAND ${CMAKE_COMMAND}
@@ -423,6 +434,7 @@ if(PT_PLATFORM STREQUAL "MACTCP" OR PT_PLATFORM STREQUAL "OT")
     set(TEST_APPS test_fast test_reliable test_chat test_lifecycle test_multi test_mesh)
     foreach(TEST_APP ${TEST_APPS})
         add_application(${TEST_APP} tests/${TEST_APP}.c tests/status_window.c ${TEST_SIZE})
+        target_compile_options(${TEST_APP} PRIVATE -Wno-unused-result)
         target_include_directories(${TEST_APP} PRIVATE include tests)
         target_compile_definitions(${TEST_APP} PRIVATE ${PLATFORM_DEFINE})
         target_link_libraries(${TEST_APP} PRIVATE peertalk clog)

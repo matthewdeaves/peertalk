@@ -48,8 +48,9 @@ int main(void)
     } else {
         time_polls(out, "idle", ctx);
         from = TickCount();
-        PT_StartDiscovery(ctx);
+        status = PT_StartDiscovery(ctx);
         held(out, "PT_StartDiscovery", from);
+        if (status != PT_OK) fprintf(out, "PT_StartDiscovery failed\n");
         time_polls(out, "discovery on", ctx);
         from = TickCount();
         PT_StopAnnouncing(ctx);

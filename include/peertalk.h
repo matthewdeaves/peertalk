@@ -45,6 +45,13 @@ typedef struct PT_Peer    PT_Peer;
 /* No machine knows more peers than this (a classic Mac, 15). */
 #define PT_MAX_PEERS 32
 
+/* GCC and clang then name every call whose answer a program drops. */
+#ifdef __GNUC__
+#define PT_MUST_CHECK __attribute__((warn_unused_result))
+#else
+#define PT_MUST_CHECK
+#endif
+
 /* ------------------------------------------------------------------ */
 /* Enums                                                               */
 /* ------------------------------------------------------------------ */
@@ -155,7 +162,7 @@ typedef void (*PT_ErrorCallback)(
 /* The release is in the linked name, so that a program built from objects of
    two releases does not link (and does not jump into nothing when run). */
 #define PT_Init PT_Init_2_0
-PT_Status PT_Init(PT_Context **ctx, const char *name);
+PT_MUST_CHECK PT_Status PT_Init(PT_Context **ctx, const char *name);
 
 /* PT_Shutdown tells the other machines this one is leaving, fires no
    callbacks and frees ctx. The others report it as PT_QUIT and drop whatever
@@ -195,7 +202,7 @@ void      PT_Shutdown(PT_Context *ctx);
    says which), PT_ERR_INIT that one could not be opened for another cause. Announcing has begun all the
    same, and PT_Poll asks for the port again every 5 s: tell the user, and
    take it back when PT_IsListening says so, or PT_Shutdown to give up. */
-PT_Status PT_StartDiscovery(PT_Context *ctx);
+PT_MUST_CHECK PT_Status PT_StartDiscovery(PT_Context *ctx);
 
 /* 1 once PT_StartDiscovery has all its ports, else 0. */
 int       PT_IsListening(const PT_Context *ctx);
@@ -219,7 +226,7 @@ void      PT_StopAnnouncing(PT_Context *ctx);
    program only tries if this address was running its own kind of program
    moments ago. */
 #define PT_APP_ID_MAX 15
-PT_Status PT_SetAppID(PT_Context *ctx, const char *app_id);
+PT_MUST_CHECK PT_Status PT_SetAppID(PT_Context *ctx, const char *app_id);
 
 /* ------------------------------------------------------------------ */
 /* Connections                                                         */
@@ -263,7 +270,7 @@ PT_Status PT_SetAppID(PT_Context *ctx, const char *app_id);
    auto-mesh leaves the rest alone and a ninth caller is refused. Other
    machines know up to PT_MAX_PEERS, so size an array indexed by
    PT_GetPeerCount with that. */
-PT_Status PT_Connect(PT_Context *ctx, PT_Peer *peer);
+PT_MUST_CHECK PT_Status PT_Connect(PT_Context *ctx, PT_Peer *peer);
 void      PT_Disconnect(PT_Context *ctx, PT_Peer *peer);
 void      PT_DisconnectAll(PT_Context *ctx);
 
@@ -350,7 +357,7 @@ void      PT_RegisterMessage(PT_Context *ctx, unsigned char type,
    Mac OS X and POSIX. A classic Mac sizes it from the memory free at
    PT_Init (the table in docs/details.md); with the least, a second long
    message sent before a PT_Poll may well be refused. */
-PT_Status PT_Send(PT_Context *ctx, PT_Peer *peer,
+PT_MUST_CHECK PT_Status PT_Send(PT_Context *ctx, PT_Peer *peer,
                   unsigned char type, const void *data, size_t len);
 
 /* PT_Send to every connected peer (not to peers only discovered). PT_OK if
@@ -359,7 +366,7 @@ PT_Status PT_Send(PT_Context *ctx, PT_Peer *peer,
    for goes to nobody (PT_ERR_QUEUE_FULL), so that sending it again gives
    nobody a second copy. A message that is too long is PT_ERR_TOO_LONG either
    way. Not the same as PT_DebugSend below. */
-PT_Status PT_Broadcast(PT_Context *ctx, unsigned char type,
+PT_MUST_CHECK PT_Status PT_Broadcast(PT_Context *ctx, unsigned char type,
                        const void *data, size_t len);
 
 /* ------------------------------------------------------------------ */

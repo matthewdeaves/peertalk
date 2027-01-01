@@ -172,6 +172,10 @@ What to change in a program written for 2.0.0:
   `PT_LocalAddress` are `PT_GetPeerName`, `PT_GetPeerAddress` and
   `PT_GetLocalAddress`; `PT_EnableDebugBroadcast` and `PT_DisableDebugBroadcast`
   are `PT_StartDebugBroadcast` and `PT_StopDebugBroadcast`.
+- **A dropped answer is named.** GCC and clang warn where the status of
+  `PT_Init`, `PT_SetAppID`, `PT_StartDiscovery`, `PT_Connect`, `PT_Send`,
+  `PT_Broadcast` or `PT_ServerOpen` is not used. Test it; a `(void)` cast does
+  not quiet GCC.
 - **`PT_OnPeerDiscovered` comes before `PT_OnConnected`**, also for a caller that
   nobody had heard announce.
 

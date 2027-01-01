@@ -102,8 +102,10 @@ static void on_connected(PT_Peer *peer, void *user_data)
 {
     static const char hello[] = "Hello from a classic Mac";
 
-    PT_Send((PT_Context *)user_data, peer, MSG_HELLO, hello,
-            sizeof(hello) - 1);
+    if (PT_Send((PT_Context *)user_data, peer, MSG_HELLO, hello,
+                sizeof(hello) - 1) != PT_OK) {
+        show("Could not say hello");
+    }
 }
 
 /* data is only good until this returns, and has no terminating zero. */
