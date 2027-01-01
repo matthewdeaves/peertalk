@@ -217,7 +217,8 @@ endif()
 
 # cmake --build <dir> --target mutants: mutation testing (tools/mutants.cmake)
 if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
-    add_custom_target(mutants COMMAND ${CMAKE_COMMAND} -DBIN=${CMAKE_BINARY_DIR}/mutants -DMIN=80 -P tools/mutants.cmake
+    add_custom_target(mutants COMMAND ${CMAKE_COMMAND} -E env CLOG_DIR=$<TARGET_PROPERTY:clog,SOURCE_DIR>
+                              ${CMAKE_COMMAND} -DBIN=${CMAKE_BINARY_DIR}/mutants -DMIN=80 -P tools/mutants.cmake
                       WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} USES_TERMINAL)
 endif()
 
