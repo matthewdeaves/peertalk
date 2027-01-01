@@ -361,8 +361,6 @@ static void tcp_open(Stream *s, TCPiopb *pb, int code)
     pb->ioResult = inProgress;
 }
 
-const unsigned char *fake_rcv_end;
-
 static OSErr tcp_rcv(Stream *s, TCPiopb *pb)
 {
     size_t n = pb->csParam.receive.rcvBuffLen;
@@ -378,9 +376,7 @@ static OSErr tcp_rcv(Stream *s, TCPiopb *pb)
     memmove(s->rx, s->rx + n, s->rxlen - n);
     s->rxlen -= n;
     pb->csParam.receive.rcvBuffLen = (unsigned short)n;
-    if ((const unsigned char *)pb->csParam.receive.rcvBuff + n > fake_rcv_end) {
-        fake_rcv_end = (const unsigned char *)pb->csParam.receive.rcvBuff + n;
-    }
+    fake_note_rcv(pb->csParam.receive.rcvBuff, n);
     closing_notice(s);
     return pb->ioResult;
 }

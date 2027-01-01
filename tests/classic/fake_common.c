@@ -175,3 +175,11 @@ void fake_patch_over(void)
     s_under = s_trap;
     s_trap = other_patch;
 }
+
+const unsigned char *fake_rcv_end;
+
+void fake_note_rcv(const void *buf, size_t n)
+{
+    const unsigned char *end = (const unsigned char *)buf + n;
+    if (end > fake_rcv_end) fake_rcv_end = end;
+}

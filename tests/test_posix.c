@@ -1364,6 +1364,36 @@ static int event(PT_Event *e)
     return posix_next_event(g_ctx, e);
 }
 
+/* The address is known from PT_Init, before anything is sent. */
+static void test_init_address(void)
+{
+    t_reset();
+    net(NULL);
+    add_if("10.0.2.1", UP);
+    if (PT_Init((PT_Context **)&g_ctx, "posix") != PT_OK) exit(2);
+    CHECK(strcmp(PT_GetLocalAddress((PT_Context *)g_ctx), "10.0.2.1") == 0,
+          "the address after PT_Init");
+    stop();
+}
+
+/* A socket nothing can be written to yet, as a dial still on its way is. */
+static void test_dial_pending(void)
+{
+    PT_Peer_Internal *p;
+    PT_Event e;
+    int l = socket(AF_INET, SOCK_STREAM, 0);
+
+    start();
+    if (listen(l, 1) != 0) exit(2);
+    p = peer_in(0, l, PT_PEER_DISCOVERED);
+    p->connect_start = 1;
+    CHECK(event(&e) == 0 && e.type == PT_EVT_NONE,
+          "a dial still on its way is not reported");
+    peer_out(p);
+    stop();
+    close(l);
+}
+
 static void test_dial_events(void)
 {
     PT_Peer_Internal *p;
@@ -1475,6 +1505,8 @@ int main(void)
     test_service_closing();
     test_watch();
     test_select_round();
+    test_init_address();
+    test_dial_pending();
     test_dial_events();
     test_data_events();
 

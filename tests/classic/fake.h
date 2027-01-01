@@ -23,6 +23,9 @@ int    fake_exit_patched(void);          /* a patch is in the trap */
 void   fake_patch_over(void);            /* someone else's patch on top */
 int    fake_in_sys_heap(const void *p, size_t n); /* memory that survives us */
 
+extern const unsigned char *fake_rcv_end;    /* the furthest a read wrote */
+void   fake_note_rcv(const void *buf, size_t n);
+
 /* A connection is named by the index fake_incoming()/fake_dialed() return. */
 int    fake_incoming(unsigned long ip);      /* -1 if nobody is listening */
 int    fake_dialed(unsigned long ip);        /* outgoing dial to ip, or -1 */
@@ -91,7 +94,6 @@ extern unsigned long fake_released_at;       /* and the tick of the last */
 size_t fake_udp_last(unsigned char *out, size_t cap); /* last datagram sent */
 
 /* MacTCP only */
-extern const unsigned char *fake_rcv_end;    /* the furthest a TCPRcv wrote */
 int    fake_listening(void);                 /* passive opens pending */
 int    fake_udp_releases(void);
 void   fake_stale_data_flag(int c);          /* ASR says data, none there */

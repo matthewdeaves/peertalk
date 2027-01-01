@@ -370,6 +370,7 @@ OTResult OTRcv(EndpointRef ep, void *buf, OTByteCount n, OTFlags *flags)
     take = ep->seglen[0];
     if (take > n) take = n;
     memcpy(buf, ep->seg[0], take);
+    fake_note_rcv(buf, take);
     if (take < ep->seglen[0]) {
         memmove(ep->seg[0], ep->seg[0] + take, ep->seglen[0] - take);
         ep->seglen[0] -= take;

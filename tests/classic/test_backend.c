@@ -1874,7 +1874,9 @@ static void t_send_on_redial(void)
 /* A close whose last send is still under way, its peer back and gone again:
    the record is idle, and a newcomer borrows its buffers.  The old send
    is stopped before those are written. */
-static void t_lent_while_sending(void)
+/* A link closed with a send under way, its record's buffers then lent to a
+   newcomer, g_peer. */
+static int lend_while_sending(void)
 {
     PT_Peer *first;
     int c, again, late, i;
@@ -1904,8 +1906,25 @@ static void t_lent_while_sending(void)
           ((PT_Peer_Internal *)first)->tcp_send_buf == NULL,
           "a record more borrows its buffers");
     CHECK(fake_sends_pending(c) > 0, "the old send still under way");
+    return c;
+}
+
+static void t_lent_while_sending(void)
+{
+    int c = lend_while_sending();
     PT_Send(ctx, g_peer, MSG_R, "new", 3);
     CHECK(fake_sends_pending(c) == 0, "stopped before its buffer is written");
+}
+
+/* The old send has since finished: its link is left to close in order. */
+static void t_lent_after_sending(void)
+{
+    int c = lend_while_sending();
+    fake_set_window(c, -1);
+    fake_advance();
+    CHECK(fake_sends_pending(c) == 0, "the old send is done");
+    PT_Send(ctx, g_peer, MSG_R, "new", 3);
+    CHECK(!fake_aborted(c), "not reset");
 }
 #endif
 
@@ -2632,6 +2651,36 @@ static void t_short_pool(void)
     CHECK(fake_allocated == 0 && fake_open_handles() == 0, "nothing left over");
 }
 
+/* A read never writes past the receive buffer, however much of it a part of
+   a message already fills. */
+static void t_read_into_part_full(void)
+{
+    static unsigned char data[12000];
+    const PT_Peer_Internal *p;
+    size_t at, got, step;
+    int c;
+    start();
+    c = accept_one(PEER_IP);
+    memset(data, 'x', sizeof(data));
+    for (at = 0; at + 1004 <= sizeof(data); at += 1004) {
+        frame(data + at, MSG_R, data + at + 4, 1000);
+    }
+    p = (const PT_Peer_Internal *)g_peer;
+    fake_feed(c, data, 100);
+    poll_n(1);
+    CHECK(p->tcp_recv_len == 100, "part of a message is kept");
+    fake_rcv_end = NULL;
+    for (got = 100; got < at; got += step) {
+        step = at - got < 1004 ? at - got : 1004;
+        fake_feed(c, data + got, step);
+    }
+    poll_n(5);
+    CHECK(fake_rcv_end <= p->tcp_recv_buf + p->tcp_recv_size,
+          "nothing written past the buffer");
+    CHECK(g_msgs == (int)(at / 1004), "and every message arrives");
+    PT_Shutdown(ctx);
+}
+
 #ifdef PT_PLATFORM_MACTCP
 /* A UDPWrite that hangs is waited on for three seconds at quit. */
 static void t_quit_waits_a_while(void)
@@ -2832,34 +2881,6 @@ static void t_udp_reopen(void)
     CHECK(fake_open_handles() == open, "had back");
 }
 
-#ifndef PT_PLATFORM_OT
-/* A read never writes past the receive buffer, however much of it a part of
-   a message already fills. */
-static void t_read_into_part_full(void)
-{
-    static unsigned char data[12000];
-    const PT_Peer_Internal *p;
-    size_t at;
-    int c;
-    start();
-    c = accept_one(PEER_IP);
-    memset(data, 'x', sizeof(data));
-    for (at = 0; at + 1004 <= sizeof(data); at += 1004) {
-        frame(data + at, MSG_R, data + at + 4, 1000);
-    }
-    p = (const PT_Peer_Internal *)g_peer;
-    fake_feed(c, data, 100);
-    poll_n(1);
-    CHECK(p->tcp_recv_len == 100, "part of a message is kept");
-    fake_rcv_end = NULL;
-    fake_feed(c, data + 100, at - 100);
-    poll_n(5);
-    CHECK(fake_rcv_end <= p->tcp_recv_buf + p->tcp_recv_size,
-          "nothing written past the buffer");
-    CHECK(g_msgs == (int)(at / 1004), "and every message arrives");
-    PT_Shutdown(ctx);
-}
-
 /* Rule: the copy for a datagram has every byte, ends even on both sides and
    writes nothing else, for any length and any start.  Fixed seed. */
 static void t_copy_alike(void)
@@ -2918,7 +2939,6 @@ static void t_udp_retry(void)
         PT_Shutdown(ctx);
     }
 }
-#endif
 
 /* A restart that waited on a write is finished by a later poll. */
 static void t_udp_restart_waits(void)
@@ -3508,6 +3528,7 @@ static const Test tests[] = {
 #endif
     {"partial_send", t_partial_send},
     {"overflow", t_overflow},
+    {"read_into_part_full", t_read_into_part_full},
 #ifdef PT_PLATFORM_MACTCP
     {"quit_waits_a_while", t_quit_waits_a_while},
     {"quit_says_so_first", t_quit_says_so_first},
@@ -3523,7 +3544,6 @@ static const Test tests[] = {
     {"udp_reopen", t_udp_reopen},
 #ifndef PT_PLATFORM_OT
     {"udp_retry", t_udp_retry},
-    {"read_into_part_full", t_read_into_part_full},
     {"copy_alike", t_copy_alike},
 #endif
     {"udp_restart_waits", t_udp_restart_waits},
@@ -3615,6 +3635,7 @@ static const Test tests[] = {
     {"send_on_redial", t_send_on_redial},
 #ifndef PT_PLATFORM_OT
     {"lent_while_sending", t_lent_while_sending},
+    {"lent_after_sending", t_lent_after_sending},
     {"send_block_reused", t_send_block_reused},
     {"stream_buffer", t_stream_buffer},
 #endif
