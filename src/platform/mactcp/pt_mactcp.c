@@ -541,7 +541,6 @@ static int alloc_udp_memory(void)
     return g_mactcp.udp_in != NULL;
 }
 
-/* One UDP stream: 1 if it opened. */
 /* Why the last UDP port could not be had. */
 static PT_Status udp_open_status(void)
 {
@@ -549,6 +548,7 @@ static PT_Status udp_open_status(void)
                                                   : PT_ERR_INIT;
 }
 
+/* One UDP stream: 1 if it opened. */
 static int open_udp(UDPStreamSlot *us, int which, unsigned short port)
 {
     us->buffer = which ? g_mactcp.udp_in->rcv : g_mactcp.udp_out->rcv;

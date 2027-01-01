@@ -762,7 +762,7 @@ static void drain_datagrams(PT_Context_Internal *ctx, int fd,
     }
 }
 
-/* For programs that hold several contexts on one port (peertalk-hub, which
+/* For programs that hold several contexts on one port (pt_server.c, which
    includes this file): accept the connection yourself, find the context that
    has its caller, and give it here.  ctx is NULL if none has.  A connection
    that no peer takes is closed; do not use newfd after the call. */
