@@ -12,7 +12,7 @@
  * context and for several (dialling, sending, reading and the events of each
  * peer) is that file's, included here.
  */
-#define _DEFAULT_SOURCE 1
+#define _DEFAULT_SOURCE 1 /* NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) */
 
 #include <net/if.h>
 #include <netinet/in.h>
@@ -81,7 +81,7 @@ static void port_failed(const char *kind, unsigned short port, int err)
              "second server) has it: stop that one"
              : "check the interface name");
     if (strcmp(text, g.said) == 0) return;
-    strcpy(g.said, text);
+    (void)snprintf(g.said, sizeof(g.said), "%s", text);
     CLOG_ERR("%s", text);
 }
 
@@ -218,7 +218,7 @@ PT_Status PT_ServerOpen(const char *interface_name)
                  interface_name ? interface_name : "(none)", with_address());
         return PT_ERR_INVALID_ARG;
     }
-    strcpy(g.ifname, interface_name);
+    memcpy(g.ifname, interface_name, strlen(interface_name) + 1);
     /* the backend has no socket of its own to watch, and no background
        close: its events are used for the peers only */
     g_posix.discovery_fd = g_posix.tcp_listen_fd = g_posix.udp_msg_fd = -1;
@@ -390,6 +390,7 @@ PT_PlatformOps *posix_get_ops(void)
 
 /* ---- the shared sockets ---- */
 
+// cppcheck-suppress constParameterPointer ; as the header declares it
 void PT_ServerMute(PT_Context *ctx, const PT_Peer *peer, int muted)
 {
     const PT_Context_Internal *in = (const PT_Context_Internal *)ctx;
@@ -458,9 +459,10 @@ static long read_datagram(int fd, unsigned char *buf, size_t size,
 {
     struct sockaddr_in from;
     socklen_t fromlen = sizeof(from);
-    ssize_t n = recvfrom(fd, buf, size, 0, (struct sockaddr *)&from,
-                         &fromlen);
+    ssize_t n;
 
+    if (fd < 0) return -1;          /* the server has closed */
+    n = recvfrom(fd, buf, size, 0, (struct sockaddr *)&from, &fromlen);
     if (n >= 0) *ip = from.sin_addr.s_addr;
     return (long)n;
 }
@@ -539,6 +541,7 @@ static void receive_connections(void)
 {
     int k;
 
+    if (g.listener < 0) return;     /* the server has closed */
     for (k = 0; k < DRAIN_MAX; k++) {
         struct sockaddr_in from;
         PT_Context_Internal *ctx;

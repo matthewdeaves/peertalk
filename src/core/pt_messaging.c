@@ -484,7 +484,7 @@ static void consume_frames(PT_Peer_Internal *peer, size_t at)
 
 /* The frame at `at` on the 4-byte boundary below it, if it is all there;
    else where it is. */
-static const unsigned char *move_down(PT_Peer_Internal *peer, size_t at,
+static const unsigned char *move_down(const PT_Peer_Internal *peer, size_t at,
                                       size_t have, size_t payload_len)
 {
     unsigned char *frame = peer->tcp_recv_buf + at;

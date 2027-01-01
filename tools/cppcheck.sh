@@ -29,7 +29,7 @@ fi
 common=(
     --enable=all --inconclusive --std=c89 --language=c --quiet
     --check-level=exhaustive
-    --suppressions-list="$supp"
+    --suppressions-list="$supp" --inline-suppr
     --error-exitcode=2
     -I "$repo/include" -I "$repo/src/core" -I "$clog_inc"
 )
