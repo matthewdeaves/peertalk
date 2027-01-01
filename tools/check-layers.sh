@@ -5,6 +5,7 @@
 #  - heap, sizing, clock and system calls differ by platform, so they are
 #    the platform layer's: the core has no platform branches
 #  - a backend moves bytes: no discovery or message policy
+#  - the OS X build, which has its own list, compiles what CMake does
 set -u
 cd "$(dirname "$0")/.." || exit 2
 status=0
@@ -37,5 +38,12 @@ hits=$(grep -n -E '#[[:space:]]*include[[:space:]]*[<"](stdlib|time|unistd|Memor
 hits=$(grep -n -E '\b(PT_Send|PT_Broadcast|PT_Connect|PT_Disconnect|PT_MSG_TYPE_[A-Z]+|PT_DISCOVERY_FLAG_[A-Z]+|pt_discovery_build_packet)\b' \
        src/platform/*/*.c)
 [ -z "$hits" ] || bad "discovery or message policy in a backend" "$hits"
+
+lib=$({ sed -n "/^set(CORE_SOURCES/,/)/p" CMakeLists.txt
+        grep "PLATFORM_SOURCES src/platform/posix" CMakeLists.txt; } |
+      grep -o "src/[a-z_/]*\.c" | sort)
+fat=$(sed -n "/^SDK_SOURCES=/,/^\"/p" tools/build-macosx-fat.sh |
+      grep -o "^  src/[a-z_/]*\.c" | tr -d " " | sort)
+[ "$lib" = "$fat" ] || bad "tools/build-macosx-fat.sh has another source list" "$fat"
 
 exit $status
