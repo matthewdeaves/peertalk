@@ -368,7 +368,9 @@ PT_Status PT_Broadcast(PT_Context *ctx, unsigned char type,
 
 /* Does all the work and runs all the callbacks. Call it on every pass of
    your main loop: on a classic Mac nothing moves between calls, and a peer
-   silent for 8 s is dropped. It never waits, so a loop with nothing else to
+   silent for 8 s is dropped. So never let more than 5 s pass between two
+   calls, in menus and long loads too; a message waits until the next one.
+   It never waits, so a loop with nothing else to
    do needs a pause of its own. Not from inside a callback: that call does
    nothing and logs an error, so a loop there that waits for a PeerTalk
    event never ends. */

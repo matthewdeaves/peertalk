@@ -118,6 +118,12 @@ int main(void)
 `PT_Poll` never waits, so a loop with nothing else to do needs a pause, or it
 takes a whole processor. On a classic Mac `WaitNextEvent` is the pause.
 
+**How long may the pause be?** At most 5 s, also while a menu is held down or a
+file loads. Links still held with 6.5 s between calls on an emulated Mac SE and
+7 s on Linux, and broke at 7.5 s: a machine silent for 8 s is dropped. A message
+that arrives during a pause waits for its end, so a game wants a few
+milliseconds and a chat window is fine with a tenth of a second.
+
 Three complete programs. [`examples/hello/`](examples/hello) is two machines
 saying hello, with a whole `CMakeLists.txt` to copy, for a classic Mac or any
 other. [`examples/classic/`](examples/classic) is a classic Mac application with
