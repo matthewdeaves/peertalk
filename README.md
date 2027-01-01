@@ -44,6 +44,9 @@ for up to four players across four decades of Macs.
 | Mac OS X 10.4 and later (PowerPC, Intel, Apple Silicon) | | native |
 | Linux | | native |
 
+For a classic Mac you need Retro68 and Apple's Universal Interfaces, which you
+must find yourself: see [Building](docs/building.md#retro68-and-apples-interfaces).
+
 A 64-bit big-endian host (ppc64, s390x) is not supported.
 
 ## A quick look
