@@ -72,7 +72,7 @@ core + backend. It runs `tools/cppcheck.sh`, clang-tidy (bugprone/cert/
 clang-analyzer/..., minus the known-noise checks listed in the script),
 scan-build, `test_seam` under ASan+UBSan, the classic-backend tests and the
 layering check and the `health` target; any finding fails it. Pass stage names
-(`layers health cppcheck tidy scan sanitize classic`) to run a subset. Needs LLVM's
+(`layers c89 health cppcheck tidy scan sanitize`) to run a subset. Needs LLVM's
 clang-tidy/scan-build (`brew install llvm`; found at
 `/opt/homebrew/opt/llvm/bin` automatically).
 
@@ -88,19 +88,15 @@ refuse.
 
 PeerTalk sends keepalive frames (type `PT_MSG_TYPE_KEEPALIVE` = 254) every `PT_KEEPALIVE_INTERVAL` (2 s) on an idle link, and drops a link with no incoming TCP data for `PT_TCP_TIMEOUT` (8 s). Apps that send only `PT_FAST` messages therefore keep their links, and a dead peer is noticed in about 8 s. An app must keep calling `PT_Poll` (also in menus and during loads longer than a few seconds).
 
-- Zero-payload 4-byte TCP frame: `[0x00 0x00 0xFE 0x00]`
+- A keep-alive is a 10-byte TCP frame: the 4-byte header `[0x00 0x06 0xFE 0x00]` and six zero bytes. 1.14 sends none of the six and skips them
+- A peer that sends the six is 2.0 or later: while fast messages go to it, a keep-alive goes every `PT_KEEPALIVE_SPARSE` (5 s)
 - `last_tcp_send` per peer tracks when TCP data was last sent; keepalive fires when idle
-- Receiver silently consumes keepalive (no callback registered, `TCPRcv` updates `last_tcp_activity`)
+- Receiver silently consumes keepalive (no callback); receipt updates `last_tcp_activity`
 - Type 254 is reserved — `PT_RegisterMessage` rejects it (like type 255/GOODBYE)
 
 ### Disconnect Semantics (QUIT vs ERROR)
 
-`on_disconnected`'s reason reflects the *transport* event, and `PT_QUIT` requires a buffered **goodbye frame** (`PT_MSG_TYPE_GOODBYE` = 255) arriving before the close:
-
-- **`PT_Disconnect` / `PT_DisconnectAll`** (mid-run) send a goodbye first → the partner buffers it → **`PT_QUIT`**.
-- **`PT_Shutdown`** sends **no** goodbye (a send could not be completed, and waiting for one to a dead peer would hold up quitting) and closes abruptly on every backend. It first broadcasts the **UDP leave** (`PT_DISCOVERY_FLAG_LEAVE`). Every backend reads UDP before the connections, so the partner hears it first: it reports **`PT_QUIT`**, fires **`on_peer_lost`** and releases the connection, discarding TCP data it has not read. The leave is one datagram; if it is lost the partner sees **`PT_DISCONNECT_ERROR`** and loses the peer later by timeout. An app whose last messages must arrive calls `PT_DisconnectAll` and keeps polling before `PT_Shutdown`.
-
-A disconnect holds under auto-mesh: `PT_Disconnect`, `PT_DisconnectAll` and a received goodbye mark the peer `held`, and the sweep skips it until the app calls `PT_Connect` or `PT_EnableAutoMesh(ctx, 1)`, the other side connects, or the peer is lost and found again.
+`PT_QUIT` means a goodbye frame (`PT_Disconnect`, `PT_DisconnectAll`) or a UDP leave (`PT_Shutdown`) was heard; anything else is `PT_DISCONNECT_ERROR`. A disconnect holds under auto-mesh. Details: `ARCHITECTURE.md`.
 
 ### Debug Broadcast Channel
 
@@ -115,20 +111,7 @@ PeerTalk provides a general-purpose UDP debug broadcast channel (no clog couplin
 
 ### Remote Test-Log Capture (no FTP)
 
-The test harness (`tests/test_common.h`) mirrors every `TEST_LOG`/`TEST_WARN` line to the debug broadcast (each test app calls `test_remote_log_enable(ctx)` after `PT_Init`). So a full run log streams over UDP port 7356, tagged `[name@ip]` — the way to get logs off a machine with **no FTP** (the Mac SE), since a GUI APPL's stdout can't reach the LaunchAPPL out-file (see the Classic Mac test-apps gotcha).
-
-Procedure (run the sink + a POSIX peer on the host, launch the Mac binary, then read the capture):
-
-```bash
-# 1. capture (truncates per run -> always a clean log)
-timeout 55 socat -u UDP-RECV:7356,reuseaddr - > run.log &
-# 2. a POSIX peer for the Mac to talk to (also broadcasts; interleaved, tagged by IP)
-timeout 55 ./build/test_lifecycle --name POSIXHOST &
-# 3. run on the Mac (MCP execute_binary), then:
-grep '192.0.2.55' run.log    # SE's own lines; verdict line is "*** PASS ***"
-```
-
-Both sides' logs land in one file; filter by IP. Verified on the Mac SE (68k/MacTCP) and a PPC/OT Mac.
+See "Getting a run log off a machine with no FTP" in [docs/testing.md](docs/testing.md).
 
 ### Peer Ranking
 
