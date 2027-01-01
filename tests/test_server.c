@@ -206,14 +206,15 @@ static void stop(void)
 
 /* ---- the tests ---- */
 
-/* qemu-user, which runs the PowerPC build, sets SO_BINDTODEVICE but cannot
-   be asked about it. */
+/* qemu-user, which runs the PowerPC build, sets SO_BINDTODEVICE but answers
+   "invalid argument" when asked for it. */
 static int can_ask_interface(void)
 {
     char name[IF_NAMESIZE] = "";
     socklen_t len = sizeof(name);
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
-    int can = getsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, name, &len) == 0;
+    int can = setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, "lo", 2) == 0 &&
+              getsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, name, &len) == 0;
 
     if (!can) printf("  cannot ask a socket its interface: %s\n",
                      strerror(errno));
