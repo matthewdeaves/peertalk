@@ -2,23 +2,43 @@
  * test_server.c -- peertalk_server.h over real sockets on the loopback
  * interface.  The machines it serves are raw sockets at 127.0.0.2 and on.
  *
- * It includes pt_server.c with if_nametoindex renamed, so that the interface
- * can be taken away and another invented.
+ * It includes pt_server.c with a few system calls renamed, so that the
+ * interface can be taken away, another invented, and a call made to fail.
  */
 
 #define _DEFAULT_SOURCE 1
 #define _GNU_SOURCE 1
 
+#include <ifaddrs.h>
 #include <net/if.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 
 static unsigned t_if_nametoindex(const char *name);
+static int t_setsockopt(int fd, int level, int name, const void *value,
+                        socklen_t len);
+static int t_listen(int fd, int backlog);
+static ssize_t t_sendto(int fd, const void *data, size_t len, int flags,
+                        const struct sockaddr *to, socklen_t tolen);
+static int t_getifaddrs(struct ifaddrs **list);
+static void t_freeifaddrs(struct ifaddrs *list);
 #define if_nametoindex t_if_nametoindex
+#define setsockopt     t_setsockopt
+#define listen         t_listen
+#define sendto         t_sendto
+#define getifaddrs     t_getifaddrs
+#define freeifaddrs    t_freeifaddrs
 #include "../src/platform/posix/pt_server.c"
 #undef if_nametoindex
+#undef setsockopt
+#undef listen
+#undef sendto
+#undef getifaddrs
+#undef freeifaddrs
 
+#include <dirent.h>
 #include <time.h>
 
 #include "check.h"
@@ -29,10 +49,103 @@ static unsigned t_if_nametoindex(const char *name);
 
 static int g_interface_gone;
 
+/* The calls that can be made to fail. */
+static int g_refuse_interface;      /* SO_BINDTODEVICE */
+static int g_refuse_listen;
+static unsigned long g_unreachable; /* sendto() to this address fails */
+
+/* A list of interfaces instead of the machine's own, and how many of the
+   lists handed out have not been given back. */
+static struct ifaddrs *g_list;
+static int g_no_list, g_lists_held;
+
+/* "bare0" is there with no address; so is any name beginning "sixteen", which
+   is too long to be one. */
 static unsigned t_if_nametoindex(const char *name)
 {
-    if (strcmp(name, "bare0") == 0) return 99;  /* there, with no address */
+    if (strcmp(name, "bare0") == 0) return 99;
+    if (strncmp(name, "sixteen", 7) == 0) return 99;
     return g_interface_gone ? 0 : if_nametoindex(name);
+}
+
+static int t_setsockopt(int fd, int level, int name, const void *value,
+                        socklen_t len)
+{
+    if (g_refuse_interface && name == SO_BINDTODEVICE) {
+        errno = EPERM;
+        return -1;
+    }
+    return setsockopt(fd, level, name, value, len);
+}
+
+static int t_listen(int fd, int backlog)
+{
+    if (g_refuse_listen) {
+        errno = EADDRINUSE;
+        return -1;
+    }
+    return listen(fd, backlog);
+}
+
+static ssize_t t_sendto(int fd, const void *data, size_t len, int flags,
+                        const struct sockaddr *to, socklen_t tolen)
+{
+    const struct sockaddr_in *in = (const struct sockaddr_in *)to;
+
+    if (g_unreachable && in->sin_addr.s_addr == g_unreachable) {
+        errno = ENETUNREACH;
+        return -1;
+    }
+    return sendto(fd, data, len, flags, to, tolen);
+}
+
+static int t_getifaddrs(struct ifaddrs **list)
+{
+    if (g_no_list) return -1;
+    g_lists_held++;
+    if (!g_list) return getifaddrs(list);
+    *list = g_list;
+    return 0;
+}
+
+static void t_freeifaddrs(struct ifaddrs *list)
+{
+    g_lists_held--;
+    if (list != g_list) freeifaddrs(list);
+}
+
+/* ---- what is logged ---- */
+
+static char g_log[4096];
+
+static void keep_log(const char *msg, int len, void *user)
+{
+    size_t at = strlen(g_log);
+
+    (void)user;
+    (void)snprintf(g_log + at, sizeof(g_log) - at, "%.*s\n", len, msg);
+}
+
+static int logged(const char *what)
+{
+    const char *p = g_log;
+    int n = 0;
+
+    while ((p = strstr(p, what)) != NULL) {
+        n++;
+        p++;
+    }
+    return n;
+}
+
+static int open_files(void)
+{
+    DIR *d = opendir("/proc/self/fd");
+    int n = 0;
+
+    while (readdir(d) != NULL) n++;
+    closedir(d);
+    return n;
 }
 
 /* ---- what the contexts hear ---- */
@@ -42,6 +155,7 @@ typedef struct {
     int messages;
     char last[64];
     char other[PT_APP_ID_MAX + 1];
+    int connected;
 } Program;
 
 static Program g_alpha, g_beta;
@@ -66,12 +180,19 @@ static int on_other(const char *app_id, void *user)
     return 1;
 }
 
+static void on_connected(PT_Peer *peer, void *user)
+{
+    (void)peer;
+    ((Program *)user)->connected++;
+}
+
 static void serve(Program *p, const char *app)
 {
     memset(p, 0, sizeof(*p));
     CHECK(PT_Init(&p->pt, "server") == PT_OK, "a context");
     PT_SetAppID(p->pt, app);
     PT_OnOtherApp(p->pt, on_other, p);
+    PT_OnConnected(p->pt, on_connected, p);
     CHECK(PT_StartDiscovery(p->pt) == PT_OK, "looking");
     PT_RegisterMessage(p->pt, RELIABLE_T, PT_RELIABLE);
     PT_RegisterMessage(p->pt, FAST_T, PT_FAST);
@@ -241,6 +362,8 @@ static void test_open(void)
     CHECK(PT_ServerOpen(NULL) == PT_ERR_INVALID_ARG, "no name");
     CHECK(PT_ServerOpen("nosuch0") == PT_ERR_INVALID_ARG, "no such one");
     CHECK(PT_ServerOpen("sixteen-bytes-xy") == PT_ERR_INVALID_ARG, "too long");
+    CHECK(PT_ServerOpen("sixteen-byte-xy") == PT_ERR_NO_NETWORK,
+          "the longest there can be");
     CHECK(PT_ServerOpen("bare0") == PT_ERR_NO_NETWORK, "no address");
 
     a.sin_port = htons(PT_TCP_PORT);
@@ -395,6 +518,11 @@ static void test_watch(void)
     CHECK(PT_ServerWatch(fds, 8, &timeout) == 4 && timeout == 100 &&
           fds[3].events == POLLIN, "read what comes");
     in = (PT_Context_Internal *)g_alpha.pt;
+    CHECK(fds[0].fd == g.discovery && fds[1].fd == g.listener &&
+          fds[2].fd == g.messages && fds[3].fd ==
+          in->peers[0].platform_peer.tcp_fd, "the sockets themselves");
+    CHECK(fds[0].events == POLLIN && fds[1].events == POLLIN &&
+          fds[2].events == POLLIN, "for reading");
     in->peers[0].txq_len = 1;
     (void)PT_ServerWatch(fds, 8, &timeout);
     CHECK(timeout == 5, "something waits to be written");
@@ -477,6 +605,11 @@ static void test_old_link_first(void)
     arrived(PT_DEFAULT_TCP_RECV);
     CHECK(!replaces(&old), "the old one is read out first");
     CHECK(replaces(&old), "with nothing waiting, the new one is taken");
+    pause_ms(1100);
+    CHECK(send(old, bulk, PT_DEFAULT_TCP_RECV, MSG_NOSIGNAL) ==
+          PT_DEFAULT_TCP_RECV, "what one read takes");
+    arrived(PT_DEFAULT_TCP_RECV - 1);
+    CHECK(replaces(&old), "is read before the new one is taken");
     close(old);
     stop();
 }
@@ -533,16 +666,358 @@ static void test_interface_made_anew(void)
     stop();
 }
 
+/* ---- when something fails ---- */
+
+/* The port of `kind` is another's: PT_ServerOpen says which, and no socket
+   and no list of interfaces is left behind. */
+static void test_open_fails(void)
+{
+    int files;
+
+    free_ports();
+    files = open_files();
+    g_log[0] = '\0';
+    g_refuse_listen = 1;
+    CHECK(PT_ServerOpen("lo") == PT_ERR_PORT_TAKEN, "listen() says taken");
+    g_refuse_listen = 0;
+    CHECK(open_files() == files, "no socket left");
+    CHECK(PT_ServerClosed() && strstr(PT_ServerClosed(), "TCP port"),
+          "the TCP one");
+    CHECK(logged("Cannot open TCP port") == 1, "and logged");
+
+    g_refuse_interface = 1;
+    CHECK(PT_ServerOpen("lo") == PT_ERR_INIT, "another cause");
+    g_refuse_interface = 0;
+    CHECK(open_files() == files, "no socket left");
+    CHECK(PT_ServerClosed() && strstr(PT_ServerClosed(), "UDP port") &&
+          strstr(PT_ServerClosed(), "check the interface name"),
+          "with another advice");
+    PT_ServerClose();
+    CHECK(PT_ServerClosed() && strstr(PT_ServerClosed(), "the log says why"),
+          "closing forgets the failure");
+    CHECK(g_lists_held == 0, "every list given back");
+}
+
+/* A made-up list of interfaces: what is offered for a wrong name. */
+static void test_names_offered(void)
+{
+    static struct sockaddr_in v4;
+    static struct sockaddr v6;
+    static struct ifaddrs a[40];
+    static char name[40][IF_NAMESIZE];
+    const char *at;
+    int i;
+
+    v4.sin_family = AF_INET;
+    v6.sa_family = AF_INET6;
+    for (i = 0; i < 40; i++) {
+        (void)snprintf(name[i], IF_NAMESIZE, "interface-%02d", i);
+        a[i].ifa_name = name[i];
+        a[i].ifa_addr = (struct sockaddr *)&v4;
+        a[i].ifa_next = i < 39 ? &a[i + 1] : NULL;
+    }
+    a[0].ifa_addr = NULL;           /* none of these three can be named */
+    a[1].ifa_addr = &v6;
+    a[2].ifa_flags = IFF_LOOPBACK;
+    a[4].ifa_next = NULL;
+
+    g_list = a;
+    g_log[0] = '\0';
+    CHECK(PT_ServerOpen("nosuch0") == PT_ERR_INVALID_ARG, "no such one");
+    CHECK(logged("with an address: interface-03 interface-04\n") == 1,
+          "those with an IPv4 address");
+
+    a[4].ifa_next = &a[5];          /* more than the room for them */
+    g_log[0] = '\0';
+    CHECK(PT_ServerOpen("nosuch0") == PT_ERR_INVALID_ARG, "no such one");
+    at = strstr(g_log, "with an address:");
+    CHECK(at && strcspn(at, "\n") == strlen("with an address:") + 159,
+          "as many as fit");
+
+    g_no_list = 1;
+    g_log[0] = '\0';
+    CHECK(PT_ServerOpen("nosuch0") == PT_ERR_INVALID_ARG, "no list");
+    CHECK(logged("with an address: none\n") == 1, "then none are named");
+    CHECK(PT_ServerOpen("lo") == PT_ERR_NO_NETWORK, "nor is there an address");
+    g_no_list = 0;
+    g_list = NULL;
+    CHECK(g_lists_held == 0, "every list given back");
+}
+
+/* The interface comes back while another program holds a port: tried every
+   second, said once, and said again if it happens again. */
+static void test_retries(void)
+{
+    unsigned long second;
+    int turn;
+
+    free_ports();
+    g_log[0] = '\0';
+    CHECK(PT_ServerOpen("lo") == PT_OK, "open");
+    CHECK(logged("Listening on lo (127.0.0.1)") == 1, "and says where");
+    pause_ms(1100);
+    second = pt_platform_time();
+    while (pt_platform_time() == second) pause_ms(5);
+    PT_ServerReceive();             /* looked: not again this second */
+    g_interface_gone = 1;
+    PT_ServerReceive();
+    CHECK(PT_ServerClosed() == NULL, "looked at once a second");
+
+    for (turn = 0; turn < 2; turn++) {
+        g_interface_gone = 1;
+        pause_ms(1100);
+        PT_ServerReceive();
+        pause_ms(1100);
+        PT_ServerReceive();
+        CHECK(logged("is gone") == turn + 1, "gone, said once");
+        g_interface_gone = 0;
+        g_refuse_listen = 1;
+        pause_ms(1100);
+        PT_ServerReceive();
+        pause_ms(1100);
+        PT_ServerReceive();
+        CHECK(logged("Cannot open TCP port") == turn + 1, "failing, said once");
+        CHECK(logged("is back") == turn, "not back yet");
+        g_refuse_listen = 0;
+        pause_ms(1100);
+        PT_ServerReceive();
+        CHECK(PT_ServerClosed() == NULL, "tried again");
+        CHECK(logged("is back") == turn + 1, "back");
+    }
+    PT_ServerClose();
+}
+
+/* ---- what is sent ---- */
+
+static void test_sends(void)
+{
+    PT_Context_Internal *in;
+    unsigned char got[PT_DISCOVERY_MAX];
+    int mac, link;
+
+    start();
+    mac = machine_socket("127.0.0.2", SOCK_DGRAM, PT_UDP_MSG_PORT);
+    announce("127.0.0.2", "alpha");
+    announce("127.0.0.3", "alpha");
+    in = (PT_Context_Internal *)g_alpha.pt;
+    CHECK(PT_Send(g_alpha.pt, PT_GetPeer(g_alpha.pt, 0), FAST_T, "f!", 2) ==
+          PT_ERR_NOT_CONNECTED, "no link");
+    link = dial("127.0.0.2");
+    say(link, "x");
+    CHECK(PT_Send(g_alpha.pt, PT_GetPeer(g_alpha.pt, 0), FAST_T, "f!", 2) ==
+          PT_OK, "a datagram goes");
+    pause_ms(10);
+    CHECK(recv(mac, got, sizeof(got), MSG_DONTWAIT) > 2, "and arrives");
+
+    g_unreachable = inet_addr("127.0.0.2");
+    CHECK(PT_Send(g_alpha.pt, PT_GetPeer(g_alpha.pt, 0), FAST_T, "f!", 2) ==
+          PT_ERR_SEND_FAILED, "or is said not to have gone");
+    CHECK(server_ops.udp_broadcast(in, PT_DISCOVERY_PORT, "x", 1) ==
+          PT_ERR_SEND_FAILED, "one of two not reached");
+    g_unreachable = 0;
+
+    in->local_ip = 0;
+    in->own_mask[0] = 0;
+    CHECK(server_ops.udp_broadcast(in, PT_DISCOVERY_PORT, "x", 1) == PT_OK,
+          "both reached");
+    CHECK(in->local_ip == inet_addr("127.0.0.1") &&
+          in->own_mask[0] == inet_addr("255.0.0.0"),
+          "the address is looked at again");
+    close(link);
+    close(mac);
+    stop();
+}
+
+/* ---- what is read at once ---- */
+
+static int left_on(int fd)
+{
+    char buf[2048];
+    int n = 0;
+
+    while (recv(fd, buf, sizeof(buf), MSG_DONTWAIT) >= 0) n++;
+    return n;
+}
+
+/* One round takes DRAIN_MAX datagrams of a socket, no more, and an empty one
+   does not end it. */
+static void test_rounds(void)
+{
+    static const unsigned char fast[] = {0, 2, FAST_T, 'f', '!'};
+    int udp, i, port, link;
+
+    start();
+    announce("127.0.0.2", "alpha");
+    link = dial("127.0.0.2");
+    say(link, "x");
+    udp = machine_socket("127.0.0.2", SOCK_DGRAM, 0);
+    for (port = 0; port < 2; port++) {
+        unsigned short to = port ? PT_UDP_MSG_PORT : PT_DISCOVERY_PORT;
+        int ours = port ? g.messages : g.discovery;
+
+        for (i = 0; i < DRAIN_MAX + 6; i++) {
+            send_to(udp, to, fast, i == 1 ? 0 : sizeof(fast));
+        }
+        pause_ms(20);
+        g_alpha.messages = 0;
+        PT_ServerReceive();
+        if (port) {
+            CHECK(g_alpha.messages == DRAIN_MAX - 1, "so many a round");
+            pump();
+            CHECK(g_alpha.messages == DRAIN_MAX + 5, "all but the empty one");
+        } else {
+            CHECK(left_on(ours) == 6, "so many a round");
+        }
+    }
+    for (i = 0; i < DRAIN_MAX + 6; i++) {
+        send_to(udp, PT_UDP_MSG_PORT, fast, sizeof(fast));
+    }
+    pause_ms(20);
+    PT_ServerReceive();
+    CHECK(left_on(g.messages) == 6, "so many a round");
+    close(link);
+    close(udp);
+    stop();
+}
+
+/* ---- descriptor 0 ---- */
+
+/* A server started with its standard input closed has sockets and links
+   numbered 0.  They are as good as any. */
+static void test_descriptor_zero(void)
+{
+    struct pollfd fds[8];
+    int saved = dup(0);
+    int link, again, timeout = 100;
+    PT_Context_Internal *in;
+
+    close(0);
+    free_ports();
+    CHECK(PT_ServerOpen("lo") == PT_OK, "open");
+    CHECK(g.discovery == 0 && PT_ServerClosed() == NULL, "the first is 0");
+    serve(&g_alpha, "alpha");
+    announce("127.0.0.2", "alpha");
+    CHECK(PT_GetPeerCount(g_alpha.pt) == 1, "and is read");
+    PT_Shutdown(g_alpha.pt);
+    PT_ServerClose();
+    CHECK(dup2(saved, 0) == 0, "standard input back");
+
+    start();
+    announce("127.0.0.2", "alpha");
+    close(0);
+    link = dup(saved);              /* takes 0 */
+    again = machine_socket("127.0.0.2", SOCK_STREAM, 0);
+    CHECK(link == 0 && again > 0, "the caller is not 0");
+    close(link);
+    {
+        struct sockaddr_in a = address("127.0.0.1", PT_TCP_PORT);
+
+        CHECK(connect(again, (struct sockaddr *)&a, sizeof(a)) == 0, "dialled");
+    }
+    pump();
+    in = (PT_Context_Internal *)g_alpha.pt;
+    CHECK(in->peers[0].platform_peer.tcp_fd == 0, "the link is 0");
+    CHECK(fcntl(0, F_GETFD) & FD_CLOEXEC, "closed on exec");
+    CHECK(PT_ServerWatch(fds, 8, &timeout) == 4 && fds[3].fd == 0, "watched");
+    PT_ServerMute(g_alpha.pt, PT_GetPeer(g_alpha.pt, 0), 1);
+    say(again, "muted");
+    CHECK(g_alpha.messages == 0, "muted");
+    CHECK(old_link_first(in, inet_addr("127.0.0.2")), "and stays");
+    PT_ServerMute(g_alpha.pt, PT_GetPeer(g_alpha.pt, 0), 0);
+    pump();
+    CHECK(g_alpha.messages == 1, "heard");
+    PT_Disconnect(g_alpha.pt, PT_GetPeer(g_alpha.pt, 0));
+    pump();
+    CHECK(closed(again), "and disconnected");
+    close(again);
+    stop();
+    CHECK(dup2(saved, 0) == 0, "standard input back");
+    close(saved);
+}
+
+/* ---- the callers counted ---- */
+
+static unsigned long caller(int n)
+{
+    return inet_addr("10.0.0.0") + htonl((unsigned long)n);
+}
+
+static void top_of_a_second(void)
+{
+    unsigned long second = pt_platform_time();
+
+    while (pt_platform_time() == second) pause_ms(5);
+}
+
+/* CALLERS addresses are counted apart; a new one takes the place of the one
+   that has been silent longest. */
+static void test_callers_apart(void)
+{
+    int i, k, over = 0;
+
+    top_of_a_second();
+    for (k = 0; k < PT_SERVER_CALLS; k++) {
+        for (i = 1; i <= CALLERS; i++) over += called_too_often(caller(i));
+    }
+    CHECK(over == 0, "so many each");
+    for (i = 1; i <= CALLERS; i++) over += called_too_often(caller(i));
+    CHECK(over == CALLERS, "and not one more, whoever asks");
+
+    top_of_a_second();
+    for (i = 1; i < CALLERS; i++) (void)called_too_often(caller(i));
+    top_of_a_second();
+    /* all but the last were heard a second after it */
+    for (i = 1; i < CALLERS; i++) (void)called_too_often(caller(i));
+    (void)called_too_often(caller(CALLERS + 1));
+    for (i = 1, over = 0; i < CALLERS; i++) {
+        for (k = 1; k < PT_SERVER_CALLS; k++) {
+            over += called_too_often(caller(i));
+        }
+        CHECK(over == 0, "its count is kept");
+        over += called_too_often(caller(i)) ? 0 : 1;
+    }
+    CHECK(over == 0, "and full");
+}
+
+/* A link with more queued than the machine takes is not a new link. */
+static void test_connected_once(void)
+{
+    static char bulk[4000];
+    PT_Context_Internal *in;
+    int link, i;
+
+    start();
+    announce("127.0.0.2", "alpha");
+    link = dial("127.0.0.2");
+    say(link, "x");
+    CHECK(g_alpha.connected == 1, "connected");
+    in = (PT_Context_Internal *)g_alpha.pt;
+    for (i = 0; i < 2000 && in->peers[0].txq_len == 0; i++) {
+        (void)PT_Send(g_alpha.pt, PT_GetPeer(g_alpha.pt, 0), RELIABLE_T, bulk,
+                      sizeof(bulk));
+    }
+    CHECK(in->peers[0].txq_len > 0, "some waits");
+    while (recv(link, bulk, sizeof(bulk), MSG_DONTWAIT) > 0) { }
+    pump();
+    CHECK(g_alpha.connected == 1, "told once");
+    close(link);
+    stop();
+}
+
 int main(void)
 {
     static void (*const tests[])(void) = {
         test_open, test_eight_contexts, test_each_its_own, test_strangers,
         test_announces_to_each, test_mute, test_watch, test_old_link_first,
-        test_calls_a_second, test_interface_made_anew
+        test_calls_a_second, test_interface_made_anew, test_open_fails,
+        test_names_offered, test_retries, test_sends, test_rounds,
+        test_descriptor_zero, test_callers_apart, test_connected_once
     };
     size_t i;
 
     setvbuf(stdout, NULL, _IONBF, 0);
+    (void)clog_init("test_server", CLOG_LVL_INFO);
+    clog_set_network_sink(keep_log, NULL);
     for (i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) tests[i]();
     printf("test_server: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures != 0;
