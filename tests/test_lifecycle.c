@@ -94,7 +94,7 @@ static void on_disconnected(PT_Peer *peer,
         if (!g_waiting_peer_lost) {
             g_waiting_peer_lost = 1;
             g_peer_lost_wait_start = test_time_sec();
-            PT_StopDiscovery(g_ctx);
+            PT_StopAnnouncing(g_ctx);
             TEST_LOG("Waiting for peer-lost timeout...");
         }
     }
@@ -154,7 +154,7 @@ int main(int argc, char **argv)
             g_connect_count == g_disconnect_count) {
             if (g_stop_phase_start == 0) {
                 TEST_LOG("--- Stop discovery phase ---");
-                PT_StopDiscovery(g_ctx);
+                PT_StopAnnouncing(g_ctx);
                 g_stop_phase_start = test_time_sec();
             } else if (test_time_sec() - g_stop_phase_start >= 5) {
                 PT_SetName(g_ctx, "Renamed");

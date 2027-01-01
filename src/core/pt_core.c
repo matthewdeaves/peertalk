@@ -819,7 +819,7 @@ static void pt_listen_again(PT_Context_Internal *ctx)
     CLOG_INFO("Discovery started");
 }
 
-void PT_StopDiscovery(PT_Context *pub_ctx)
+void PT_StopAnnouncing(PT_Context *pub_ctx)
 {
     PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
     if (!ctx) return;

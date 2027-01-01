@@ -228,7 +228,7 @@ static void t_overflow(void)
           "all that was said taken, and nothing else");
 }
 
-/* Nobody is reported before PT_StartDiscovery.  After PT_StopDiscovery we
+/* Nobody is reported before PT_StartDiscovery.  After PT_StopAnnouncing we
    still listen, and a peer no longer heard is still lost. */
 static void t_before_start(void)
 {
@@ -243,7 +243,7 @@ static void t_before_start(void)
     disc_pkt(OTHER_IP);
     poll_n(3);
     CHECK(PT_GetPeerCount(ctx) >= 1, "heard once started");
-    PT_StopDiscovery(ctx);
+    PT_StopAnnouncing(ctx);
     disc_pkt(PEER_IP + 20UL);
     poll_n(3);
     CHECK(PT_GetPeer(ctx, PT_GetPeerCount(ctx) - 1) != NULL &&
@@ -488,7 +488,7 @@ static void t_restart_clears_listener(void)
 {
     start();
     fake_listener_abort(0);
-    PT_StopDiscovery(ctx);
+    PT_StopAnnouncing(ctx);
     PT_StartDiscovery(ctx);
     CHECK(!fake_listener_pending(), "taken");
 }
@@ -619,7 +619,7 @@ static void t_one_listener(void)
     CHECK(fake_listening() == 1, "one before the first poll");
     accept_one(PEER_IP);
     CHECK(fake_listening() == 1, "one after a call");
-    PT_StopDiscovery(ctx);
+    PT_StopAnnouncing(ctx);
     PT_StartDiscovery(ctx);
     poll_n(2);
     CHECK(fake_listening() == 1, "one after a restart");
@@ -920,7 +920,7 @@ static void t_udp_error(void)
 static void t_listen_across_restart(void)
 {
     start();
-    PT_StopDiscovery(ctx);
+    PT_StopAnnouncing(ctx);
     CHECK(fake_incoming(PEER_IP) >= 0, "a caller arrives");
     PT_StartDiscovery(ctx);
     poll_n(3);
@@ -1054,7 +1054,7 @@ static void restart_on_peer(PT_Peer *p, void *u)
     (void)p; (void)u;
     g_found++;
     if (!g_restarts++) {
-        PT_StopDiscovery(ctx);
+        PT_StopAnnouncing(ctx);
         PT_StartDiscovery(ctx);
     }
 }
@@ -1509,7 +1509,7 @@ static void t_discovery_restart(void)
     int c, frames;
     start();
     c = accept_one(PEER_IP);
-    PT_StopDiscovery(ctx);
+    PT_StopAnnouncing(ctx);
     PT_StartDiscovery(ctx);
     poll_n(2);
     PT_Send(ctx, g_peer, MSG_R, "hi", 2);
@@ -2251,7 +2251,7 @@ static void t_restart_announces(void)
     int sent;
     start();
     poll_n(2);
-    PT_StopDiscovery(ctx);
+    PT_StopAnnouncing(ctx);
     PT_StartDiscovery(ctx);
     sent = fake_udp_writes(1);
     poll_n(2);
@@ -2801,7 +2801,7 @@ static void t_quit_waits_for_a_message(void)
     unsigned long before;
     start();
     accept_one(PEER_IP);
-    PT_StopDiscovery(ctx);
+    PT_StopAnnouncing(ctx);
     poll_n(3);
     fake_udp_stall(1);
     PT_Send(ctx, g_peer, MSG_F, "x", 1);
@@ -2917,7 +2917,7 @@ static void t_stream_heals(void)
     keep_log();
     start();
     open = fake_open_handles();
-    PT_StopDiscovery(ctx);
+    PT_StopAnnouncing(ctx);
     fake_fail_create = 1;
     PT_StartDiscovery(ctx);
     fake_fail_create = 1;
@@ -2942,7 +2942,7 @@ static void t_stream_heals(void)
 static void t_restart_one_listener(void)
 {
     start();
-    PT_StopDiscovery(ctx);
+    PT_StopAnnouncing(ctx);
     PT_StartDiscovery(ctx);
     poll_n(3);
     CHECK(fake_listening() == 1, "one");
@@ -2954,7 +2954,7 @@ static void t_udp_reopen(void)
     int open;
     start();
     open = fake_open_handles();
-    PT_StopDiscovery(ctx);
+    PT_StopAnnouncing(ctx);
     fake_fail_udp = 1;
     CHECK(PT_StartDiscovery(ctx) != PT_OK, "said at once");
     fake_ticks += 60;
@@ -2999,7 +2999,7 @@ static void t_udp_retry(void)
         start();
         fake_ticks += 100000;
         open = fake_open_handles();
-        PT_StopDiscovery(ctx);
+        PT_StopAnnouncing(ctx);
         fake_fail_udp = nth;
         CHECK(PT_StartDiscovery(ctx) != PT_OK, "one port is not had");
         fake_fail_udp = 1;
@@ -3031,7 +3031,7 @@ static void t_udp_restart_waits(void)
     PT_Send(ctx, g_peer, MSG_F, "x", 1);
     PT_Disconnect(ctx, g_peer);
     poll_n(3);
-    PT_StopDiscovery(ctx);
+    PT_StopAnnouncing(ctx);
     PT_StartDiscovery(ctx);
     fake_udp_stall(0);
     poll_n(3);
@@ -3121,7 +3121,7 @@ static void t_udp_release(void)
 static void t_udp_restart(void)
 {
     start();
-    PT_StopDiscovery(ctx);
+    PT_StopAnnouncing(ctx);
     PT_StartDiscovery(ctx);
     CHECK(fake_udp_releases() == 2, "both sockets are reopened at once");
 }
@@ -3173,7 +3173,7 @@ static void t_udp_restart_stalled(void)
     fake_udp_stall(1);
     fake_ticks += 3 * 60;
     poll_n(1);
-    PT_StopDiscovery(ctx);
+    PT_StopAnnouncing(ctx);
     before = fake_ticks;
     CHECK(PT_StartDiscovery(ctx) == PT_OK, "restart accepted");
     CHECK(fake_ticks - before < 10, "no spinning");
@@ -3192,7 +3192,7 @@ static void t_udp_retry_quiet(void)
 {
     int i;
     start();
-    PT_StopDiscovery(ctx);
+    PT_StopAnnouncing(ctx);
     fake_fail_udp = 1;
     keep_log_at(CLOG_LVL_INFO);
     PT_StartDiscovery(ctx);
@@ -3213,7 +3213,7 @@ static void t_recreate_fails(void)
     int handles, i;
     start();
     handles = fake_open_handles();
-    PT_StopDiscovery(ctx);
+    PT_StopAnnouncing(ctx);
     fake_fail_udp = 1;
     fake_fail_create = 1;       /* and the first TCPCreate */
     keep_log();
@@ -3437,9 +3437,9 @@ static void act(int where, PT_Peer *p)
 {
     if (where != g_where || g_fired) return;
     g_fired = 1;
-    if (g_what == DO_RESTART) PT_StopDiscovery(ctx);
+    if (g_what == DO_RESTART) PT_StopAnnouncing(ctx);
     if (g_what == DO_RESTART || g_what == DO_START) PT_StartDiscovery(ctx);
-    if (g_what == DO_STOP) PT_StopDiscovery(ctx);
+    if (g_what == DO_STOP) PT_StopAnnouncing(ctx);
     if (g_what == DO_DISCONNECT) {
         if (p) PT_Disconnect(ctx, p);
         else PT_DisconnectAll(ctx);

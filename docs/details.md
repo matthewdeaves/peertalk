@@ -193,8 +193,12 @@ shape and a full send queue no longer drops the link (below), not because the
 network changed: the wire format is that of 1.14. Build every machine's program with the same release
 all the same.
 
-`PT_SendUDPBroadcast` is removed. A program that used it can send through a socket of its
-own, or with `PT_Broadcast` to reach the other players.
+Change these names in your program:
+
+| 1.x | 2.0.0 |
+|---|---|
+| `PT_StopDiscovery` | `PT_StopAnnouncing`: the same call, named for what it does |
+| `PT_SendUDPBroadcast` | removed: send through a socket of your own, or with `PT_Broadcast` to reach the other players |
 
 Every call that reads something is now named `PT_Get...`. The names 1.x had,
 `PT_PeerName`, `PT_PeerAddress` and `PT_LocalAddress`, still compile: the header

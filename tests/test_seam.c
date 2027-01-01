@@ -1207,7 +1207,7 @@ static void null_context(void)
     PT_Shutdown(NULL);
     CHECK(PT_SetAppID(NULL, "x") == PT_ERR_INVALID_ARG, "PT_SetAppID");
     CHECK(PT_StartDiscovery(NULL) == PT_ERR_INVALID_ARG, "PT_StartDiscovery");
-    PT_StopDiscovery(NULL);
+    PT_StopAnnouncing(NULL);
     CHECK(PT_Connect(NULL, peer) == PT_ERR_INVALID_ARG, "PT_Connect");
     PT_Disconnect(NULL, peer);
     PT_DisconnectAll(NULL);
@@ -4540,7 +4540,7 @@ static void test_empty_datagram(void)
         CHECK(g_discovered == 1, "the announcement behind it");
     }
     close(udp);
-    PT_StopDiscovery((PT_Context *)g_ctx);
+    PT_StopAnnouncing((PT_Context *)g_ctx);
     g_ctx->discovery_listening = 0;
     g_ctx->local_ip = saved_local;
     g_ctx->own_count = saved_own;
@@ -5235,7 +5235,7 @@ static void on_disc_restart(PT_Peer *peer, PT_DisconnectReason reason,
 {
     (void)peer; (void)reason; (void)ud;
     g_disconnected++;
-    PT_StopDiscovery((PT_Context *)g_ctx);
+    PT_StopAnnouncing((PT_Context *)g_ctx);
     PT_StartDiscovery((PT_Context *)g_ctx);
     g_ctx->local_ip = htonl(0x7F000009UL);
 }
@@ -5322,7 +5322,7 @@ static void test_posix_replaced_link(void)
     PT_OnDisconnected((PT_Context *)g_ctx, on_disc_restart, NULL);
     replaced_link_then_second_peer();
     PT_OnDisconnected((PT_Context *)g_ctx, on_disc, NULL);
-    PT_StopDiscovery((PT_Context *)g_ctx);
+    PT_StopAnnouncing((PT_Context *)g_ctx);
     reset_all_peers();
     g_ctx->discovery_listening = 0;
     g_ctx->local_ip = local_ip;
@@ -5339,7 +5339,7 @@ static void test_posix_leave_then_end(void)
         CHECK(0, "discovery");
         return;
     }
-    PT_StopDiscovery((PT_Context *)g_ctx);      /* listen, do not send */
+    PT_StopAnnouncing((PT_Context *)g_ctx);      /* listen, do not send */
     leave_then_end(0);
     leave_then_end(1);
     g_ctx->discovery_listening = 0;
@@ -5399,7 +5399,7 @@ static void test_posix_gone_and_back(void)
     }
     gone_and_back(0);
     gone_and_back(1);
-    PT_StopDiscovery((PT_Context *)g_ctx);
+    PT_StopAnnouncing((PT_Context *)g_ctx);
     reset_all_peers();
     g_ctx->discovery_listening = 0;
     g_ctx->local_ip = local_ip;
@@ -6678,7 +6678,7 @@ static void test_stop_discovery_is_quiet(void)
     printf("[stop_discovery_is_quiet]\n");
     reset_all_peers();
     g_ctx->discovery_active = 1;
-    PT_StopDiscovery((PT_Context *)g_ctx);
+    PT_StopAnnouncing((PT_Context *)g_ctx);
     g_ctx->discovery_timer = 0;
     g_script_n = g_script_cursor = 0;
     reset_recorders();

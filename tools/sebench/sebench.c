@@ -52,8 +52,8 @@ int main(void)
         held(out, "PT_StartDiscovery", from);
         time_polls(out, "discovery on", ctx);
         from = TickCount();
-        PT_StopDiscovery(ctx);
-        held(out, "PT_StopDiscovery", from);
+        PT_StopAnnouncing(ctx);
+        held(out, "PT_StopAnnouncing", from);
         from = TickCount();
         PT_Shutdown(ctx);
         held(out, "PT_Shutdown", from);

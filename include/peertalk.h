@@ -165,12 +165,13 @@ void      PT_Shutdown(PT_Context *ctx);
 /* Announces this machine every 2 s and listens for others on the local
    subnet, and accepts their connections. A peer that is not connected is
    lost after 15 s without an announcement, or at once when it shuts down.
-   PT_StopDiscovery only stops announcing: it still listens, and others will
-   drop this machine after 15 s unless connected to it. It also ends the
-   healing of the mesh: once both ends have stopped, a link cut for more
-   than 15 s does not come back until one of them starts again. So do not
-   call it to "close the lobby" while a game runs; PT_Shutdown needs no call
-   to it first. Nothing is reported, and no connection accepted, before
+   PT_StopAnnouncing does only that: we still listen, and others will drop
+   this machine after 15 s unless connected to it. It also ends the healing
+   of the mesh: once both ends have stopped, a link cut for more than 15 s
+   does not come back until one of them starts again. PT_Shutdown needs no
+   call to it first. To close a lobby while a game runs, PT_Disconnect
+   whoever connects, in on_connected: he does not dial straight back.
+   Nothing is reported, and no connection accepted, before
    PT_StartDiscovery.
 
    PT_OK means the ports are open and announcing has begun. It does not mean
@@ -186,7 +187,8 @@ PT_Status PT_StartDiscovery(PT_Context *ctx);
 
 /* 1 once PT_StartDiscovery has all its ports, else 0. */
 int       PT_IsListening(const PT_Context *ctx);
-void      PT_StopDiscovery(PT_Context *ctx);
+/* Called PT_StopDiscovery before 2.0.0. */
+void      PT_StopAnnouncing(PT_Context *ctx);
 
 /* Say which program this is, so that other PeerTalk programs on the network
    are left alone: the normal way, unless you must still meet builds that do
@@ -277,7 +279,7 @@ int       PT_ShouldInitiate(const PT_Context *ctx, const PT_Peer *peer);
 
    This is the topology layer any full-mesh LAN app needs (the app decides
    WHEN to play and WHO is who; PeerTalk decides who is connected to whom).
-   It dials the peers discovery knows: after PT_StopDiscovery on both ends
+   It dials the peers discovery knows: after PT_StopAnnouncing on both ends
    there are none within 15 s, and a lost link stays lost until
    PT_StartDiscovery is called again.
 
