@@ -3535,6 +3535,20 @@ static void test_peer_timeouts(void)
     CHECK(g_disconnected == 1, "inactivity: on_disconnected fired");
     CHECK(g_last_reason == PT_TIMEOUT, "inactivity: reason is TIMEOUT");
 
+    /* the figure a game is told, written as a number on purpose */
+    reset_all_peers();
+    reset_recorders();
+    p = fresh_peer(PT_PEER_CONNECTED);
+    p->linked = 1;
+    p->platform_peer.tcp_fd = -1;
+    p->last_tcp_activity = p->last_tcp_send = 1000;
+    g_ctx->current_time = 1000 + 7;
+    pt_check_peer_timeouts(g_ctx);
+    CHECK(g_disconnected == 0, "a link silent for 7 s is kept");
+    g_ctx->current_time = 1000 + 8;
+    pt_check_peer_timeouts(g_ctx);
+    CHECK(g_disconnected == 1, "and one silent for 8 s is given up");
+
     /* dialled again later: what was last heard of him is new with the link */
     g_ctx->current_time = 1000 + 3 * PT_TCP_TIMEOUT;
     pt_complete_connect(g_ctx, p, 1);
@@ -6519,6 +6533,7 @@ static void test_start_discovery_rules(void)
     int listening = g_ctx->discovery_listening;
     int active = g_ctx->discovery_active;
     PT_Peer_Internal *p;
+    unsigned long before;
 
     printf("[start_discovery_rules]\n");
     g_mock_ops.udp_listen = failing_udp_listen;
@@ -6544,7 +6559,12 @@ static void test_start_discovery_rules(void)
     g_listen_port_fails = PT_UDP_MSG_PORT;
     CHECK(PT_StartDiscovery(ctx) == PT_ERR_NO_ROOM, "no message listener");
     g_listen_port_fails = PT_TCP_PORT;
+    before = pt_platform_time();
     CHECK(PT_StartDiscovery(ctx) == PT_ERR_NO_ROOM, "no TCP listener");
+    /* the figure a game is told, written as a number on purpose */
+    CHECK(g_ctx->listen_timer - before >= 5 &&
+          g_ctx->listen_timer - pt_platform_time() <= 5,
+          "the next try is 5 s away");
 
     CHECK(!PT_IsListening(ctx), "not listening without its ports");
     g_listens = 0;
