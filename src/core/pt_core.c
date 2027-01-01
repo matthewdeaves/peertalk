@@ -167,12 +167,19 @@ void pt_peer_reset_rx(PT_Peer_Internal *peer)
     peer->v2 = 0;
 }
 
-/* Cancel a dial in flight: release the half-open transport and clear the
-   "dial in flight" marker.  Does not touch peer->state. */
+/* The one place peer->dial changes.  A dial made now is stamped with the
+   clock as it is: the last poll may be long past. */
+void pt_set_dial(PT_Peer_Internal *peer, unsigned char dial)
+{
+    if (dial == PT_DIAL_PENDING) peer->connect_start = pt_platform_time();
+    peer->dial = dial;
+}
+
+/* Cancel a dial in flight: release the half-open transport.  Does not touch peer->state. */
 static void pt_abort_dial(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
 {
     ctx->platform_ops->tcp_disconnect(ctx, peer);
-    peer->connect_start = 0;
+    pt_set_dial(peer, PT_DIAL_IDLE);
 }
 
 static const char *pt_dial_text(const PT_Peer_Internal *peer,
@@ -235,7 +242,7 @@ PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx)
             ctx->peers[i].last_tcp_send = 0;
             ctx->peers[i].connect_start = 0;
             ctx->peers[i].mesh_wait = 0;
-            ctx->peers[i].dial_held = 0;
+            pt_set_dial(&ctx->peers[i], PT_DIAL_IDLE);
             ctx->peers[i].inbound = 0;
             ctx->peers[i].linked = 0;
             ctx->peers[i].auto_dial = 0;
@@ -437,7 +444,7 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
         !pt_clear_for_incoming(ctx, peer, peer_ip)) return NULL;
 
     /* T021/T022: IP tiebreaker -- our outbound still in progress */
-    if (peer && peer->connect_start > 0 &&
+    if (peer && peer->dial == PT_DIAL_PENDING &&
         !pt_dial_gives_way(ctx, peer, peer_ip)) return NULL;
 
     if (!peer) peer = pt_new_caller(ctx, peer_ip);
@@ -452,7 +459,7 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
     peer->platform_peer = *ppeer;
     peer->state = PT_PEER_CONNECTED;
     peer->txq_holder = NULL;    /* the new link takes the queue over */
-    peer->dial_held = 0;
+    pt_set_dial(peer, PT_DIAL_IDLE);
     peer->inbound = 1;
     peer->last_tcp_activity = ctx->current_time;
     peer->last_tcp_send = ctx->current_time;
@@ -499,7 +506,7 @@ static void pt_release_transport(PT_Context_Internal *ctx,
 {
     if (peer->state == PT_PEER_CONNECTED) {
         pt_handle_peer_disconnect(ctx, peer, PT_DISCONNECT_ERROR);
-    } else if (peer->connect_start > 0) {
+    } else if (peer->dial == PT_DIAL_PENDING) {
         pt_abort_dial(ctx, peer);
     }
 }
@@ -536,7 +543,7 @@ void pt_complete_connect(PT_Context_Internal *ctx,
 {
     if (!peer) return;
 
-    peer->connect_start = 0;
+    pt_set_dial(peer, PT_DIAL_IDLE);
 
     if (ok) {
         peer->state = PT_PEER_CONNECTED;
@@ -728,7 +735,7 @@ static int pt_has_live_transport(const PT_Context_Internal *ctx)
     for (i = 0; i < ctx->peer_top; i++) {
         if (ctx->peers[i].in_use &&
             (ctx->peers[i].state == PT_PEER_CONNECTED ||
-             ctx->peers[i].connect_start > 0)) {
+             ctx->peers[i].dial == PT_DIAL_PENDING)) {
             return 1;
         }
     }
@@ -841,9 +848,7 @@ static PT_Status pt_dial(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
     status = ctx->platform_ops->tcp_connect(ctx, peer);
     if (status != PT_OK) return status;
 
-    /* The clock as it is now: the last poll may be long past.  It is never
-       0, which means "no dial in flight". */
-    peer->connect_start = pt_platform_time();
+    pt_set_dial(peer, PT_DIAL_PENDING);
     CLOG_INFO("Connecting to %s...", pt_who(peer));
     return PT_OK;
 }
@@ -853,17 +858,15 @@ static PT_Status pt_connect(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
 {
     if (peer->state == PT_PEER_CONNECTED) return PT_OK;
 
-    if (peer->connect_start > 0 || peer->dial_held) {
-        return PT_OK;   /* already dialling */
-    }
+    if (peer->dial != PT_DIAL_IDLE) return PT_OK;   /* already dialling */
     /* a new link reuses the queue the old one is still draining */
     if (peer->txq_holder) {
-        peer->dial_held = 1;
+        pt_set_dial(peer, PT_DIAL_WAITING);
         return PT_OK;
     }
     if (!pt_memory_lend(ctx, peer)) {
         if (!pt_memory_closing(ctx)) return PT_ERR_NO_ROOM;
-        peer->dial_held = 1;    /* a link is on its way out */
+        pt_set_dial(peer, PT_DIAL_WAITING);  /* a link is on its way out */
         return PT_OK;
     }
     return pt_dial(ctx, peer);
@@ -1016,7 +1019,7 @@ void pt_check_peer_timeouts(PT_Context_Internal *ctx)
             pt_clamp_stamp(ctx->peers[i].last_udp, ctx->current_time);
 
         /* TCP connect timeout */
-        if (ctx->peers[i].connect_start > 0 &&
+        if (ctx->peers[i].dial == PT_DIAL_PENDING &&
             PT_ELAPSED(ctx->current_time, ctx->peers[i].connect_start) >=
                 PT_CONNECT_TIMEOUT) {
             CLOG_WARN("Connect timeout for %s", pt_who(&ctx->peers[i]));
@@ -1081,9 +1084,9 @@ void pt_mesh_dial_sweep(PT_Context_Internal *ctx)
     for (i = 0; i < ctx->peer_top; i++) {
         PT_Peer_Internal *p = &ctx->peers[i];
         if (!p->in_use || p->held || !ctx->auto_mesh) continue;
-        /* Only idle, dialable peers.  connect_start == 0 means no dial is
-           in flight; a held one is the app's and still to be made. */
-        if (p->connect_start != 0 || p->dial_held ||
+        /* Only idle, dialable peers: a waiting dial is the app's and still
+           to be made. */
+        if (p->dial != PT_DIAL_IDLE ||
             (p->state != PT_PEER_DISCOVERED &&
              p->state != PT_PEER_DISCONNECTED)) {
             continue;
@@ -1103,8 +1106,8 @@ static void pt_dial_held(PT_Context_Internal *ctx)
     int i;
     for (i = 0; i < ctx->peer_top; i++) {
         PT_Peer_Internal *p = &ctx->peers[i];
-        if (!p->in_use || !p->dial_held || p->txq_holder) continue;
-        p->dial_held = 0;
+        if (!p->in_use || p->dial != PT_DIAL_WAITING || p->txq_holder) continue;
+        pt_set_dial(p, PT_DIAL_IDLE);
         {
             PT_Status status = pt_connect(ctx, p);
             if (status != PT_OK) pt_fail_dial(ctx, p, status);

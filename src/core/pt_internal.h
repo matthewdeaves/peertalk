@@ -237,6 +237,12 @@ typedef struct PT_Callbacks {
 /* PT_Peer_Internal                                                    */
 /* ------------------------------------------------------------------ */
 
+/* What we are doing about calling a peer, beside its public state.  Idle
+   may become either of the others, and each of those only idle again. */
+#define PT_DIAL_IDLE    0
+#define PT_DIAL_WAITING 1   /* PT_Connect waits for a link to finish closing */
+#define PT_DIAL_PENDING 2   /* tcp_connect is in flight, since connect_start */
+
 typedef struct PT_Peer_Internal {
     /* Public-facing (cast to PT_Peer*) */
     char          name[PT_NAME_MAX + 1];
@@ -250,7 +256,7 @@ typedef struct PT_Peer_Internal {
     unsigned long last_tcp_send;    /* for keepalive scheduling */
     unsigned long last_fast;        /* last fast message to it */
     unsigned short v2;              /* its keepalives say 2.0 or later */
-    unsigned long connect_start;    /* when tcp_connect was initiated */
+    unsigned long connect_start;    /* when the pending dial was made */
     unsigned long mesh_wait;        /* auto-mesh: waiting for their dial */
     int           in_use;
     int           inbound;          /* 1 = we accepted it, 0 = we dialed */
@@ -273,7 +279,7 @@ typedef struct PT_Peer_Internal {
     int            tx_failed;
     const void    *txq_holder;  /* the PT_Parting reading the queue (or send
                                    buffer) in the background; do not reuse */
-    int            dial_held;   /* PT_Connect waits for that close */
+    unsigned char  dial;        /* PT_DIAL_*: pt_set_dial's only */
     int           linked;      /* the app has been told of a link to it: 0
                                   on a CONNECTED peer until his name comes */
     int           auto_dial;   /* the dial is auto-mesh's, not the app's */
@@ -539,6 +545,7 @@ unsigned long pt_ip_number(unsigned long ip);
 PT_Peer_Internal *pt_find_peer_by_ip(PT_Context_Internal *ctx,
                                      unsigned long ip);
 PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx);
+void pt_set_dial(PT_Peer_Internal *peer, unsigned char dial);
 void      pt_peer_reset_rx(PT_Peer_Internal *peer);
 /* n, or limit if that is less. */
 size_t    pt_at_most(size_t n, size_t limit);

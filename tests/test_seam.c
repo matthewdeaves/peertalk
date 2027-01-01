@@ -216,6 +216,13 @@ static void reset_recorders(void)
 
 static PT_Context_Internal *g_ctx;
 
+/* A peer as a dial made at that second left it; 0 for no dial. */
+static void dial_at(PT_Peer_Internal *p, unsigned long stamp)
+{
+    p->connect_start = stamp;
+    p->dial = stamp ? PT_DIAL_PENDING : PT_DIAL_IDLE;
+}
+
 /* Reuse the pre-allocated slot 0 (keeps its buffer pointers), reset the
    lifecycle fields to a known starting state.  tcp_fd = -1 makes the
    POSIX tcp_disconnect a harmless no-op. */
@@ -228,8 +235,8 @@ static PT_Peer_Internal *fresh_peer(PT_PeerState state)
     p->backoff = 0;
     p->state = state;
     /* a dial only just begun, unless connected */
-    p->connect_start = (state == PT_PEER_CONNECTED) ? 0 :
-                       g_ctx->current_time ? g_ctx->current_time : 1;
+    dial_at(p, (state == PT_PEER_CONNECTED) ? 0 :
+               g_ctx->current_time ? g_ctx->current_time : 1);
     p->tcp_recv_len = 0;
     p->reassembly_total = 0;
     p->reassembly_received = 0;
@@ -259,9 +266,8 @@ static void reset_all_peers(void)
         p->ip_addr = 0;
         p->name[0] = '\0';
         p->last_seen = 0;
-        p->connect_start = 0;
+        dial_at(p, 0);
         p->txq_holder = NULL;
-        p->dial_held = 0;
         p->linked = 0;
         p->auto_dial = 0;
         p->held = 0;
@@ -337,7 +343,7 @@ static void test_connect_success(void)
 {
     PT_Peer_Internal *p = fresh_peer(PT_PEER_DISCONNECTED);
     printf("[connect_success]\n");
-    p->connect_start = 1; /* mid-connect */
+    dial_at(p, 1); /* mid-connect */
     reset_recorders();
 
     pt_complete_connect(g_ctx, p, 1);
@@ -346,7 +352,7 @@ static void test_connect_success(void)
     CHECK(g_connected == 0, "told only once he is heard");
     he_speaks(p);
     CHECK(g_connected == 1, "on_connected fired once");
-    CHECK(p->connect_start == 0, "connect_start cleared");
+    CHECK(p->dial != PT_DIAL_PENDING, "the dial is over");
     CHECK(g_disconnected == 0, "no disconnect on success");
 }
 
@@ -354,14 +360,14 @@ static void test_connect_failure(void)
 {
     PT_Peer_Internal *p = fresh_peer(PT_PEER_DISCONNECTED);
     printf("[connect_failure]\n");
-    p->connect_start = 1;
+    dial_at(p, 1);
     reset_recorders();
 
     pt_complete_connect(g_ctx, p, 0);
 
     CHECK(p->state == PT_PEER_DISCONNECTED, "peer state -> DISCONNECTED");
     CHECK(g_connected == 0, "on_connected NOT fired on failure");
-    CHECK(p->connect_start == 0, "connect_start cleared");
+    CHECK(p->dial != PT_DIAL_PENDING, "the dial is over");
 }
 
 static void test_close_clean_goodbye(void)
@@ -555,7 +561,7 @@ static void test_poll_drain_order(void)
     mock.next_event     = mock_next_event;
 
     p = fresh_peer(PT_PEER_DISCONNECTED);
-    p->connect_start = 1;
+    dial_at(p, 1);
     reset_recorders();
 
     g_script_n = 0;
@@ -765,7 +771,7 @@ static void test_incoming_adoption(void)
     CHECK(adopter_of_fd(42) == NULL, "pending outbound, lower IP: not adopted");
     CHECK(r == NULL, "pending outbound, lower IP: returns NULL");
     p->platform_peer.tcp_fd = -1; p->state = PT_PEER_DISCONNECTED;
-    p->connect_start = 0;
+    dial_at(p, 0);
 
     /* connected duplicate: rejected */
     reset_all_peers();
@@ -853,10 +859,10 @@ static void test_incoming_reentrant_dial(void)
 
     CHECK(r == g_reent_a, "reentrant: returns the adopting slot");
     CHECK(r->platform_peer.tcp_fd != 42, "reentrant: adopter released the handle");
-    CHECK(g_reent_b->connect_start > 0, "reentrant: second dial in flight");
+    CHECK(g_reent_b->dial == PT_DIAL_PENDING, "reentrant: second dial in flight");
     CHECK(g_reent_b->platform_peer.tcp_fd == 78, "reentrant: second dial keeps its transport");
 
-    g_reent_b->platform_peer.tcp_fd = -1; g_reent_b->connect_start = 0;
+    g_reent_b->platform_peer.tcp_fd = -1; dial_at(g_reent_b, 0);
     g_ctx->platform_ops = saved;
     reset_all_peers();
 }
@@ -897,11 +903,11 @@ static void test_posix_accept_fd_reuse(void)
           "client connects to listener");
 
     PT_OnConnected((PT_Context *)g_ctx, on_conn_reentrant, NULL);
-    for (i = 0; i < 5 && b->connect_start == 0; i++)
+    for (i = 0; i < 5 && b->dial != PT_DIAL_PENDING; i++)
         PT_Poll((PT_Context *)g_ctx);
     PT_OnConnected((PT_Context *)g_ctx, on_conn, NULL);
 
-    CHECK(b->connect_start > 0, "fd-reuse: second dial started");
+    CHECK(b->dial == PT_DIAL_PENDING, "fd-reuse: second dial started");
     CHECK(b->platform_peer.tcp_fd >= 0 &&
           fcntl(b->platform_peer.tcp_fd, F_GETFD) != -1,
           "fd-reuse: second dial's socket not closed by accept path");
@@ -992,12 +998,12 @@ static void test_auto_mesh_sweep(void)
 
     hi = &g_ctx->peers[0];                      /* higher IP -> we dial it  */
     hi->in_use = 1; hi->state = PT_PEER_DISCOVERED;
-    hi->ip_addr = 0x0A000003UL; hi->connect_start = 0;
+    hi->ip_addr = 0x0A000003UL; dial_at(hi, 0);
     strcpy(hi->name, "hi");
 
     lo = &g_ctx->peers[1];                      /* lower IP -> it dials us  */
     lo->in_use = 1; lo->state = PT_PEER_DISCOVERED;
-    lo->ip_addr = 0x0A000001UL; lo->connect_start = 0;
+    lo->ip_addr = 0x0A000001UL; dial_at(lo, 0);
     strcpy(lo->name, "lo");
 
     g_ctx->peer_count = 2;
@@ -1014,8 +1020,8 @@ static void test_auto_mesh_sweep(void)
     g_ctx->mesh_dial_timer = 0;
     pt_mesh_dial_sweep(g_ctx);
     CHECK(g_connect_calls == 1, "auto-mesh: exactly one dial this sweep");
-    CHECK(hi->connect_start != 0, "higher-IP peer dialed (in flight)");
-    CHECK(lo->connect_start == 0, "lower-IP peer not dialed (it dials us)");
+    CHECK(hi->dial == PT_DIAL_PENDING, "higher-IP peer dialed (in flight)");
+    CHECK(lo->dial != PT_DIAL_PENDING, "lower-IP peer not dialed (it dials us)");
 
     /* Retry timer: a sweep before the interval elapses does nothing. */
     pt_mesh_dial_sweep(g_ctx);
@@ -1026,16 +1032,16 @@ static void test_auto_mesh_sweep(void)
     pt_mesh_dial_sweep(g_ctx);
     CHECK(g_connect_calls == 1, "in-flight dial not repeated");
 
-    /* The dial fails: peer back to DISCONNECTED, connect_start cleared.
+    /* The dial fails: peer back to DISCONNECTED, the dial is over.
        The next sweep after the interval re-dials it (self-heal). */
-    hi->connect_start = 0;
+    dial_at(hi, 0);
     hi->state = PT_PEER_DISCONNECTED;
     g_ctx->current_time += PT_MESH_RETRY_INTERVAL;
     pt_mesh_dial_sweep(g_ctx);
     CHECK(g_connect_calls == 2, "dropped peer re-dialed on next sweep");
 
     /* A connected peer is left alone. */
-    hi->state = PT_PEER_CONNECTED; hi->connect_start = 0;
+    hi->state = PT_PEER_CONNECTED; dial_at(hi, 0);
     hi->linked = 1;
     g_ctx->current_time += PT_MESH_RETRY_INTERVAL;
     pt_mesh_dial_sweep(g_ctx);
@@ -1087,14 +1093,14 @@ static void test_mesh_sweep_skips(void)
     PT_EnableAutoMesh(pub, 1);
     p = meshed_peer();
     p->state = PT_PEER_DISCOVERED;
-    p->connect_start = 0;
+    dial_at(p, 0);
     p->auto_dial = 0;
     PT_Connect(pub, (PT_Peer *)p);
     mesh_dials();
     CHECK(!p->auto_dial, "the app's dial stays the app's");
 
     g_mock_ops.tcp_connect = mock_tcp_connect_fails;
-    p->connect_start = 0;
+    dial_at(p, 0);
     g_errors = 0;
     g_ctx->current_time = 5000;
     g_ctx->mesh_dial_timer = 0;
@@ -1110,7 +1116,7 @@ static void test_mesh_sweep_skips(void)
     CHECK(mesh_dials() == 0, "nobody at our own address is dialled late");
 
     p->in_use = 0;
-    p->connect_start = 1;
+    dial_at(p, 1);
     g_errors = 0;
     g_ctx->current_time = 5000 + PT_CONNECT_TIMEOUT;
     pt_check_peer_timeouts(g_ctx);
@@ -1147,7 +1153,7 @@ static void test_disconnect_holds_mesh(void)
     PT_DisconnectAll(pub);
     CHECK(mesh_dials() == 0, "after PT_DisconnectAll too");
     PT_Connect(pub, (PT_Peer *)p);
-    p->connect_start = 0;
+    dial_at(p, 0);
     CHECK(mesh_dials() == 1, "until the app calls PT_Connect");
 
     p = meshed_peer();
@@ -1345,7 +1351,7 @@ static void test_refused_calls(void)
     g_connect_calls = 0;
     CHECK(PT_Connect(pub, (PT_Peer *)p) == PT_OK && g_connect_calls == 0,
           "a dial under way is not made again");
-    p->connect_start = 0;
+    dial_at(p, 0);
     PT_Disconnect(pub, (PT_Peer *)p);
     PT_Disconnect(pub, NULL);
     CHECK(p->state == PT_PEER_DISCOVERED && !p->held && g_disconnected == 0,
@@ -1382,7 +1388,7 @@ static void test_auto_mesh_fallback(void)
     g_ctx->local_ip = 0x0A000002UL;
     p = fresh_peer(PT_PEER_DISCOVERED);
     p->ip_addr = 0x0A000001UL;                  /* lower: it should dial */
-    p->connect_start = 0;
+    dial_at(p, 0);
     g_ctx->peer_count = 1;
     g_ctx->auto_mesh = 1;
     for (t = 100; t < 100 + PT_MESH_FALLBACK; t += PT_MESH_RETRY_INTERVAL) {
@@ -1394,7 +1400,7 @@ static void test_auto_mesh_fallback(void)
     pt_mesh_dial_sweep(g_ctx);
     CHECK(g_connect_calls == 1, "higher IP dials when nothing came");
 
-    p->connect_start = 0;                       /* that failed too */
+    dial_at(p, 0);                       /* that failed too */
     p->state = PT_PEER_DISCONNECTED;
     g_ctx->current_time = t + PT_MESH_RETRY_INTERVAL;
     pt_mesh_dial_sweep(g_ctx);
@@ -1405,13 +1411,13 @@ static void test_auto_mesh_fallback(void)
     g_ctx->local_ip = 0x0A000001UL;
     p = fresh_peer(PT_PEER_DISCOVERED);
     p->ip_addr = 0x0A000002UL;
-    p->connect_start = 200;
+    dial_at(p, 200);
     g_ctx->current_time = 200 + PT_DIAL_STUCK - 1;
     CHECK(incoming_from(p->ip_addr, &incoming) == NULL,
           "a young dial still wins the tie");
     g_ctx->current_time = 200 + PT_DIAL_STUCK;
     CHECK(incoming_from(p->ip_addr, &incoming) == p &&
-          p->state == PT_PEER_CONNECTED && p->connect_start == 0,
+          p->state == PT_PEER_CONNECTED && p->dial != PT_DIAL_PENDING,
           "a stuck dial gives way to theirs");
 
     g_ctx->platform_ops = saved;
@@ -1436,18 +1442,18 @@ static void test_their_call_ends_the_wait(void)
     /* a dial PT_Connect holds back, their call, the link gone again */
     p = fresh_peer(PT_PEER_DISCOVERED);
     p->ip_addr = 0x0A000001UL;
-    p->connect_start = 0;
-    p->dial_held = 1;
+    dial_at(p, 0);
+    p->dial = PT_DIAL_WAITING;
     CHECK(incoming_from(p->ip_addr, &incoming) == p, "he calls");
     pt_handle_peer_disconnect(g_ctx, p, PT_DISCONNECT_ERROR);
-    CHECK(!p->dial_held, "the held dial is not made afterwards");
+    CHECK(p->dial != PT_DIAL_WAITING, "the held dial is not made afterwards");
 
     /* the higher address, part way through giving him his turn */
     g_ctx->local_ip = 0x0A000002UL;
     g_ctx->peer_count = 1;
     g_ctx->auto_mesh = 1;
     g_ctx->mesh_dial_timer = 0;
-    p->dial_held = 0;
+    p->dial = PT_DIAL_IDLE;
     p->state = PT_PEER_DISCOVERED;
     g_ctx->current_time = 100;
     pt_mesh_dial_sweep(g_ctx);
@@ -2388,6 +2394,130 @@ static void test_disconnect_in_any_read(void)
     g_ctx->platform_ops = saved;
 }
 
+/* What one thing that can happen to a peer may make of its dial: a mask of
+   PT_DIAL_* bits for each dial it had before. */
+#define D(x) (1 << PT_DIAL_##x)
+#define STAYS { D(IDLE), D(WAITING), D(PENDING) }
+
+enum { EV_CONNECT, EV_DISCONNECT, EV_CALLED, EV_ANSWER, EV_TIME, EV_HOLD,
+       EV_POLL, EV_COUNT };
+
+static const unsigned char g_dial_may[EV_COUNT][3] = {
+    /* Connect */    { D(IDLE) | D(WAITING) | D(PENDING), D(WAITING),
+                       D(PENDING) },
+    /* Disconnect */ STAYS,
+    /* Called */     { D(IDLE), D(IDLE) | D(WAITING), D(IDLE) | D(PENDING) },
+    /* Answer */     { D(IDLE), D(WAITING), D(IDLE) },
+    /* Time */       { D(IDLE), D(WAITING), D(IDLE) | D(PENDING) },
+    /* Hold */       STAYS,
+    /* Poll */       { D(IDLE) | D(WAITING) | D(PENDING),
+                       D(WAITING) | D(PENDING) | D(IDLE),
+                       D(IDLE) | D(PENDING) }
+};
+
+static void dial_event(PT_Peer_Internal *p, int event, unsigned long *r)
+{
+    static const char holder = 0;
+    PT_Context *pub = (PT_Context *)g_ctx;
+    PT_PlatformPeer incoming;
+
+    switch (event) {
+    case EV_CONNECT:    PT_Connect(pub, (PT_Peer *)p); break;
+    case EV_DISCONNECT: PT_Disconnect(pub, (PT_Peer *)p); break;
+    case EV_CALLED:
+        memset(&incoming, 0, sizeof(incoming));
+        incoming.tcp_fd = 79;
+        g_ctx->local_ip = rnd(r, 2) ? 0x0A000001UL : 0x0A000009UL;
+        g_ctx->discovery_listening = 1;     /* or calls are ignored */
+        pt_handle_incoming_connection(g_ctx, p->ip_addr, &incoming);
+        g_ctx->discovery_listening = 0;
+        break;
+    case EV_ANSWER:
+        if (p->dial == PT_DIAL_PENDING) {
+            pt_complete_connect(g_ctx, p, (int)rnd(r, 2));
+        }
+        break;
+    case EV_TIME:
+        g_ctx->current_time += rnd(r, PT_CONNECT_TIMEOUT);
+        pt_check_peer_timeouts(g_ctx);
+        break;
+    case EV_HOLD:       p->txq_holder = rnd(r, 2) ? &holder : NULL; break;
+    default:
+        g_ctx->auto_mesh = (int)rnd(r, 2);
+        g_ctx->mesh_dial_timer = 0;
+        PT_Poll(pub);
+        break;
+    }
+}
+
+/* 1 if what the peer holds fits what is said of its dial. */
+static int dial_fits(const PT_Peer_Internal *p)
+{
+    int link = p->platform_peer.tcp_fd >= 0;
+
+    if (p->state == PT_PEER_CONNECTED) return p->dial == PT_DIAL_IDLE && link;
+    return link == (p->dial == PT_DIAL_PENDING);
+}
+
+/* What must hold besides, after that event took the dial from `was`. */
+static int dial_wrong(const PT_Peer_Internal *p, int event, int was)
+{
+    if (!(g_dial_may[event][was] & (1 << p->dial)) || !dial_fits(p)) return 1;
+    if (p->dial == PT_DIAL_PENDING && was != PT_DIAL_PENDING &&
+        PT_ELAPSED(pt_platform_time(), p->connect_start) > 1) return 1;
+    if (event == EV_TIME && p->dial == PT_DIAL_PENDING &&
+        PT_ELAPSED(g_ctx->current_time, p->connect_start) >=
+            PT_CONNECT_TIMEOUT) return 1;
+    if (event != EV_POLL) return 0;
+    /* a poll makes a waiting dial once nothing holds the queue, and not
+       before */
+    if (p->txq_holder) return was == PT_DIAL_WAITING && p->dial != was;
+    return p->dial == PT_DIAL_WAITING;
+}
+
+static void test_dial_changes(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+    unsigned long seed, local = g_ctx->local_ip;
+    int step = 0, mesh = g_ctx->auto_mesh, bad = 0;
+
+    printf("[dial_changes]\n");
+    g_script_n = g_script_cursor = 0;
+    for (seed = 1; seed <= 200 && !bad; seed++) {
+        unsigned long r = seed;
+        PT_Peer_Internal *p;
+
+        reset_all_peers();
+        reset_recorders();
+        g_ctx->current_time = pt_platform_time();
+        p = fresh_peer(PT_PEER_DISCOVERED);
+        dial_at(p, 0);
+        p->txq_holder = NULL;
+        p->ip_addr = 0x0A000005UL;
+        g_ctx->peer_count = 1;
+        g_ctx->peer_top = 1;
+        for (step = 0; step < 100 && !bad; step++) {
+            int event = (int)rnd(&r, EV_COUNT);
+            int was = p->dial;
+
+            dial_event(p, event, &r);
+            bad = dial_wrong(p, event, was);
+            if (bad) {
+                printf("  seed %lu, step %d: event %d took dial %d to %d\n",
+                       seed, step, event, was, p->dial);
+            }
+        }
+    }
+    CHECK(!bad, "a dial changes only as it may, and holds what it says");
+    reset_all_peers();
+    g_ctx->local_ip = local;
+    g_ctx->auto_mesh = mesh;
+    g_ctx->platform_ops = saved;
+}
+
+#undef D
+#undef STAYS
+
 /* ------------------------------------------------------------------ */
 /* UDP fast-message processing (pt_messaging_process_udp_data)          */
 /* ------------------------------------------------------------------ */
@@ -2784,7 +2914,7 @@ static void test_discovery_leave_connected(void)
     p->in_use = 1;
     p->state = PT_PEER_DISCOVERED;
     p->ip_addr = 0x0A000009UL;
-    p->connect_start = 5;
+    dial_at(p, 5);
     strcpy(p->name, "Bob");
     g_ctx->peer_count = 1;
     reset_recorders();
@@ -2864,7 +2994,7 @@ static void test_removal_callback_reconnect(void)
         }
         CHECK(g_connect_calls == 1, "callback's PT_Connect ran");
         CHECK(p->in_use == 0 && g_ctx->peer_count == 0, "slot freed");
-        CHECK(p->platform_peer.tcp_fd == -1 && p->connect_start == 0,
+        CHECK(p->platform_peer.tcp_fd == -1 && p->dial != PT_DIAL_PENDING,
               "no live transport left on the freed slot");
     }
 
@@ -2896,7 +3026,7 @@ static void test_dial_at_time_zero(void)
 
     CHECK(PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p) == PT_OK,
           "connect at time 0 started");
-    CHECK(p->connect_start != 0, "dial in flight is never stamped 0");
+    CHECK(p->dial == PT_DIAL_PENDING, "a dial at clock 0 is still one in flight");
 
     len = build_discovery(pkt, PT_WIRE_VERSION, PT_DISCOVERY_FLAG_LEAVE, "Bob");
     heard(pkt, len, 0x0A000009UL);
@@ -2919,7 +3049,7 @@ static void test_discovery_timeout_dialing(void)
     p->state = PT_PEER_DISCOVERED;
     p->ip_addr = 0x0A000009UL;
     p->last_seen = 100;
-    p->connect_start = 100;
+    dial_at(p, 100);
     strcpy(p->name, "slow");
     g_ctx->peer_count = 1;
 
@@ -3040,7 +3170,7 @@ static void ip_view(unsigned long local, unsigned long remote, IpView *v)
     /* Auto-mesh sweep. */
     p = fresh_peer(PT_PEER_DISCOVERED);
     p->ip_addr = remote;
-    p->connect_start = 0;
+    dial_at(p, 0);
     p->inbound = 0;
     reset_recorders();
     saved = install_mock_ops();
@@ -3275,7 +3405,7 @@ static void test_redial_after_quiet_discovery(void)
     pt_mesh_dial_sweep(g_ctx);
     CHECK(g_connect_calls == 1, "redialled");
 
-    p->connect_start = 0;
+    dial_at(p, 0);
     g_ctx->current_time += PT_DISCOVERY_TIMEOUT;
     pt_discovery_check_timeouts(g_ctx);
     CHECK(!p->in_use && g_lost == 1, "lost if it stays unheard of");
@@ -3349,14 +3479,14 @@ static void test_peer_timeouts(void)
     p = &g_ctx->peers[0];
     p->in_use = 1;
     p->state = PT_PEER_DISCONNECTED;   /* connecting == connect_start > 0 */
-    p->connect_start = 1000;
+    dial_at(p, 1000);
     p->platform_peer.tcp_fd = -1;
     strcpy(p->name, "slow");
     g_ctx->current_time = 1000 + PT_CONNECT_TIMEOUT;
     pt_check_peer_timeouts(g_ctx);
     CHECK(g_disconnect_calls == 1, "connect-timeout: backend disconnect called");
     CHECK(p->state == PT_PEER_DISCONNECTED, "connect-timeout: state stays DISCONNECTED");
-    CHECK(p->connect_start == 0, "connect-timeout: connect_start cleared");
+    CHECK(p->dial != PT_DIAL_PENDING, "connect-timeout: the dial is over");
     CHECK(g_errors == 1 && g_last_error == PT_ERR_DIAL_FAILED,
           "connect-timeout: on_error fired");
 
@@ -3367,7 +3497,7 @@ static void test_peer_timeouts(void)
     p->in_use = 1;
     p->state = PT_PEER_CONNECTED;
     p->linked = 1;
-    p->connect_start = 0;
+    dial_at(p, 0);
     p->last_tcp_send = 1000;
     p->last_tcp_activity = 1000 + PT_KEEPALIVE_INTERVAL; /* recent RX */
     g_ctx->current_time = 1000 + PT_KEEPALIVE_INTERVAL;
@@ -3386,7 +3516,7 @@ static void test_peer_timeouts(void)
     p->in_use = 1;
     p->state = PT_PEER_CONNECTED;
     p->linked = 1;
-    p->connect_start = 0;
+    dial_at(p, 0);
     p->last_tcp_activity = 1000;
     p->last_tcp_send = 1000 + PT_TCP_TIMEOUT; /* recent TX: no keepalive due */
     p->platform_peer.tcp_fd = -1;
@@ -3523,7 +3653,7 @@ static void test_udp_keeps_link(void)
     p->in_use = 1;
     p->state = PT_PEER_CONNECTED;
     p->linked = 1;
-    p->connect_start = 0;
+    dial_at(p, 0);
     p->ip_addr = 0x0A000005UL;
     p->last_tcp_activity = 1000;
     p->last_tcp_send = 1000 + PT_TCP_STALLED;
@@ -3548,7 +3678,7 @@ static void test_udp_keeps_link(void)
     p->in_use = 1;
     p->state = PT_PEER_CONNECTED;
     p->linked = 1;
-    p->connect_start = 0;
+    dial_at(p, 0);
     p->last_tcp_activity = 1000;
     p->last_udp = 1002;
     p->last_tcp_send = 1002 + PT_TCP_TIMEOUT;
@@ -3568,7 +3698,7 @@ static void test_udp_keeps_link(void)
     p->in_use = 1;
     p->state = PT_PEER_CONNECTED;
     p->linked = 1;
-    p->connect_start = 0;
+    dial_at(p, 0);
     p->last_tcp_send = 1000;
     p->last_tcp_activity = 1000;
     g_ctx->current_time = 1001; /* 1s later -- nothing is due */
@@ -3759,7 +3889,7 @@ static void test_clock_step_back(void)
     p = &g_ctx->peers[0];
     p->in_use = 1; p->state = PT_PEER_CONNECTED;
     p->linked = 1;
-    p->connect_start = 1000;
+    dial_at(p, 1000);
     p->last_tcp_send = 1000;
     p->last_tcp_activity = 1000;
     g_ctx->current_time = 990;
@@ -3786,7 +3916,7 @@ static void test_clock_step_back(void)
     g_ctx->local_ip = 0x0A000002UL;
     p = &g_ctx->peers[0];
     p->in_use = 1; p->state = PT_PEER_DISCOVERED;
-    p->ip_addr = 0x0A000003UL; p->connect_start = 0;
+    p->ip_addr = 0x0A000003UL; dial_at(p, 0);
     g_ctx->peer_count = 1;
     g_ctx->auto_mesh = 1;
     g_ctx->current_time = 100;
@@ -3865,12 +3995,12 @@ static void test_clock_step_back_recovers(void)
     reset_recorders();
     p = &g_ctx->peers[0];
     p->in_use = 1; p->state = PT_PEER_DISCOVERED;
-    p->connect_start = pt_platform_time() + 1000;  /* ahead of the clock */
+    dial_at(p, pt_platform_time() + 1000);  /* ahead of the clock */
     g_ctx->current_time = p->connect_start - 100;
     pt_check_peer_timeouts(g_ctx);
     g_ctx->current_time += PT_CONNECT_TIMEOUT;
     pt_check_peer_timeouts(g_ctx);
-    CHECK(g_disconnect_calls == 1 && p->connect_start == 0,
+    CHECK(g_disconnect_calls == 1 && p->dial != PT_DIAL_PENDING,
           "step back: dial still times out");
 
     /* discovery: silent peer is still lost */
@@ -4398,7 +4528,7 @@ static void test_self_slot_removed(void)
     reset_all_peers();
     reset_recorders();
     p = fresh_peer(PT_PEER_DISCOVERED);
-    p->connect_start = 0;
+    dial_at(p, 0);
     p->ip_addr = g_ctx->local_ip;
     g_ctx->peer_count = 1;
     saved = install_mock_ops();
@@ -4826,7 +4956,7 @@ static void test_reused_fd(void)
     *b = *b; /* b dials */
     b->in_use = 1;
     b->state = PT_PEER_DISCOVERED;
-    b->connect_start = 1;
+    dial_at(b, 1);
     b->platform_peer.tcp_fd = two[0];
     CHECK(g_ctx->platform_ops->next_event(g_ctx, &ev) && ev.peer == a,
           "first event is the other peer's");
@@ -5592,7 +5722,7 @@ static void test_misuse(void)
     reset_all_peers();
     reset_recorders();
     p = fresh_peer(PT_PEER_DISCOVERED);
-    p->connect_start = 0;
+    dial_at(p, 0);
     p->in_use = 0;
     CHECK(PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p) ==
           PT_ERR_INVALID_ARG && g_connect_calls == 0,
@@ -5816,19 +5946,19 @@ static void test_mesh_timer_after_wrap(void)
     reset_recorders();
     p = fresh_peer(PT_PEER_DISCOVERED);
     p->ip_addr = 0x0A000003UL;
-    p->connect_start = 0;
+    dial_at(p, 0);
     g_ctx->local_ip = 0x0A000002UL;
     g_ctx->peer_count = 1;
     g_ctx->auto_mesh = 1;
     g_ctx->mesh_dial_timer = pt_platform_time() + BEFORE_THE_WRAP;
     PT_Poll((PT_Context *)g_ctx);
-    CHECK(p->connect_start > 0, "auto-mesh dials after the clock wrapped");
+    CHECK(p->dial == PT_DIAL_PENDING, "auto-mesh dials after the clock wrapped");
 
     p->state = PT_PEER_DISCOVERED;
-    p->connect_start = 0;
+    dial_at(p, 0);
     g_ctx->mesh_dial_timer = pt_platform_time();
     PT_Poll((PT_Context *)g_ctx);
-    CHECK(p->connect_start > 0, "and at the very second its timer names");
+    CHECK(p->dial == PT_DIAL_PENDING, "and at the very second its timer names");
     g_ctx->auto_mesh = 0;
     g_ctx->platform_ops = saved;
     reset_all_peers();
@@ -5869,7 +5999,7 @@ static PT_Peer_Internal *undialled_peer(void)
     reset_recorders();
     p = fresh_peer(PT_PEER_DISCOVERED);
     p->ip_addr = 0x0A000003UL;
-    p->connect_start = 0;
+    dial_at(p, 0);
     g_ctx->local_ip = 0x0A000002UL;
     g_ctx->peer_count = 1;
     g_ctx->current_time = 100;
@@ -5890,7 +6020,7 @@ static void test_app_dial_after_auto_mesh(void)
     CHECK(g_errors == 1, "auto-mesh's dial is reported");
     reset_recorders();
     PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p);
-    p->connect_start = g_ctx->current_time;
+    dial_at(p, g_ctx->current_time);
     pt_complete_connect(g_ctx, p, 0);
     CHECK(g_errors == 1, "and the app's own, within the same minute");
     g_ctx->auto_mesh = 0;
@@ -5908,11 +6038,11 @@ static void test_held_dial_is_the_apps(void)
     printf("[held_dial_is_the_apps]\n");
     p = undialled_peer();
     p->dial_warned = 100;
-    p->dial_held = 1;
+    p->dial = PT_DIAL_WAITING;
     g_ctx->auto_mesh = 1;
     g_ctx->mesh_dial_timer = 0;
     pt_mesh_dial_sweep(g_ctx);
-    CHECK(p->dial_held && !p->auto_dial, "the sweep leaves a held dial");
+    CHECK(p->dial == PT_DIAL_WAITING && !p->auto_dial, "the sweep leaves a held dial");
     g_ctx->auto_mesh = 0;
     PT_Poll((PT_Context *)g_ctx);
     CHECK(g_errors == 1, "its failure is reported");
@@ -5947,7 +6077,7 @@ static void test_failed_dials_reported(void)
     reset_all_peers();
     reset_recorders();
     p = fresh_peer(PT_PEER_DISCOVERED);
-    p->connect_start = 0;
+    dial_at(p, 0);
     p->ip_addr = 0x0A000003UL;
     g_ctx->local_ip = 0x0A000002UL;
     g_ctx->peer_count = 1;
@@ -5963,16 +6093,16 @@ static void test_failed_dials_reported(void)
     g_ctx->auto_mesh = 0;
 
     reset_recorders();
-    p->dial_held = 1;
+    p->dial = PT_DIAL_WAITING;
     p->auto_dial = 0;                   /* PT_Connect's, so always reported */
     PT_Poll((PT_Context *)g_ctx);
-    CHECK(g_errors == 1 && p->state == PT_PEER_DISCONNECTED && !p->dial_held,
+    CHECK(g_errors == 1 && p->state == PT_PEER_DISCONNECTED && p->dial != PT_DIAL_WAITING,
           "held dial: the failure is reported");
 
     p->state = PT_PEER_CONNECTED;
     p->linked = 1;
     CHECK(PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p) == PT_OK &&
-          p->connect_start == 0, "PT_Connect on a connected peer: PT_OK");
+          p->dial != PT_DIAL_PENDING, "PT_Connect on a connected peer: PT_OK");
 
     reset_recorders();
     CHECK(PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p) == PT_OK, "connected");
@@ -5994,7 +6124,7 @@ static void test_each_dial_reported(void)
     reset_all_peers();
     reset_recorders();
     p = fresh_peer(PT_PEER_DISCOVERED);
-    p->connect_start = 0;
+    dial_at(p, 0);
     p->ip_addr = 0x0A000003UL;
     g_ctx->peer_count = 1;
     g_ctx->current_time = 100;
@@ -6045,7 +6175,7 @@ static void test_posix_dial_says_refused(void)
     reset_all_peers();
     reset_recorders();
     p = fresh_peer(PT_PEER_DISCOVERED);
-    p->connect_start = 0;
+    dial_at(p, 0);
     p->ip_addr = htonl(INADDR_LOOPBACK);
     g_ctx->peer_count = 1;
     CHECK(PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p) == PT_OK, "dialling");
@@ -6067,7 +6197,7 @@ static void test_posix_dial_refused_at_once(void)
     printf("[posix_dial_refused_at_once]\n");
     reset_all_peers();
     p = fresh_peer(PT_PEER_DISCOVERED);
-    p->connect_start = 0;
+    dial_at(p, 0);
     p->ip_addr = htonl(0xFFFFFFFFUL);   /* no TCP to the broadcast address */
     CHECK(posix_get_ops()->tcp_connect(g_ctx, p) == PT_ERR_DIAL_FAILED,
           "it says so");
@@ -6201,7 +6331,7 @@ static void test_spare_records(void)
         p[i].in_use = 1;
         p[i].state = i < 2 ? PT_PEER_CONNECTED : PT_PEER_DISCOVERED;
         p[i].ip_addr = ip_from_bytes(10, 0, 3, (unsigned)i + 1);
-        p[i].connect_start = 0;
+        dial_at(&p[i], 0);
     }
     g_ctx->peer_count = 3;
     p[2].tcp_recv_buf = NULL;
@@ -6211,22 +6341,24 @@ static void test_spare_records(void)
           "every link is taken");
     p[1].txq_holder = &p[1];
     CHECK(PT_Connect(pub, (PT_Peer *)&p[2]) == PT_ERR_NO_ROOM &&
-          !p[2].dial_held, "one with a queue that stays up is no help");
+          p[2].dial != PT_DIAL_WAITING, "one with a queue that stays up is no help");
     p[1].txq_holder = NULL;
     p[0].state = PT_PEER_DISCONNECTED;
     p[0].txq_holder = &p[0];
-    CHECK(PT_Connect(pub, (PT_Peer *)&p[2]) == PT_OK && p[2].dial_held &&
+    CHECK(PT_Connect(pub, (PT_Peer *)&p[2]) == PT_OK && p[2].dial == PT_DIAL_WAITING &&
           g_connect_calls == 0, "one on its way out: the dial waits");
 
-    p[2].dial_held = p[2].auto_dial = 0;
+    p[2].auto_dial = 0;
+    p[2].dial = PT_DIAL_IDLE;
     g_ctx->auto_mesh = 1;
     g_ctx->mesh_dial_timer = 0;
     p[2].mesh_wait = 0;
     g_ctx->local_ip = ip_from_bytes(10, 0, 3, 0);
     pt_mesh_dial_sweep(g_ctx);
-    CHECK(p[2].dial_held && p[2].auto_dial, "auto-mesh waits for it too");
+    CHECK(p[2].dial == PT_DIAL_WAITING && p[2].auto_dial, "auto-mesh waits for it too");
     g_ctx->auto_mesh = 0;
-    p[2].dial_held = p[2].auto_dial = 0;
+    p[2].auto_dial = 0;
+    p[2].dial = PT_DIAL_IDLE;
 
     p[0].state = PT_PEER_CONNECTED;
     p[0].txq_holder = NULL;
@@ -6276,7 +6408,8 @@ static void test_reused_slot_starts_clean(void)
     p->app_data = p;
     p->last_seen = p->last_tcp_activity = p->last_udp = 2;
     p->last_tcp_send = p->connect_start = p->mesh_wait = 3;
-    p->dial_held = p->inbound = p->linked = p->auto_dial = p->held = 1;
+    p->inbound = p->linked = p->auto_dial = p->held = 1;
+    p->dial = PT_DIAL_WAITING;
     p->dial_why = PT_WHY_REFUSED;
     p->backoff = PT_BACKOFF_MAX;
     p->dial_warned = p->reassembly_type = 1;
@@ -6295,7 +6428,7 @@ static void test_reused_slot_starts_clean(void)
     CHECK((q->last_seen | q->last_tcp_activity | q->last_udp |
            q->last_tcp_send | q->connect_start | q->mesh_wait) == 0,
           "no times");
-    CHECK((q->dial_held | q->inbound | q->linked | q->auto_dial |
+    CHECK((q->dial | q->inbound | q->linked | q->auto_dial |
            q->held | q->dial_why | q->dial_warned) == 0, "no marks");
     CHECK(q->backoff == 0, "no wait before the first dial");
     CHECK((q->tcp_recv_len | q->reassembly_total | q->reassembly_received |
@@ -6379,13 +6512,13 @@ static void test_start_discovery_rules(void)
     g_mock_ops.cleanup_streams = counting_cleanup;
     reset_all_peers();
     p = fresh_peer(PT_PEER_DISCOVERED);
-    p->connect_start = 1;
+    dial_at(p, 1);
     g_ctx->discovery_listening = 1;
     g_cleanups = 0;
     g_listen_port_fails = 0;
     CHECK(PT_StartDiscovery(ctx) == PT_OK && g_cleanups == 0,
           "a dial in flight keeps its stream");
-    p->connect_start = 0;
+    dial_at(p, 0);
     CHECK(PT_StartDiscovery(ctx) == PT_OK && g_cleanups == 1,
           "idle streams are made afresh");
     g_ctx->adopting = 1;        /* as in a callback while a caller waits */
@@ -6621,7 +6754,7 @@ static void call_while_dialling(unsigned long ours, unsigned long age)
     g_ctx->current_time = 100000UL;
     p = fresh_peer(PT_PEER_DISCOVERED);
     p->ip_addr = 0x0A000005UL;
-    p->connect_start = g_ctx->current_time - age;
+    dial_at(p, g_ctx->current_time - age);
     p->platform_peer.tcp_fd = 77;
     g_ctx->local_ip = ours;
     reset_recorders();
@@ -6761,10 +6894,10 @@ static void test_nothing_past_the_last_slot(void)
     ghost->linked = 1;
     ghost->ip_addr = away;
     strcpy(ghost->name, "ghost");
-    ghost->connect_start = 0;
+    dial_at(ghost, 0);
     ghost->last_tcp_activity = ghost->last_tcp_send = 1;
     ghost->held = 1;
-    ghost->dial_held = 1;
+    ghost->dial = PT_DIAL_WAITING;
     ghost->tx_failed = 1;
     ghost->txq_holder = NULL;
     ghost->txq_len = 0;
@@ -6780,7 +6913,7 @@ static void test_nothing_past_the_last_slot(void)
     CHECK(ghost->held == 1, "auto-mesh leaves it held");
     g_ctx->swept = 0;       /* so that this poll looks at the timeouts */
     PT_Poll(pub);
-    CHECK(ghost->state == PT_PEER_CONNECTED && ghost->dial_held == 1 &&
+    CHECK(ghost->state == PT_PEER_CONNECTED && ghost->dial == PT_DIAL_WAITING &&
           g_disconnected == 0 && g_connect_calls == 0 && g_tcp_sends == 0,
           "neither flushed, timed out nor dialled");
     ghost->state = PT_PEER_DISCOVERED;
@@ -7034,7 +7167,7 @@ static void test_dial_starts_fresh(void)
     reset_all_peers();
     g_seam_later += 10;                 /* a start older than the 5 below */
     p = fresh_peer(PT_PEER_DISCOVERED);
-    p->connect_start = 0;
+    dial_at(p, 0);
     p->dial_why = PT_WHY_REFUSED;
     g_ctx->peer_count = 1;
     reset_recorders();
@@ -7045,10 +7178,10 @@ static void test_dial_starts_fresh(void)
     /* a start ahead of the poll but not of the clock is left alone */
     p->state = PT_PEER_DISCOVERED;
     g_ctx->current_time = 5;
-    p->connect_start = pt_platform_time();
+    dial_at(p, pt_platform_time());
     pt_check_peer_timeouts(g_ctx);
     CHECK(p->connect_start > 5, "a dial of this moment keeps its time");
-    p->connect_start = pt_platform_time() + 100000;
+    dial_at(p, pt_platform_time() + 100000);
     pt_check_peer_timeouts(g_ctx);
     CHECK(p->connect_start == 5, "one from before the clock stepped does not");
 
@@ -7091,14 +7224,14 @@ static void test_poll_work(void)
     g_mock_ops.next_event = mock_next_event;
     g_script_n = g_script_cursor = 0;
     p = fresh_peer(PT_PEER_DISCOVERED);
-    p->connect_start = 0;
+    dial_at(p, 0);
     p->ip_addr = ip_from_bytes(255, 255, 255, 254);    /* we are lower */
     g_ctx->peer_count = 1;
     PT_EnableAutoMesh(pub, 1);
     PT_Poll(pub);
     CHECK(g_connect_calls == 1, "PT_Poll dials the mesh");
 
-    p->connect_start = 0;
+    dial_at(p, 0);
     p->state = PT_PEER_DISCOVERED;
     PT_EnableAutoMesh(pub, 0);
     g_ctx->mesh_dial_timer = 0;
@@ -8025,12 +8158,12 @@ static void test_mesh_timer_just_past_an_interval(void)
     g_ctx->auto_mesh = 1;
     do {    /* again if the second turned under us */
         p->state = PT_PEER_DISCOVERED;
-        p->connect_start = 0;
+        dial_at(p, 0);
         now = pt_platform_time();
         g_ctx->mesh_dial_timer = now + PT_MESH_RETRY_INTERVAL + 1;
         PT_Poll((PT_Context *)g_ctx);
     } while (pt_platform_time() != now);
-    CHECK(p->connect_start > 0, "dials");
+    CHECK(p->dial == PT_DIAL_PENDING, "dials");
     g_ctx->auto_mesh = 0;
     g_ctx->platform_ops = saved;
     reset_all_peers();
@@ -8202,6 +8335,7 @@ static void (*const g_tests[])(void) = {
     test_keepalive_with_payload,
     test_disconnect_inside_callback,
     test_disconnect_in_any_read,
+    test_dial_changes,
     test_error_strings,
 
     /* Wire protocol: UDP fast messages */

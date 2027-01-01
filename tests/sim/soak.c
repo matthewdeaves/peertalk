@@ -236,7 +236,7 @@ static void check_pair(int a, int b)
     unsigned long now = pt_platform_time();
     int half;
 
-    if (p && g.awake[a] > 20 && p->connect_start > 0 &&
+    if (p && g.awake[a] > 20 && p->dial == PT_DIAL_PENDING &&
         PT_ELAPSED(now, p->connect_start) > PT_CONNECT_TIMEOUT + 3) {
         fail("a dial that never ends", a, b);
     }

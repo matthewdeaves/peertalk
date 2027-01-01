@@ -448,12 +448,19 @@ static PT_Peer_Internal *peer_in(int i, int fd, PT_PeerState state)
     return p;
 }
 
+/* A peer as a dial made at that second left it; 0 for no dial. */
+static void dial_at(PT_Peer_Internal *p, unsigned long stamp)
+{
+    p->connect_start = stamp;
+    p->dial = stamp ? PT_DIAL_PENDING : PT_DIAL_IDLE;
+}
+
 static void peer_out(PT_Peer_Internal *p)
 {
     p->in_use = 0;
     p->state = PT_PEER_DISCOVERED;
     p->platform_peer.tcp_fd = -1;
-    p->connect_start = 0;
+    dial_at(p, 0);
     p->tx_failed = 0;
     p->dial_why = 0;
 }
@@ -1283,7 +1290,7 @@ static void test_watch(void)
     g_posix.listening = 0;
     a = peer_in(0, 500, PT_PEER_CONNECTED);
     b = peer_in(1, 400, PT_PEER_DISCOVERED);
-    b->connect_start = 1;
+    dial_at(b, 1);
     c = peer_in(g_ctx->max_peers - 1, 450, PT_PEER_DISCOVERED);
     FD_ZERO(&g_posix.ev_readfds);
     FD_ZERO(&g_posix.ev_writefds);
@@ -1363,7 +1370,7 @@ static void test_dial_pending(void)
     start();
     if (listen(l, 1) != 0) exit(2);
     p = peer_in(0, l, PT_PEER_DISCOVERED);
-    p->connect_start = 1;
+    dial_at(p, 1);
     CHECK(event(&e) == 0 && e.type == PT_EVT_NONE,
           "a dial still on its way is not reported");
     peer_out(p);
@@ -1381,7 +1388,7 @@ static void test_dial_events(void)
     tcp_pair(sv);
     tcp_pair(sw);
     p = peer_in(g_ctx->max_peers - 1, sv[0], PT_PEER_DISCOVERED);
-    p->connect_start = 1;
+    dial_at(p, 1);
     CHECK(event(&e) == 1 && e.type == PT_EVT_CONNECTED && e.peer == p && e.ok,
           "the dial got through");
     CHECK(event(&e) == 0 && e.type == PT_EVT_NONE && !e.peer, "that is all");
@@ -1403,8 +1410,8 @@ static void test_dial_events(void)
 
     tcp_pair(sv);                       /* two get through at once */
     tcp_pair(sw);
-    peer_in(0, sv[0], PT_PEER_DISCOVERED)->connect_start = 1;
-    peer_in(1, sw[0], PT_PEER_DISCOVERED)->connect_start = 1;
+    dial_at(peer_in(0, sv[0], PT_PEER_DISCOVERED), 1);
+    dial_at(peer_in(1, sw[0], PT_PEER_DISCOVERED), 1);
     CHECK(event(&e) == 1 && e.peer == &g_ctx->peers[0], "one");
     CHECK(event(&e) == 1 && e.peer == &g_ctx->peers[1],
           "and the other in the same round");

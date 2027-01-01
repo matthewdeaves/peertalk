@@ -77,7 +77,7 @@ static int buffers_idle(const PT_Peer_Internal *p)
 {
     if (p->txq_holder) return 0;
     return !p->in_use || (p->state != PT_PEER_CONNECTED &&
-                          p->connect_start == 0 && !p->dial_held);
+                          p->dial == PT_DIAL_IDLE);
 }
 
 int pt_memory_lend(PT_Context_Internal *ctx, PT_Peer_Internal *to)

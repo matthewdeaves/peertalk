@@ -412,9 +412,9 @@ static int watch_peer(const Served *served, int slot, struct pollfd *out,
 
     if (!p->in_use || p->platform_peer.tcp_fd < 0) return 0;
     if (p->txq_len > 0 && *timeout_ms > 5) *timeout_ms = 5;
-    if (served->muted[slot] && !p->connect_start) return 0;
+    if (served->muted[slot] && p->dial != PT_DIAL_PENDING) return 0;
     out->fd = p->platform_peer.tcp_fd;
-    out->events = p->connect_start > 0 ? POLLOUT : POLLIN;
+    out->events = p->dial == PT_DIAL_PENDING ? POLLOUT : POLLIN;
     return 1;
 }
 

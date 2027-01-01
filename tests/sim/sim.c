@@ -465,7 +465,7 @@ static int peer_event(PT_Context_Internal *ctx, PT_Peer_Internal *p,
         out->type = n < 0 ? PT_EVT_CLOSED : PT_EVT_DATA;
         return n != 0;
     }
-    if (p->connect_start == 0 || l->at > g_now_ms ||
+    if (p->dial != PT_DIAL_PENDING || l->at > g_now_ms ||
         l->state == LINK_CALLING) return 0;
     out->type = PT_EVT_CONNECTED;
     out->ok = l->state == LINK_UP;
