@@ -112,4 +112,6 @@ typedef struct {
     ip_addr        ourAddress;
 } GetAddrParamBlock;
 
+#define duplicateSocket        (-23017)
+
 #endif

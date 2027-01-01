@@ -53,8 +53,8 @@ typedef struct PT_Peer    PT_Peer;
    not that the other end has it. */
 typedef enum {
     PT_OK = 0,
-    PT_ERR_INIT,          /* no memory or no network at start-up, or a port
-                             is taken; the log says which */
+    PT_ERR_INIT,          /* PeerTalk could not start or listen, for a cause
+                             with no code of its own below; the log says */
     PT_ERR_NOT_CONNECTED, /* PT_Send: no connection to this peer */
     PT_ERR_SEND_FAILED,   /* a send: the link is broken, or there is no
                              network */
@@ -68,9 +68,20 @@ typedef enum {
     PT_ERR_QUEUE_FULL,    /* a send: nothing was taken and nothing is wrong
                              with the link.  Try later, after PT_Poll */
     PT_ERR_DIAL_FAILED,   /* (PT_Connect, PT_OnError) a dial failed */
-    PT_ERR_SLOW_QUIT      /* (PT_OnError, classic Mac) a warning at the first
+    PT_ERR_SLOW_QUIT,     /* (PT_OnError, classic Mac) a warning at the first
                              PT_Poll: PT_Shutdown may wait for the network */
+    PT_ERR_NO_MEMORY,     /* PT_Init: not enough memory */
+    PT_ERR_NO_NETWORK,    /* PT_Init, classic Mac: no network driver, or no
+                             address */
+    PT_ERR_PORT_TAKEN,    /* PT_Init, PT_StartDiscovery: another program has
+                             one of PeerTalk's ports */
+    PT_ERR_ALREADY_RUNNING /* PT_Init: this program has a context already */
 } PT_Status;
+
+/* One plain sentence for a status, for a person to read; "Unknown error" for a
+   number that is none. Never NULL. The sentences are linked into a program
+   only if it calls this. */
+const char *PT_ErrorString(PT_Status status);
 
 typedef enum {
     PT_PEER_DISCOVERED,   /* known and not connected, even if a dial is under
@@ -179,8 +190,8 @@ void      PT_Shutdown(PT_Context *ctx);
    once a minute) and the next one goes out as usual, so peers appear when
    the network does.
 
-   PT_ERR_INIT means a port could not be opened (the log says which),
-   usually because another program has it. Announcing has begun all the
+   PT_ERR_PORT_TAKEN means another program has one of the ports (the log
+   says which), PT_ERR_INIT that one could not be opened for another cause. Announcing has begun all the
    same, and PT_Poll asks for the port again every 5 s: tell the user, and
    take it back when PT_IsListening says so, or PT_Shutdown to give up. */
 PT_Status PT_StartDiscovery(PT_Context *ctx);

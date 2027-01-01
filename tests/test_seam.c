@@ -2334,6 +2334,27 @@ static unsigned rnd(unsigned long *state, unsigned below)
     return (unsigned)((*state >> 16) % below);
 }
 
+/* Every status has one plain sentence of its own, and no other number does. */
+static void test_error_strings(void)
+{
+    static const char *const unknown = "Unknown error";
+    int a, b;
+
+    printf("[error_strings]\n");
+    for (a = PT_OK; a <= PT_ERR_ALREADY_RUNNING; a++) {
+        const char *said = PT_ErrorString((PT_Status)a);
+
+        CHECK(said && said[0] && strcmp(said, unknown) != 0, "one each");
+        for (b = PT_OK; b < a; b++) {
+            CHECK(strcmp(said, PT_ErrorString((PT_Status)b)) != 0,
+                   "no two alike");
+        }
+    }
+    CHECK(!strcmp(PT_ErrorString((PT_Status)-1), unknown), "below");
+    CHECK(!strcmp(PT_ErrorString((PT_Status)(PT_ERR_ALREADY_RUNNING + 1)),
+                   unknown), "above");
+}
+
 /* Rule: after a callback disconnects, nothing more of that read is handed
    over and the buffer is left empty, whatever the sizes of the messages.
    One read of several frames, from a fixed seed. */
@@ -8181,6 +8202,7 @@ static void (*const g_tests[])(void) = {
     test_keepalive_with_payload,
     test_disconnect_inside_callback,
     test_disconnect_in_any_read,
+    test_error_strings,
 
     /* Wire protocol: UDP fast messages */
     test_udp_message,

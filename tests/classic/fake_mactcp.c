@@ -51,6 +51,9 @@ typedef struct {
     size_t   rcv_len;
 } UStream;
 
+static int s_port_taken;
+void fake_port_taken(void) { s_port_taken = 1; }
+
 /* Note a request the real driver would not take as meant. */
 void fake_feed(int c, const void *data, size_t len);
 
@@ -223,6 +226,10 @@ static OSErr udp_create(UDPiopb *ub)
         return ub->ioResult = -1;
     if (fake_fail_create && !--fake_fail_create)
         return ub->ioResult = -1;
+    if (s_port_taken) {
+        s_port_taken = 0;
+        return ub->ioResult = duplicateSocket;
+    }
     for (i = 0; i < 4; i++) {
         if (s_udp[i].used) continue;
         udp_open(&s_udp[i], ub);

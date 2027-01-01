@@ -120,6 +120,7 @@ typedef struct {
     /* Event-iterator state (next_event) */
     int             ev_cursor;   /* next TCP endpoint; 0 starts a round */
     int             open;       /* between PT_Init and PT_Shutdown */
+    OSStatus        bind_err;   /* why the last port was not had */
 } OTState;
 
 static OTState g_ot;
@@ -479,6 +480,7 @@ static EndpointRef create_endpoint(const char *name, InetPort port,
     if (err != kOTNoError) {
         CLOG_ERR("Failed to set up %s, port %u: %d", name, (unsigned)port,
                  (int)err);
+        g_ot.bind_err = err;
         OTCloseProvider(ep);
         return kOTInvalidEndpointRef;
     }
@@ -577,10 +579,11 @@ static PT_Status ot_init(PT_Context_Internal *ctx)
     int i;
     int count;
     InetInterfaceInfo info;
+    PT_Status status = PT_ERR_INIT;
 
     if (g_ot.open) {
         CLOG_ERR("%s", PT_RUNNING_TEXT);
-        return PT_ERR_INIT;
+        return PT_ERR_ALREADY_RUNNING;
     }
 
     /* every endpoint invalid (kOTInvalidEndpointRef is 0), every link free */
@@ -590,7 +593,7 @@ static PT_Status ot_init(PT_Context_Internal *ctx)
     err = InitOpenTransport();
     if (err != kOTNoError) {
         CLOG_ERR("Failed to init Open Transport: %d", (int)err);
-        return PT_ERR_INIT;
+        return PT_ERR_NO_NETWORK;
     }
 
     /* Get local IP */
@@ -598,12 +601,13 @@ static PT_Status ot_init(PT_Context_Internal *ctx)
     if (err != kOTNoError) {
         CLOG_ERR("Failed to get interface info: %d", (int)err);
         CloseOpenTransport();
-        return PT_ERR_INIT;
+        return PT_ERR_NO_NETWORK;
     }
     ctx->local_ip = (unsigned long)info.fAddress;
 
     if (!create_upps()) {
         CLOG_ERR("Failed to create OT UPPs (OOM)");
+        status = PT_ERR_NO_MEMORY;
         goto fail;
     }
     /* release_all closes whatever did open */
@@ -633,8 +637,9 @@ static PT_Status ot_init(PT_Context_Internal *ctx)
     return PT_OK;
 
 fail:
+    if (g_ot.bind_err == kOTAddressBusyErr) status = PT_ERR_PORT_TAKEN;
     release_all();
-    return PT_ERR_INIT;
+    return status;
 }
 
 static void ot_shutdown(PT_Context_Internal *ctx)

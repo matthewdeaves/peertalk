@@ -245,6 +245,7 @@ and `PT_GetPeerData`, in place of a table of your own searched by pointer.
 New:
 
 - `PT_SetAppID`. A program that does not call it behaves as before.
+- `PT_ErrorString`, a plain sentence for any status.
 - `pt_other_app.h` in `src/platform/posix`, not part of the interface: for a
   program that serves several identities on one machine.
 - `PT_GetPeerIP` and `PT_GetLocalIP`, the addresses as numbers.
@@ -264,7 +265,10 @@ Results that differ:
   `PT_OnError` (was `PT_ERR_SEND_FAILED`).
 - On a classic Mac where `PT_Shutdown` may wait for the network, `PT_OnError`
   says so with `PT_ERR_SLOW_QUIT` at the first `PT_Poll`.
-- A second `PT_Init` before `PT_Shutdown` returns `PT_ERR_INIT`.
+- `PT_Init` and `PT_StartDiscovery` say what stopped them: `PT_ERR_NO_MEMORY`,
+  `PT_ERR_NO_NETWORK`, `PT_ERR_PORT_TAKEN` or `PT_ERR_ALREADY_RUNNING`, and
+  `PT_ERR_INIT` for any other cause. A program that looked for `PT_ERR_INIT`
+  alone should now look for any status but `PT_OK`.
 - With no network, `PT_GetLocalAddress` is "" (POSIX gave "127.0.0.1").
 - `PT_GetLocalAddress` is the address the peers see, which is not the default
   route's when that leads through a VPN.

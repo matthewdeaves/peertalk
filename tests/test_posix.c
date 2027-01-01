@@ -508,7 +508,9 @@ static void port_taken(int which, const char *text, int err)
     g_log[0] = '\0';
     t.bind_fails = seam_port[which];
     t.err[S_BIND] = err;
-    CHECK(PT_Init(&ctx, "x") == PT_ERR_INIT, "no start with a port taken");
+    CHECK(PT_Init(&ctx, "x") ==
+              (err == EADDRINUSE ? PT_ERR_PORT_TAKEN : PT_ERR_INIT),
+          "no start with a port taken, and it says which kind");
     sprintf(want, "Cannot open %s port %u: %s", text,
             (unsigned)seam_port[which], strerror(err));
     CHECK(logged(want), want);
@@ -532,7 +534,8 @@ static void test_second_init(void)
 
     start();
     g_log[0] = '\0';
-    CHECK(PT_Init(&ctx, "x") == PT_ERR_INIT && !ctx, "no second one");
+    CHECK(PT_Init(&ctx, "x") == PT_ERR_ALREADY_RUNNING && !ctx,
+          "no second one");
     CHECK(logged("already running"), "and the log says why");
     CHECK(t.closes == 0, "the first keeps its sockets");
     stop();
@@ -877,7 +880,7 @@ static void test_listen(void)
     start();
     t_fail(S_LISTEN, EADDRINUSE, 1);
     g_log[0] = '\0';
-    CHECK(posix_tcp_listen(g_ctx) == PT_ERR_INIT && !g_posix.listening,
+    CHECK(posix_tcp_listen(g_ctx) == PT_ERR_PORT_TAKEN && !g_posix.listening,
           "a failure is one");
     CHECK(logged("Cannot open TCP port"), "and is said");
     CHECK(posix_tcp_listen(g_ctx) == PT_OK && g_posix.listening, "listening");

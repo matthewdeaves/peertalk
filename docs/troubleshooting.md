@@ -54,10 +54,20 @@ in place of the last line. A classic Mac logs up to `max_peers=15`, the
 machines it can know of, which is more than it can link. Where the log stops
 says where to look.
 
-## `PT_Init` or `PT_StartDiscovery` returns `PT_ERR_INIT`
+## `PT_Init` or `PT_StartDiscovery` fails
 
-The log names the cause: not enough memory, no network, or a port it cannot
-open. On Mac OS X and Linux that line gives the port and the system's reason:
+The status says which kind of fault it is, `PT_ErrorString(status)` puts it in
+a sentence for the user, and the log has the detail:
+
+| Status | What it means | What to do |
+|---|---|---|
+| `PT_ERR_NO_MEMORY` | not enough memory | give the program more, or close others |
+| `PT_ERR_NO_NETWORK` | classic Mac: no network driver, or no address | look at the TCP/IP control panel |
+| `PT_ERR_PORT_TAKEN` | another program has one of the ports | quit the other copy |
+| `PT_ERR_ALREADY_RUNNING` | a second `PT_Init` | `PT_Shutdown` the first |
+| `PT_ERR_INIT` | anything else | read the log |
+
+On Mac OS X and Linux the log gives the port and the system's reason:
 
 ```
 Cannot open TCP port 7354: Address already in use (is another PeerTalk program running?)

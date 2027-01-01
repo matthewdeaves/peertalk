@@ -89,7 +89,7 @@ are not in this repository.
 PeerTalk needs ports 7353-7355 to itself, so run one instance per network
 namespace: one container per peer on the same docker bridge network. Discovery
 broadcasts reach every container on the bridge. A second instance in the same
-namespace gets `PT_ERR_INIT` (see [troubleshooting](troubleshooting.md)). `tools/mesh-test.sh` (three peers, one killed
+namespace gets `PT_ERR_PORT_TAKEN` (see [troubleshooting](troubleshooting.md)). `tools/mesh-test.sh` (three peers, one killed
 and restarted, one frozen) is a working example. It needs Docker and runs for
 over a minute, so it is a gate to run locally before a release, not part of CI.
 

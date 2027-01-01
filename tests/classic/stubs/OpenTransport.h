@@ -25,6 +25,7 @@ extern int fake_upps;           /* made and not yet disposed of */
 #define kOTLookErr             (-3158L)
 #define kOTFlowErr             (-3161L)
 #define kOTNoDataErr           (-3162L)
+#define kOTAddressBusyErr      (-3172L)
 #define kOTInvalidEndpointRef  ((EndpointRef)0)
 #define kDefaultInetInterface  (-1L)
 

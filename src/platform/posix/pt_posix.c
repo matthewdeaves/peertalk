@@ -186,13 +186,14 @@ static int fd_fits_select(int fd)
 
 /* Say which port could not be opened and why.  Call straight after the
    failure, while errno still tells. */
-static void log_port_failure(const char *kind, unsigned short port)
+static PT_Status port_failure(const char *kind, unsigned short port)
 {
     int err = errno;
 
     CLOG_ERR("Cannot open %s port %u: %s%s", kind, (unsigned)port,
              strerror(err), err == EADDRINUSE ?
              " (is another PeerTalk program running?)" : "");
+    return err == EADDRINUSE ? PT_ERR_PORT_TAKEN : PT_ERR_INIT;
 }
 
 /* Bind a new socket to port on every address and make it non-blocking.
@@ -375,7 +376,7 @@ static PT_Status posix_init(PT_Context_Internal *ctx)
 {
     if (g_posix.open) {
         CLOG_ERR("%s", PT_RUNNING_TEXT);
-        return PT_ERR_INIT;
+        return PT_ERR_ALREADY_RUNNING;
     }
     memset(&g_posix, 0, sizeof(g_posix));
     g_posix.discovery_fd = -1;
@@ -390,16 +391,16 @@ static PT_Status posix_init(PT_Context_Internal *ctx)
     /* Discovery UDP socket (port 7353) */
     g_posix.discovery_fd = create_udp_socket(PT_DISCOVERY_PORT, 1);
     if (g_posix.discovery_fd < 0) {
-        log_port_failure("UDP", PT_DISCOVERY_PORT);
-        return PT_ERR_INIT;
+        return port_failure("UDP", PT_DISCOVERY_PORT);
     }
 
     /* TCP listener socket (port 7354) */
     g_posix.tcp_listen_fd = create_tcp_listener(PT_TCP_PORT);
     if (g_posix.tcp_listen_fd < 0) {
-        log_port_failure("TCP", PT_TCP_PORT);
+        PT_Status status = port_failure("TCP", PT_TCP_PORT);
+
         close_fd(&g_posix.discovery_fd);
-        return PT_ERR_INIT;
+        return status;
     }
 
     /* UDP message socket (port 7355).
@@ -407,10 +408,11 @@ static PT_Status posix_init(PT_Context_Internal *ctx)
      * this socket for non-discovery ports (e.g. clog on port 7356). */
     g_posix.udp_msg_fd = create_udp_socket(PT_UDP_MSG_PORT, 1);
     if (g_posix.udp_msg_fd < 0) {
-        log_port_failure("UDP", PT_UDP_MSG_PORT);
+        PT_Status status = port_failure("UDP", PT_UDP_MSG_PORT);
+
         close_fd(&g_posix.discovery_fd);
         close_fd(&g_posix.tcp_listen_fd);
-        return PT_ERR_INIT;
+        return status;
     }
 
     scan_interfaces(ctx);
@@ -587,8 +589,7 @@ static PT_Status posix_tcp_listen(PT_Context_Internal *ctx)
 
     /* kept until posix_shutdown closes it (no leak, as -fanalyzer has it) */
     if (listen(g_posix.tcp_listen_fd, 8) < 0) {
-        log_port_failure("TCP", PT_TCP_PORT);
-        return PT_ERR_INIT;
+        return port_failure("TCP", PT_TCP_PORT);
     }
 
     g_posix.listening = 1;

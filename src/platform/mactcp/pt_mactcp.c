@@ -542,6 +542,13 @@ static int alloc_udp_memory(void)
 }
 
 /* One UDP stream: 1 if it opened. */
+/* Why the last UDP port could not be had. */
+static PT_Status udp_open_status(void)
+{
+    return g_mactcp.create_err == duplicateSocket ? PT_ERR_PORT_TAKEN
+                                                  : PT_ERR_INIT;
+}
+
 static int open_udp(UDPStreamSlot *us, int which, unsigned short port)
 {
     us->buffer = which ? g_mactcp.udp_in->rcv : g_mactcp.udp_out->rcv;
@@ -725,10 +732,11 @@ static PT_Status mactcp_init(PT_Context_Internal *ctx)
     int i;
     int count;
     OSErr err;
+    PT_Status status = PT_ERR_INIT;
 
     if (g_mactcp.open) {
         CLOG_ERR("%s", PT_RUNNING_TEXT);
-        return PT_ERR_INIT;
+        return PT_ERR_ALREADY_RUNNING;
     }
     memset(&g_mactcp, 0, sizeof(g_mactcp));
 
@@ -736,20 +744,21 @@ static PT_Status mactcp_init(PT_Context_Internal *ctx)
     err = open_mactcp_driver(&g_mactcp.driver_ref);
     if (err != noErr) {
         CLOG_ERR("Failed to open MacTCP driver: %d", (int)err);
-        return PT_ERR_INIT;
+        return PT_ERR_NO_NETWORK;
     }
 
     /* Get local IP */
     ctx->local_ip = get_my_ip(g_mactcp.driver_ref);
     if (ctx->local_ip == 0) {
         CLOG_ERR("Failed to get local IP");
-        return PT_ERR_INIT;
+        return PT_ERR_NO_NETWORK;
     }
 
     /* Create UPPs */
     g_mactcp.tcp_upp = NewTCPNotifyUPP(tcp_asr);
     if (!g_mactcp.tcp_upp || !alloc_udp_memory()) {
         CLOG_ERR("Out of memory");
+        status = PT_ERR_NO_MEMORY;
         goto fail;
     }
 
@@ -765,7 +774,10 @@ static PT_Status mactcp_init(PT_Context_Internal *ctx)
     }
 
     if (!open_udp(&g_mactcp.discovery_udp, 0, PT_DISCOVERY_PORT) ||
-        !open_udp(&g_mactcp.message_udp, 1, PT_UDP_MSG_PORT)) goto fail;
+        !open_udp(&g_mactcp.message_udp, 1, PT_UDP_MSG_PORT)) {
+        status = udp_open_status();
+        goto fail;
+    }
 
 
     CLOG_INFO("MacTCP initialized (IP: %lu.%lu.%lu.%lu)",
@@ -781,7 +793,7 @@ static PT_Status mactcp_init(PT_Context_Internal *ctx)
 
 fail:
     release_all();
-    return PT_ERR_INIT;
+    return status;
 }
 
 /* ------------------------------------------------------------------ */
@@ -952,7 +964,7 @@ static PT_Status mactcp_udp_listen(PT_Context_Internal *ctx,
 
     us->listening = 1;
     udp_step(ctx, us);
-    if (!us->stream) return PT_ERR_INIT;
+    if (!us->stream) return udp_open_status();
     if (!us->reading) start_udp_reads(us);
     return PT_OK;
 }

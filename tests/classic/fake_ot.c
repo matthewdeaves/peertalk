@@ -169,9 +169,11 @@ OSStatus OTBind(EndpointRef ep, TBind *req, TBind *ret)
     require_address(&req->addr);
     REQUIRE(req->qlen < 64);
     if (s_fail_bind) {
+        OSStatus err = s_fail_bind;
+
         s_fail_bind = 0;
         ep->unbound = 1;
-        return kOTOutStateErr;
+        return err;
     }
     ep->unbound = 0;
     ep->bound = 1;
@@ -638,7 +640,8 @@ void fake_fail_accept(void) { s_fail_accept = 1; }
 void fake_fail_accept_sync(void) { s_sync_fail = 1; }
 void fake_accept_cookie_listener(void) { s_cookie = COOKIE_LISTENER; }
 void fake_accept_cookie_opaque(void) { s_cookie = COOKIE_OPAQUE; }
-void fake_fail_bind(void) { s_fail_bind = 1; }
+void fake_fail_bind(void) { s_fail_bind = kOTOutStateErr; }
+void fake_port_taken(void) { s_fail_bind = kOTAddressBusyErr; }
 void fake_fail_connect(void) { s_fail_connect = 1; }
 void fake_fail_send(int c) { conn(c)->fail_send = 1; }
 size_t fake_udp_last(unsigned char *out, size_t cap)

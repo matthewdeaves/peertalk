@@ -1133,7 +1133,8 @@ static void t_second_init(void)
 {
     PT_Context *other = NULL;
     start();
-    CHECK(PT_Init(&other, "again") == PT_ERR_INIT && !other, "no second one");
+    CHECK(PT_Init(&other, "again") == PT_ERR_ALREADY_RUNNING && !other,
+          "no second one");
     accept_one(PEER_IP);
     CHECK(PT_Send(ctx, g_peer, MSG_F, "x", 1) == PT_OK, "the first goes on");
     PT_Shutdown(ctx);
@@ -1767,6 +1768,37 @@ static int buffers_inside_the_block(void)
             p->txq + p->txq_size > end) return 0;
     }
     return 1;
+}
+
+static PT_Status init_status(void)
+{
+    PT_Context *c = NULL;
+    PT_Status status = PT_Init(&c, "me");
+
+    if (status == PT_OK) PT_Shutdown(c);
+    return status;
+}
+
+/* PT_Init says which kind of thing stopped it, and leaves nothing open. */
+static void t_init_status(void)
+{
+    fake_fail_init = 1;
+    CHECK(init_status() == PT_ERR_NO_NETWORK, "no driver: no network");
+    fake_fail_init = 2;
+    CHECK(init_status() == PT_ERR_NO_NETWORK, "no address: no network");
+    fake_fail_init = 0;
+    fake_fail_alloc = 1;
+    CHECK(init_status() == PT_ERR_NO_MEMORY, "no context: no memory");
+    fake_fail_alloc = 2;
+    CHECK(init_status() == PT_ERR_NO_MEMORY, "no buffers: no memory");
+    fake_fail_alloc = 0;
+    fake_port_taken();
+    CHECK(init_status() == PT_ERR_PORT_TAKEN, "a port another has");
+    CHECK(fake_open_handles() == 0 && fake_allocated == 0, "nothing left");
+    fake_fail_create = 1;
+    CHECK(init_status() == PT_ERR_INIT, "anything else: see the log");
+    fake_fail_create = 0;
+    CHECK(init_status() == PT_OK, "and then it starts");
 }
 
 /* PT_Shutdown is abortive (peertalk.h): no close is begun that nothing
@@ -3712,6 +3744,7 @@ static const Test tests[] = {
     {"failure_settled_once", t_failure_settled_once},
 #endif
     {"failed_init", t_failed_init},
+    {"init_status", t_init_status},
     {"shutdown_in_poll", t_shutdown_in_poll},
     {"shutdown_begins_no_close", t_shutdown_begins_no_close},
     {"memory", t_memory},
