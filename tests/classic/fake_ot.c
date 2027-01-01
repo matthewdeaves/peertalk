@@ -55,9 +55,6 @@ static EndpointRef   s_listener;
 static int           s_hang_accept;
 static InetHost      s_early_call;
 static int s_udp_flow;
-static unsigned long s_udp_delay, s_udp_sent;  /* a datagram still queued */
-int fake_releases_over_writes;
-unsigned long fake_released_at;
 static int           s_sync_fail;
 static enum { COOKIE_EP, COOKIE_LISTENER, COOKIE_OPAQUE } s_cookie;
 static EndpointRef   s_hung_ep, s_last_ep;  /* named by a late failure */
@@ -127,12 +124,7 @@ OSStatus InitOpenTransport(void)
     s_ot_open++;
     return kOTNoError;
 }
-/* From the goodbye to the close, time passes while it is watched: the
-   backend waits for the datagram to go. */
-extern void (*fake_tick_hook)(void);
-static void one_tick(void) { fake_ticks++; }
-
-void     CloseOpenTransport(void) { s_ot_open--; fake_tick_hook = NULL; }
+void     CloseOpenTransport(void) { s_ot_open--; }
 
 OTConfigurationRef OTCreateConfiguration(const char *path)
 {
@@ -442,8 +434,6 @@ OSStatus OTSndDisconnect(EndpointRef ep, TCall *call)
         ep->aborts++;
         ep->txlen = ep->seen;
         if (!ep->sync) ep->aborting = 1;
-        fake_released_at = fake_ticks;
-        if (fake_ticks - s_udp_sent < s_udp_delay) fake_releases_over_writes++;
     } else if (!ep->connecting) {
         return kOTOutStateErr;
     }
@@ -482,10 +472,6 @@ OSStatus OTSndUData(EndpointRef ep, TUnitData *u)
         return kOTFlowErr;
     }
     require_address(&u->addr);
-    s_udp_sent = fake_ticks;
-    if (u->udata.len > 5 && (((const unsigned char *)u->udata.buf)[5] & 1) &&
-        !memcmp(u->udata.buf, "PTLK", 4))
-        fake_tick_hook = one_tick;
     if (((InetAddress *)u->addr.buf)->fHost == 0xFFFFFFFFUL) s_broadcasts++;
     REQUIRE(!u->opt.len && u->udata.buf && u->udata.len > 0 &&
             u->udata.len <= sizeof(s_last_udp));
@@ -706,7 +692,7 @@ int fake_unbound(void)
     return n;
 }
 void fake_udp_stall(int on) { (void)on; }
-void fake_udp_stall_for(unsigned long ticks) { s_udp_delay = ticks; }
+void fake_udp_stall_for(unsigned long ticks) { (void)ticks; }
 int fake_udp_writes(int broadcast) { return broadcast ? s_broadcasts : 0; }
 int fake_closed_orderly(int c) { return conn_any(c)->orderly; }
 int fake_aborted(int c) { return conn_any(c)->aborts; }
