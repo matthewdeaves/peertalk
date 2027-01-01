@@ -991,11 +991,12 @@ static int pt_link_dead(const PT_Context_Internal *ctx,
 /* Seconds of TCP silence before a keepalive.  A peer that our fast messages
    reach has another sign of life and needs fewer. */
 static unsigned long pt_keepalive_due(const PT_Context_Internal *ctx,
-                                      PT_Peer_Internal *peer)
+                                      const PT_Peer_Internal *peer)
 {
+    /* a stamp ahead of the clock wraps to a long time ago: the safe side */
     if (peer->last_fast != 0 &&
-        pt_age(&peer->last_fast, ctx->current_time) <
-            PT_KEEPALIVE_INTERVAL) return PT_KEEPALIVE_SPARSE;
+        ctx->current_time - peer->last_fast < PT_KEEPALIVE_INTERVAL)
+        return PT_KEEPALIVE_SPARSE;
     return PT_KEEPALIVE_INTERVAL;
 }
 

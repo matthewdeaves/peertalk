@@ -123,8 +123,8 @@ says how these were counted.
 | `PT_Poll` with nothing to do, no peers | 952 | 0.12 |
 | `PT_Poll` with nothing to do, one peer | 1,078 | 0.14 |
 | `PT_Poll` with nothing to do | 1,960 | 0.25 |
-| `PT_Poll` that sends eight keep-alives (every 2 s when idle) | 44,398 | 5.7 |
-| `PT_Poll` with one keep-alive in | 4,132 | 0.53 |
+| `PT_Poll` that sends eight keep-alives (every 2 s when idle) | 44,450 | 5.7 |
+| `PT_Poll` with one keep-alive in | 4,094 | 0.52 |
 | `PT_Send`, fast, 32 bytes | 2,514 | 0.32 |
 | `PT_Send`, reliable, 32 bytes | 4,874 | 0.62 |
 | `PT_Broadcast`, fast, 32 bytes to eight | 11,946 | 1.5 |
@@ -143,8 +143,8 @@ times a second and polling every tick, takes this long in PeerTalk:
 | a fast message out, 40 bytes, to one | 0.32 |
 | a reliable one out | 0.62 |
 | the longest join | 1.2 |
-| `PT_Disconnect` | 0.56 |
-| the poll that finds a peer gone silent | 5.2 |
+| `PT_Disconnect` | 0.55 |
+| the poll that finds a peer gone silent | 5.3 |
 | `PT_Shutdown` | 2.4 |
 
 What a game should do with this:

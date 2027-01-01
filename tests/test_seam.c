@@ -6081,6 +6081,7 @@ static void test_mesh_timer_after_wrap(void)
 static void test_stamps_after_wrap(void)
 {
     PT_Peer_Internal *p = connected_mock();
+    PT_PlatformOps *saved;
     PT_Parting parting;
 
     printf("[stamps_after_wrap]\n");
@@ -6095,10 +6096,14 @@ static void test_stamps_after_wrap(void)
     /* a fast message from before the wrap must not pass for a new one */
     g_ctx->current_time = 100;
     p->last_udp = p->last_fast = BEFORE_THE_WRAP;
-    p->last_tcp_send = p->last_tcp_activity = 100;
+    p->last_tcp_activity = 100;
+    p->last_tcp_send = 100 - PT_KEEPALIVE_INTERVAL;
+    saved = install_mock_ops();
+    g_tcp_sends = 0;
     pt_check_peer_timeouts(g_ctx);
-    CHECK(p->last_udp == 100 && p->last_fast == 100,
-          "the fast messages' stamps are pulled back");
+    CHECK(p->last_udp == 100, "the stamp of theirs is pulled back");
+    CHECK(g_tcp_sends == 1, "ours does not put a keep-alive off");
+    g_ctx->platform_ops = saved;
     reset_all_peers();
 }
 

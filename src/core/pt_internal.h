@@ -263,6 +263,8 @@ typedef struct PT_Peer_Internal {
     unsigned long last_udp;         /* last fast message from it */
     unsigned long last_tcp_send;    /* for keepalive scheduling */
     unsigned long last_fast;        /* last fast message to it */
+    unsigned short spare;           /* the record is 188 bytes: a 68000
+                                       indexes that in fewer cycles than 186 */
     unsigned long connect_start;    /* when the pending dial was made */
     unsigned long mesh_wait;        /* auto-mesh: waiting for their dial */
     int           in_use;
