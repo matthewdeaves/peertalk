@@ -2764,33 +2764,58 @@ static void t_dial_answered_and_closed(void)
     answered_and_closed(0);
 }
 
-/* A read never writes past the receive buffer, however much of it a part of
-   a message already fills. */
+static unsigned rnd(unsigned long *r, unsigned below)
+{
+    *r = *r * 1103515245UL + 12345UL;
+    return (unsigned)((*r >> 16) % below);
+}
+
+/* Messages of random length in data; the bytes used, how many in *count. */
+static size_t random_frames(unsigned long *r, unsigned char *data,
+                            size_t size, int *count)
+{
+    size_t at = 0;
+
+    for (*count = 0; ; (*count)++) {
+        size_t len = 1 + rnd(r, 1000);
+        if (at + 4 + len > size) return at;
+        frame(data + at, MSG_R, data + at + 4, len);
+        at += 4 + len;
+    }
+}
+
+/* Rule: however a stream is cut up, a read never writes past the receive
+   buffer and every message arrives.  Fixed seed. */
 static void t_read_into_part_full(void)
 {
     static unsigned char data[12000];
     const PT_Peer_Internal *p;
-    size_t at, got, step;
-    int c;
+    unsigned long r = 1;
+    int c, round, bad = 0;
+
     start();
     c = accept_one(PEER_IP);
-    memset(data, 'x', sizeof(data));
-    for (at = 0; at + 1004 <= sizeof(data); at += 1004) {
-        frame(data + at, MSG_R, data + at + 4, 1000);
-    }
     p = (const PT_Peer_Internal *)g_peer;
-    fake_feed(c, data, 100);
-    poll_n(1);
-    CHECK(p->tcp_recv_len == 100, "part of a message is kept");
-    fake_rcv_end = NULL;
-    for (got = 100; got < at; got += step) {
-        step = at - got < 1004 ? at - got : 1004;
-        fake_feed(c, data + got, step);
+    memset(data, 'x', sizeof(data));
+    for (round = 0; round < 40 && !bad; round++) {
+        size_t at, got, step;
+        int want, before = g_msgs;
+
+        at = random_frames(&r, data, sizeof(data), &want);
+        fake_rcv_end = NULL;
+        for (got = 0; got < at; got += step) {
+            step = 1 + rnd(&r, 1500);
+            if (step > at - got) step = at - got;
+            fake_feed(c, data + got, step);
+            if (!rnd(&r, 4)) poll_n(1);
+        }
+        poll_n(8);
+        bad = fake_rcv_end > p->tcp_recv_buf + p->tcp_recv_size ||
+              g_msgs - before != want;
+        if (bad) printf("  seed 1, round %d: %d of %d messages\n", round,
+                        g_msgs - before, want);
     }
-    poll_n(5);
-    CHECK(fake_rcv_end <= p->tcp_recv_buf + p->tcp_recv_size,
-          "nothing written past the buffer");
-    CHECK(g_msgs == (int)(at / 1004), "and every message arrives");
+    CHECK(!bad, "every message, and nothing written past the buffer");
     PT_Shutdown(ctx);
 }
 
@@ -3022,35 +3047,40 @@ static void t_copy_alike(void)
     CHECK(!bad, "exact copies");
 }
 
-/* Each of the two ports (the nth UDPCreate) is asked for again once a second,
-   no sooner, until it is had. */
+/* Rule: a port that is not had is asked for again once a second, no sooner,
+   until it is had: either of the two ports (the nth UDPCreate), however
+   often it is refused.  Fixed seed. */
 static void t_udp_retry(void)
 {
-    int nth, open;
-    for (nth = 1; nth <= 2; nth++) {
+    unsigned long r = 1;
+    int i, bad = 0;
+
+    for (i = 0; i < 30 && !bad; i++) {
+        int nth = 1 + (i & 1), refusals, open;
+
         start();
         fake_ticks += 100000;
         open = fake_open_handles();
         PT_StopAnnouncing(ctx);
         fake_fail_udp = nth;
-        CHECK(PT_StartDiscovery(ctx) != PT_OK, "one port is not had");
-        fake_fail_udp = 1;
-        fake_ticks += 59;
-        poll_n(3);
-        CHECK(fake_fail_udp == 1, "not asked again within a second");
-        fake_ticks += 1;
-        poll_n(1);
-        CHECK(fake_fail_udp == 0, "asked again after it");
-        fake_ticks += 59;
-        fake_fail_udp = 1;
-        poll_n(3);
-        CHECK(fake_fail_udp == 1, "and a second passes again");
-        fake_fail_udp = 0;
-        fake_ticks += 1;
-        poll_n(1);
-        CHECK(fake_open_handles() == open, "had back");
+        bad = PT_StartDiscovery(ctx) == PT_OK;
+        for (refusals = (int)rnd(&r, 4); refusals >= 0 && !bad; refusals--) {
+            unsigned early = rnd(&r, 60);
+
+            fake_fail_udp = 1;
+            fake_ticks += early;
+            poll_n(3);
+            bad = fake_fail_udp != 1;               /* asked too soon */
+            if (!refusals) fake_fail_udp = 0;
+            fake_ticks += 60 - early;
+            poll_n(1);
+            bad |= fake_fail_udp != 0;              /* not asked */
+        }
+        bad |= fake_open_handles() != open;
+        if (bad) printf("  seed 1, step %d: port %d\n", i, nth);
         PT_Shutdown(ctx);
     }
+    CHECK(!bad, "asked once a second until had");
 }
 
 /* A restart that waited on a write is finished by a later poll. */
