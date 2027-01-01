@@ -1971,7 +1971,9 @@ static void test_broadcast_results(void)
           p->txq_len == 0, "one a byte short: nobody is given it");
     q->txq_len--;
     CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2) == PT_OK &&
-          p->txq_len == PT_TCP_HEADER_SIZE + 2, "with that byte, both are");
+          p->txq_len == PT_TCP_HEADER_SIZE + 2 &&
+          q->txq_len == q->txq_size - PT_TCP_HEADER_SIZE,
+          "with that byte, both are");
     q->txq_len = 0;
     g_tcp_window = -1;
     p->txq_len = 0;

@@ -319,7 +319,7 @@ PT_Status PT_Broadcast(PT_Context *pub_ctx, unsigned char type,
     int i;
     int built = 0;
     int succeeded = 0;
-    PT_Status failed = PT_OK;
+    PT_Status failed;
 
     if (!ctx) return PT_ERR_INVALID_ARG;
     reliable = ctx->message_types[type] == PT_RELIABLE;
