@@ -109,11 +109,8 @@ Every function and every rule for calling it is in one header,
 
 ## Add it to your project
 
-v1.14.1 is the latest release. These pages and the examples describe the source
-on `main`, which has later changes: see
-[upgrading](docs/details.md#upgrading-to-200). To build what
-is described here, put a commit from `main` in `GIT_TAG` and drop
-`GIT_SHALLOW`.
+These pages and the examples describe 2.0.0. Coming from 1.x, see
+[upgrading](docs/details.md#upgrading-to-200).
 
 ```cmake
 include(FetchContent)
@@ -127,16 +124,12 @@ FetchContent_MakeAvailable(clog)
 
 FetchContent_Declare(peertalk
     GIT_REPOSITORY https://github.com/matthewdeaves/peertalk.git
-    GIT_TAG        v1.14.1
+    GIT_TAG        v2.0.0
     GIT_SHALLOW    TRUE
 )
 set(PEERTALK_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(peertalk)
 target_link_libraries(myapp PRIVATE peertalk clog)
-# v1.14.1 needs this, later sources hand it on: see docs/building.md
-if(CMAKE_SYSTEM_NAME STREQUAL "Retro68")
-    target_compile_options(myapp PRIVATE -fno-fold-mem-offsets)
-endif()
 ```
 
 ## Read more

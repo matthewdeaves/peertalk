@@ -33,7 +33,7 @@ static void on_signal(int sig)
     quit_wanted = 1;
 }
 
-/* A peer that connected before it was discovered has no name yet. */
+/* A 1.x machine may have no name yet when it connects: show its address. */
 static const char *who(const PT_Peer *peer)
 {
     const char *name = PT_GetPeerName(peer);
