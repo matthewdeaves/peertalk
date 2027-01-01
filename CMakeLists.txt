@@ -340,6 +340,12 @@ if(PT_PLATFORM STREQUAL "POSIX")
                          -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/m68k_flags.cmake)
         # The classic backends against fake transports (Linux only).
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            # Two programs through tests/help/loopnet, which games use too.
+            add_executable(test_loopnet tests/test_loopnet.c tests/help/loopnet.c)
+            set_target_properties(test_loopnet PROPERTIES C_STANDARD 11)
+            target_link_libraries(test_loopnet PRIVATE peertalk clog
+                                  ${CMAKE_DL_LIBS})
+            add_test(NAME loopnet COMMAND test_loopnet)
             add_subdirectory(tests/classic)
         endif()
     endif()
