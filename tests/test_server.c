@@ -417,6 +417,20 @@ static int replaces(int *old)
     return yes;
 }
 
+/* send() returns before all it was given has arrived, on a busy machine. */
+static void arrived(int more_than)
+{
+    const PT_Context_Internal *in = (const PT_Context_Internal *)g_alpha.pt;
+    int waiting = 0;
+    int i;
+
+    for (i = 0; i < 400; i++) {
+        if (ioctl(in->peers[0].platform_peer.tcp_fd, FIONREAD, &waiting) == 0
+            && waiting > more_than) return;
+        pause_ms(5);
+    }
+}
+
 /* A machine that reconnects while its old link has more to read than one
    read takes, or is not being read, is closed: it calls again. */
 static void test_old_link_first(void)
@@ -442,6 +456,7 @@ static void test_old_link_first(void)
     pause_ms(1100);
     CHECK(send(old, bulk, sizeof(bulk) / 32 * 32, MSG_NOSIGNAL) ==
           (ssize_t)(sizeof(bulk) / 32 * 32), "much waiting");
+    arrived(PT_DEFAULT_TCP_RECV);
     CHECK(!replaces(&old), "the old one is read out first");
     CHECK(replaces(&old), "with nothing waiting, the new one is taken");
     close(old);
