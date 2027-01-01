@@ -2248,6 +2248,57 @@ static void test_disconnect_inside_callback(void)
     g_ctx->platform_ops = saved;
 }
 
+/* Disconnects at the message it is told to, and counts any after. */
+static int g_stop_at;
+
+static void on_msg_stop_at(PT_Peer *peer, unsigned char type,
+                           const void *d, size_t l, void *ud)
+{
+    (void)d; (void)l; (void)ud; (void)type;
+    if (++g_messages == g_stop_at) {
+        PT_Disconnect((PT_Context *)g_ctx, peer);
+    }
+}
+
+static unsigned rnd(unsigned long *state, unsigned below)
+{
+    *state = *state * 1103515245UL + 12345UL;
+    return (unsigned)((*state >> 16) % below);
+}
+
+/* Rule: after a callback disconnects, nothing more of that read is handed
+   over and the buffer is left empty, whatever the sizes of the messages.
+   One read of several frames, from a fixed seed. */
+static void test_disconnect_in_any_read(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+    unsigned long seed;
+    printf("[disconnect_in_any_read]\n");
+    PT_OnMessage((PT_Context *)g_ctx, MSG_TYPE, on_msg_stop_at, NULL);
+    for (seed = 1; seed <= 200; seed++) {
+        unsigned long r = seed;
+        PT_Peer_Internal *p = fresh_peer(PT_PEER_CONNECTED);
+        int frames = 2 + (int)rnd(&r, 5), i;
+        for (i = 0; i < frames; i++) {
+            unsigned char f[PT_TCP_HEADER_SIZE + 12] = {0, 0, MSG_TYPE, 0};
+            f[1] = (unsigned char)rnd(&r, 13);
+            stage_bytes(p, f, PT_TCP_HEADER_SIZE + (size_t)f[1]);
+        }
+        g_stop_at = 1 + (int)rnd(&r, (unsigned)(frames - 1));
+        g_messages = 0;
+        pt_messaging_process_tcp_data(g_ctx, p);
+        if (g_messages != g_stop_at || p->tcp_recv_len != 0) {
+            printf("  seed %lu: %d messages of %d, stop at %d, %lu left\n",
+                   seed, g_messages, frames, g_stop_at,
+                   (unsigned long)p->tcp_recv_len);
+            break;
+        }
+    }
+    CHECK(seed > 200, "a disconnect ends the read, for any sizes");
+    PT_OnMessage((PT_Context *)g_ctx, MSG_TYPE, on_msg, NULL);
+    g_ctx->platform_ops = saved;
+}
+
 /* ------------------------------------------------------------------ */
 /* UDP fast-message processing (pt_messaging_process_udp_data)          */
 /* ------------------------------------------------------------------ */
@@ -8060,6 +8111,7 @@ static void (*const g_tests[])(void) = {
     test_chunk_reports_limited,
     test_keepalive_with_payload,
     test_disconnect_inside_callback,
+    test_disconnect_in_any_read,
 
     /* Wire protocol: UDP fast messages */
     test_udp_message,
