@@ -160,10 +160,9 @@ What a game should do with this:
 
 ## Upgrading to 2.0.0
 
-The release after 1.14.1 is 2.0.0 because a call is gone, the message callback has another
-shape and a full send queue no longer drops the link (below), not because the
-network changed: the wire format is that of 1.14. Build every machine's program with the same release
-all the same.
+The release after 1.14.1 is 2.0.0 because a call is gone, the message callback has
+another shape and a full send queue no longer drops the link (below). All the
+machines in a game need 2.0.0.
 
 What a game gains:
 
