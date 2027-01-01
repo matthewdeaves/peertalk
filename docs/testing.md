@@ -171,8 +171,8 @@ failed Open Transport accept have only been tested against the fake transport.
 The Carbon build has never run on a real Mac; its example has run on emulated
 Mac OS 9.2.2.
 
-2.0.0 has run its own tests on the same three Macs, linked with the libraries of
-the release package, but no whole game yet:
+2.0.0 has run its own tests on the same three Macs, linked with an earlier build
+with the same object code as the packaged libraries, but no whole game yet:
 
 - `test_mesh` passed on all three at once, without an error.
 - The SE heard 30 of 30 quits of the 6400 and 30 of 30 of the 6200 as "left".
