@@ -4,7 +4,7 @@
 
 | App | Pattern | What it tests |
 |-----|---------|---------------|
-| test_lifecycle | Connection | Discovery, connect, disconnect, reconnect, StopDiscovery, SetName, PeerLost |
+| test_lifecycle | Connection | Discovery, connect, disconnect, reconnect, StopAnnouncing, SetName, PeerLost |
 | test_reliable | Turns (TCP) | Ordered reliable message exchange, chunking/reassembly |
 | test_fast | Action (UDP) | High-frequency positional updates at 60 Hz |
 | test_chat | Chat (TCP) | Variable-length bidirectional messages |
@@ -95,11 +95,11 @@ BUILD_IMAGE=... CLOG_DIR=/path/to/clog SIM68K_DIR=/path/to/gamekit/tools/sim68k 
 [GameKit](https://github.com/matthewdeaves/gamekit/tree/main/tools/sim68k).
 
 On the wire a 32-byte message is a 35-byte datagram or 36 bytes of the stream.
-A keep-alive is 10 bytes each way (6 of them say the sender is 2.0, and an
-older peer skips them). The first on a link, from the one who dialled, is
+A keep-alive is 10 bytes each way (6 of them say
+nothing). The first on a link, from the one who dialled, is
 36 bytes and holds his name; the one called answers it at once. A keep-alive
 goes every 2 s on a link with nothing else to send, and every 5 s while fast
-messages go to a 2.0 peer: seven links of a game that sends fast messages all
+messages go: seven links of a game that sends fast messages all
 the time cost 1.4 keep-alives a second each way. Each machine also sends one
 announcement every 2 s.
 
@@ -164,21 +164,19 @@ still pull the clog file ("<appname> Log") directly.
 
 ## Hardware Verification
 
-1.14.1 has carried whole network games between a real Mac SE (MacTCP), Performa
-6200 (PPC MacTCP) and Power Macintosh 6400 (Open Transport), all three in one
-match with the same result on each. The Open Transport build for 68k and a
+The fleet is a real Mac SE (MacTCP), a Performa 6200 (PPC MacTCP) and a Power
+Macintosh 6400 (Open Transport). The Open Transport build for 68k and a
 failed Open Transport accept have only been tested against the fake transport.
 The Carbon build has never run on a real Mac; its example has run on emulated
 Mac OS 9.2.2.
 
-2.0.0 has run its own tests on the same three Macs, linked with the libraries of
-the release package, but no whole game yet:
+2.0.0 has run its own tests on those three, linked with the libraries of the
+release package, but no whole game has been played with it yet:
 
 - `test_mesh` passed on all three at once, without an error.
 - The SE heard 30 of 30 quits of the 6400 and 30 of 30 of the 6200 as "left".
 - A program disconnected, shut down and quit; another was started 7 to 10 seconds
-  later and had its port, 3 of 3 times on the 6400 and on the 6200. With 1.14.1
-  that failed on the 6400.
+  later and had its port, 3 of 3 times on the 6400 and on the 6200.
 - One program shut PeerTalk down and started it again. That worked on the 6400
   3 of 3 times at once and 3 of 3 after a second, and on the 6200 3 of 3 after
   a second.
@@ -186,9 +184,8 @@ the release package, but no whole game yet:
 ### Mac OS X on real Macs
 
 The Mac OS X builds passed `test_lifecycle` against a Linux peer on four Macs,
-both sides connecting and disconnecting twice. Which version that was is not
-known: it was not written down. The note is of 5 July 2026, between 1.11.2 and
-1.12.0.
+both sides connecting and disconnecting twice. The note is of 5 July 2026;
+which version it was is not written down.
 
 | Mac | OS / CPU | Build | Result |
 |-----|----------|-------|--------|
@@ -208,9 +205,6 @@ Emulated Macs with 2.0, each talking to a Linux peer:
 - **Power Macintosh** (Mac OS 9.2.2, Open Transport): test_lifecycle PASS.
 - **Both and Linux at once**: each Mac found the two others, and quitting on the
   Macs was reported as `PT_QUIT`.
-
-With 1.14, a killed peer was noticed within 5 s (Mac SE) and 6 s (Mac OS 9.2.2),
-and a cut link within 8 s and 9 s, with a reconnection after both.
 
 Emulators say nothing about speed on the real machines.
 

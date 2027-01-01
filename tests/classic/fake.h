@@ -32,7 +32,7 @@ int    fake_dialed(unsigned long ip);        /* outgoing dial to ip, or -1 */
 extern int fake_dial_error; /* why the next failure says it failed, 0 = plain */
 void   fake_dial_result(int c, int ok);
 void   fake_feed(int c, const void *data, size_t len); /* bytes arrive */
-/* Every far end, caller or called, sends a 1.x peer's keep-alive at once:
+/* Every far end, caller or called, sends an empty keep-alive at once:
    the application hears of a link with its first frame. */
 extern int fake_callers_speak;
 void   fake_close(int c, int orderly);       /* remote closes */

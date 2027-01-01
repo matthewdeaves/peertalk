@@ -199,22 +199,19 @@ PT_Status PT_StartDiscovery(PT_Context *ctx);
 
 /* 1 once PT_StartDiscovery has all its ports, else 0. */
 int       PT_IsListening(const PT_Context *ctx);
-/* Called PT_StopDiscovery before 2.0.0. */
+/* Stop announcing this machine. Links stay, and others are still heard. */
 void      PT_StopAnnouncing(PT_Context *ctx);
 
 /* Say which program this is, so that other PeerTalk programs on the network
-   are left alone: the normal way, unless you must still meet builds that do
-   not. Call it before PT_StartDiscovery. app_id is
+   are left alone: the normal way. Call it before PT_StartDiscovery. app_id is
    copied, at most PT_APP_ID_MAX bytes; put your protocol version in it
-   ("chess 2") if old and new builds should not meet. NULL or "" sets none,
-   which is how things were before this call existed. PT_ERR_INVALID_ARG,
+   ("chess 2") if builds that speak differently should not meet. NULL or ""
+   sets none. PT_ERR_INVALID_ARG,
    logged, if it is too long or discovery has begun: look, or a long identity
    leaves the program with none.
 
    Peers whose identity differs, "none" included, are not reported or dialled,
-   and their connections are refused. So a program with an identity cannot
-   meet one built with PeerTalk 1.14.1 or older, your own releases included:
-   those never see it (they discard its announcements).
+   and their connections are refused.
 
    The refusal goes by announcements; a connection carries no identity. A
    program that has just started may accept one from another program before
@@ -244,12 +241,11 @@ PT_Status PT_SetAppID(PT_Context *ctx, const char *app_id);
    machine with the higher address then dials after 10 s if the other has
    not.) It is not a block: a link the other machine makes is still
    accepted, and a peer found later is dialled as usual. So when leaving,
-   call PT_EnableAutoMesh(ctx, 0) before PT_DisconnectAll. A peer running
-   PeerTalk 1.14.1 or older dials straight back.
+   call PT_EnableAutoMesh(ctx, 0) before PT_DisconnectAll.
 
    PT_Connect only starts the dial: PT_OnConnected reports success,
    PT_OnError failure. It succeeds when the far end has been heard on the
-   link: at once from PeerTalk 2.0, within about 2 s from 1.x. A far end
+   link. A far end
    that takes the call and closes without a word (it has no free link, or
    has stopped answering) is a failed dial, and neither PT_OnConnected nor
    PT_OnDisconnected runs. It is PT_ERR_NO_ROOM where the far end said it
@@ -408,17 +404,12 @@ void PT_OnPeerLost(PT_Context *ctx, PT_PeerCallback cb,
 
    If you dialled, the far end has been heard on the link by now.
 
-   The peer has its name here: the one who dials says it on the link. A
-   1.x peer does not. If he dials before we have heard him, this runs when
-   his first frame arrives (up to about 2 s later) and his name is "" until
-   he is heard. Until then he is not connected (PT_GetPeerState,
-   PT_GetPeerRank, the sends), fast messages from him are dropped, and a
-   link that ends is told of by neither callback. */
+   The peer has its name here: the one who dials says it on the link. */
 void PT_OnConnected(PT_Context *ctx, PT_PeerCallback cb,
                     void *user_data);
 
 /* Only after PT_OnConnected, once. The peer stays known and may be dialled
-   again; PT_OnPeerDiscovered or PT_OnPeerLost follows later. A link that is
+   again; PT_OnPeerLost follows if the machine goes. A link that is
    replaced is reported here and then in PT_OnConnected. Also runs inside
    PT_Disconnect and PT_DisconnectAll, before they return. */
 void PT_OnDisconnected(PT_Context *ctx, PT_DisconnectCallback cb,
@@ -431,7 +422,7 @@ void PT_OnDisconnected(PT_Context *ctx, PT_DisconnectCallback cb,
 void PT_OnMessage(PT_Context *ctx, unsigned char type,
                   PT_MessageCallback cb, void *user_data);
 /* An error here, "... is not a function", means that cb has the wrong form:
-   1.x callbacks lack `type` (docs/details.md, "Moving from 1.x"). A C compiler
+   the message type is its second argument. A C compiler
    would only warn and the program would read the wrong arguments. The call
    behind `0 ?` is checked and never made. */
 #define PT_OnMessage(ctx, type, cb, user_data) \
@@ -491,8 +482,8 @@ int              PT_GetPeerCount(const PT_Context *ctx);
 PT_Peer         *PT_GetPeer(PT_Context *ctx, int index);
 
 /* The peer's own strings: they last as long as the peer, and the name may
-   change when it is announced again. The name is "" for a 1.x peer that
-   connected before being discovered (and see PT_OnConnected). */
+   change when it is announced again. The name is "" if the
+   peer was given none. */
 const char      *PT_GetPeerName(const PT_Peer *peer);
 const char      *PT_GetPeerAddress(const PT_Peer *peer);
 unsigned long    PT_GetPeerIP(const PT_Peer *peer); /* as PT_GetLocalIP */
@@ -527,7 +518,7 @@ PT_Status PT_StartDebugBroadcast(PT_Context *ctx, unsigned short port);
 void      PT_DebugSend(PT_Context *ctx, const char *msg, size_t len);
 void      PT_StopDebugBroadcast(PT_Context *ctx);
 
-/* The names 1.x had. */
+/* Shorter names for the same calls. */
 #define PT_PeerName      PT_GetPeerName
 #define PT_PeerAddress   PT_GetPeerAddress
 #define PT_LocalAddress  PT_GetLocalAddress

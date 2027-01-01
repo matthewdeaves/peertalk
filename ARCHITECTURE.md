@@ -371,11 +371,10 @@ Every PeerTalk program uses the same ports, so without this two different games 
 
 | | Bytes after the 6-byte header |
 |---|---|
-| No identity (as before) | name, NUL |
+| No identity | name, NUL |
 | With identity | NUL, identity, NUL, name, NUL |
 
-- **Why the empty string first.** Releases up to 1.14.1 read a name of no bytes and drop the packet without a word. So they never list, dial or warn about a program with an identity. Appending the identity after the name would have been ignored by them, and they would have joined it.
-- **No new wire version.** Programs with no identity send and read exactly what they did, so they still meet older releases.
+- **Why the empty string first.** A name is never empty, so a first byte of NUL says that an identity follows.
 - **Another identity** (or none, to a program that has one) is treated as that address having left, and the address is remembered (16 of them) so that a connection from it is refused.
 - **Nothing on TCP.** Saying the identity on the connection would mean holding every link back until it had spoken, on all three backends, to cover only a program that started within the last 2 s and is dialled by one with stale news of its address. That case is described in the header.
 - **A string, set by its own call**, rather than a new argument to `PT_Init`: existing programs compile as they are. A version, if wanted, is part of the string.
@@ -404,7 +403,7 @@ If an application needs to reject a peer that claims another peer's identity, th
 - **Cross builds and hardware.** What has and has not been run on real Macs is
   listed in [docs/testing.md](docs/testing.md).
 
-## Asked for, not in 2.0.0
+## Asked for, not built
 
 Bytes of the application's own in the announcement, so that a program can show
 what a machine offers before connecting to it (`PT_SetNotice`): it took about

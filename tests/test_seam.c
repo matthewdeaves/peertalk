@@ -308,7 +308,7 @@ static const unsigned char GOODBYE[4] = { 0x00, 0x00, PT_MSG_TYPE_GOODBYE, 0x00 
 /* MSG_TYPE frame, 2-byte payload "hi" */
 static const unsigned char MSG_HI[6] = { 0x00, 0x02, MSG_TYPE, 0x00, 'h', 'i' };
 
-/* A 1.x peer's keep-alive: enough for a caller nobody heard to be told of. */
+/* An empty keep-alive: enough for a caller nobody heard to be told of. */
 static const unsigned char ALIVE[4] = { 0x00, 0x00, PT_MSG_TYPE_KEEPALIVE, 0x00 };
 
 /* A packet or a call as it arrives once discovery has started.  Most tests

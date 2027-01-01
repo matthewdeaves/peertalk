@@ -148,8 +148,8 @@ Every function and every rule for calling it is in one header,
 
 ## Add it to your project
 
-These pages and the examples describe 2.0.0. Coming from 1.x, see
-[upgrading](docs/details.md#upgrading-to-200).
+These pages and the examples describe 2.1.0. Coming from 2.0.0, see
+[upgrading](docs/details.md#upgrading-to-210).
 
 ```cmake
 include(FetchContent)
@@ -157,7 +157,7 @@ set(CLOG_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(PEERTALK_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(clog GIT_TAG v1.7.4 GIT_SHALLOW TRUE
     GIT_REPOSITORY https://github.com/matthewdeaves/clog.git)
-FetchContent_Declare(peertalk GIT_TAG v2.0.0 GIT_SHALLOW TRUE
+FetchContent_Declare(peertalk GIT_TAG v2.1.0 GIT_SHALLOW TRUE
     GIT_REPOSITORY https://github.com/matthewdeaves/peertalk.git)
 FetchContent_MakeAvailable(clog peertalk)
 target_link_libraries(myapp PRIVATE peertalk clog)

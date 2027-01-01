@@ -1,4 +1,4 @@
-/* A 1.x message callback: it has no `type`. A compiler only warns about the
+/* A message callback with no `type`. A compiler only warns about the
    wrong pointer, so the header must turn PT_OnMessage(ctx, t, old, ...) into
    an error. CMakeLists.txt runs this as a test that passes only if it does
    not compile. */

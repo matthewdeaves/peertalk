@@ -75,8 +75,7 @@ project it takes the build type and the flags you have set before you add it, an
   `-O2` turns on from GCC 14: GCC 16.1 loses the offsets of some stores with it.
   Linking the `peertalk` target gives your program's files
   `-fno-fold-mem-offsets`, where the compiler takes it. A library of yours that
-  does not link it needs the option itself. (1.14.1 does not hand it on: give
-  it to your program too.)
+  does not link it needs the option itself.
 - **Memory.** Give your application a `SIZE` resource of its own. Retro68's
   default of 1 MB is too small once PeerTalk and the network drivers are in;
   the examples ask for 2.5 MB, and 1.5 MB at least
