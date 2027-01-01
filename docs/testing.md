@@ -72,6 +72,32 @@ to the driver, a `free` or `freeifaddrs` (a leak is the sanitizers' to find),
 and calls the POSIX test replaces with a stand-in, which the mutation tool
 cannot see into.
 
+### What PeerTalk's code costs on a 68000
+
+The two tables in [details.md](details.md#what-peertalks-own-code-costs-on-a-68000)
+are counted on a simulated 68000 (the manual's cycle counts, no wait states):
+the core compiled with Retro68 and `-O2`, logging compiled out, over a platform
+that does nothing. A Mac SE's screen steals up to a quarter more. To count
+again after a change (it fails when a figure or the code's size passes its
+limit, and rewrites the tables):
+
+```sh
+BUILD_IMAGE=... CLOG_DIR=/path/to/clog SIM68K_DIR=/path/to/gamekit/tools/sim68k \
+  tools/cost68k/run.sh
+```
+
+`BUILD_IMAGE` is a Docker image of yours with Retro68. The simulator is in
+[GameKit](https://github.com/matthewdeaves/gamekit/tree/main/tools/sim68k).
+
+On the wire a 32-byte message is a 35-byte datagram or 36 bytes of the stream.
+A keep-alive is 10 bytes each way (6 of them say the sender is 2.0, and an
+older peer skips them). The first on a link, from the one who dialled, is
+36 bytes and holds his name; the one called answers it at once. A keep-alive
+goes every 2 s on a link with nothing else to send, and every 5 s while fast
+messages go to a 2.0 peer: seven links of a game that sends fast messages all
+the time cost 1.4 keep-alives a second each way. Each machine also sends one
+announcement every 2 s.
+
 ### What a poll costs on a Mac SE
 
 ```bash
@@ -82,7 +108,11 @@ SE_ROM=... SE_SYSTEM=... CLOG_DIR=... MAC_IMAGE=... tools/sebench/run.sh
 builds a 68k program that times an empty `PT_Poll` and the calls that open and
 close PeerTalk, runs it on an emulated Mac SE and fails when a poll takes
 more than 900 us, starting or stopping discovery more than 60 ms, or `PT_Init`
-or `PT_Shutdown` more than 1.4 s. The ROM and the system disk are Apple's and
+or `PT_Shutdown` more than 1.4 s. Measured on the emulated SE: an empty poll
+0.69 ms with nobody there and 0.8 ms with discovery on (about 1.1 ms on a real
+one), `PT_Init` 1.1 s (MacTCP's own loading, 0.25 s more, comes before it for
+the first program to use it), `PT_StartDiscovery` 33 ms, `PT_Shutdown` 0.18 s.
+The ROM and the system disk are Apple's and
 are not in this repository.
 
 ## Several peers on one Linux host

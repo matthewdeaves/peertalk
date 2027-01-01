@@ -114,11 +114,9 @@ text it is sent and draws it after the poll in the same way.
 
 ## What PeerTalk's own code costs on a 68000
 
-Counted on a simulated 68000 (GameKit's `tools/sim68k`: the manual's cycle
-counts, no wait states), the core compiled with Retro68 and `-O2`, logging
-compiled out, over a platform that does nothing. So these are PeerTalk's share
-only: MacTCP's (above) comes on top, and a Mac SE's screen steals up to a
-quarter more. Times are at 7.83 MHz.
+PeerTalk's share only, on a 7.83 MHz 68000: MacTCP's work comes on top and is
+the larger part of a game's traffic. [testing.md](testing.md#what-peertalks-code-costs-on-a-68000)
+says how these were counted.
 
 | With eight peers connected unless it says otherwise | Cycles | ms |
 |---|---:|---:|
@@ -135,38 +133,8 @@ quarter more. Times are at 7.83 MHz.
 | `PT_Poll` with twenty reliable messages of 8 bytes in one read | 16,626 | 2.1 |
 | `PT_Poll` with a hundred reliable messages of 1 byte in one read | 108,148 | 13.8 |
 
-MacTCP's share of an empty poll (looking at its blocks and streams) is measured
-on an emulated Mac SE at its own speed: 0.69 ms with nobody there, 0.8 ms with
-discovery on, so about 1.1 ms on a real one. `tools/sebench/run.sh` measures it
-and fails above 0.9 ms emulated. It also times the calls around a game:
-`PT_Init` holds the emulated SE 1.1 s (MacTCP's own loading, 0.25 s more, comes
-before it for the first program to use it), `PT_StartDiscovery` 33 ms,
-`PT_Shutdown` 0.18 s. Nothing but `PT_Init` and `PT_Shutdown` takes a game's
-60 ms, so make those two calls behind a still screen.
-
-On the wire a 32-byte message is a 35-byte datagram or 36 bytes of the stream.
-A keep-alive is 10 bytes each way (6 of them say the sender is 2.0, and an
-older peer skips them; the first on a link, from the one who dialled, is
-36 bytes and holds his name, and the one called answers it with a
-keep-alive at once), every 2 s on a
-link with nothing else to send, and every 5 s while fast messages go to a
-2.0 peer: seven links of a game that sends fast messages all the time cost 1.4
-keep-alives a second each way, not 3.5. Each machine also sends one
-announcement every 2 s. The name sent on a link costs a little on a 68000: a
-keep-alive in takes 2.0 % more than before it, a fast message in 1.1 % more.
-
-On a 68000 an idle link costs PeerTalk about 1 ms every 2 s (the two rows
-above), so seven of them take under 4 ms of each second. MacTCP's share is far
-larger and has been measured for UDP only, on a real SE (10 ms to send a
-datagram, 15 ms to receive one): if TCP costs the same, seven idle links take
-about 90 ms of each second. A game whose machines need not all be linked (each
-talks only to a host) saves most of that: every machine leaves
-`PT_EnableAutoMesh` off, and each calls `PT_Connect` for the host alone.
-
 A game of four Macs, each sending every other one a 40-byte fast message ten
-times a second and polling every tick, and the calls that change who is there,
-take PeerTalk's own code this long. MacTCP's work comes on top and is the
-larger part of a game's traffic.
+times a second and polling every tick, takes this long in PeerTalk:
 
 | In a game of four Macs, and when one comes or goes | ms |
 |---|---:|
@@ -179,12 +147,16 @@ larger part of a game's traffic.
 | the poll that finds a peer gone silent | 5.2 |
 | `PT_Shutdown` | 1.7 |
 
-To count again after a change (it needs Docker, Retro68 and GameKit's
-simulator, and fails when a figure or the code's size passes its limit):
+What a game should do with this:
 
-```sh
-CLOG_DIR=/path/to/clog SIM68K_DIR=/path/to/gamekit/tools/sim68k tools/cost68k/run.sh
-```
+- `PT_Init` holds a Mac SE about 1.1 s and `PT_Shutdown` 0.18 s: call them
+  behind a still screen. Nothing else takes 60 ms.
+- MacTCP takes far longer than PeerTalk: about 10 ms of a real SE to send a
+  datagram and 15 ms to receive one. Send fewer messages.
+- An empty poll takes about 1.1 ms on a real SE, nearly all of it MacTCP's.
+- If the machines need not all be linked (each talks only to a host), leave
+  `PT_EnableAutoMesh` off everywhere and call `PT_Connect` for the host alone.
+  Seven idle links may take about 90 ms of each second; one takes a seventh.
 
 ## Upgrading to 2.0.0
 
