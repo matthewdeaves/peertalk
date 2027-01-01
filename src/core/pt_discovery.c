@@ -119,17 +119,19 @@ void pt_discovery_broadcast(PT_Context_Internal *ctx)
    and the links' reset alone reads as a broken link. */
 void pt_discovery_broadcast_flag(PT_Context_Internal *ctx, int flag)
 {
-    int i;
+    PT_Peer_Internal *p;
+    int n;
 
     /* Mutate the cached packet briefly; restore after send. */
     ctx->discovery_pkt[5] = (unsigned char)flag;
     ctx->platform_ops->udp_broadcast(ctx, PT_DISCOVERY_PORT,
                                      ctx->discovery_pkt,
                                      ctx->discovery_pkt_len);
-    for (i = 0; flag == PT_DISCOVERY_FLAG_LEAVE && i < ctx->peer_top; i++) {
-        if (ctx->peers[i].state == PT_PEER_CONNECTED) {
-            ctx->platform_ops->udp_send(ctx, &ctx->peers[i],
-                                        PT_DISCOVERY_PORT, ctx->discovery_pkt,
+    n = flag == PT_DISCOVERY_FLAG_LEAVE ? ctx->peer_top : 0;
+    for (p = ctx->peers; n > 0; p++, n--) {
+        if (p->state == PT_PEER_CONNECTED) {
+            ctx->platform_ops->udp_send(ctx, p, PT_DISCOVERY_PORT,
+                                        ctx->discovery_pkt,
                                         ctx->discovery_pkt_len);
         }
     }

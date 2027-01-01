@@ -220,34 +220,35 @@ PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx)
 {
     int i;
     for (i = 0; i < ctx->max_peers; i++) {
-        if (!ctx->peers[i].in_use) {
+        PT_Peer_Internal *p = &ctx->peers[i];
+        if (!p->in_use) {
             /* Clear non-buffer fields individually to preserve
                buffer pointers set during pt_memory_allocate */
-            ctx->peers[i].name[0] = '\0';
-            ctx->peers[i].state = PT_PEER_DISCOVERED;
-            ctx->peers[i].ip_addr = 0;
-            ctx->peers[i].addr_str[0] = '\0';
-            ctx->peers[i].app_data = NULL;
-            ctx->peers[i].last_seen = 0;
-            ctx->peers[i].last_tcp_activity = 0;
-            ctx->peers[i].last_udp = 0;
-            ctx->peers[i].last_tcp_send = 0;
-            ctx->peers[i].connect_start = 0;
-            ctx->peers[i].mesh_wait = 0;
-            ctx->peers[i].dial = PT_DIAL_IDLE;
-            ctx->peers[i].inbound = 0;
-            ctx->peers[i].linked = 0;
-            ctx->peers[i].auto_dial = 0;
-            ctx->peers[i].held = 0;
-            ctx->peers[i].dial_why = PT_WHY_UNKNOWN;
-            ctx->peers[i].dial_warned = 0;
-            ctx->peers[i].backoff = 0;
-            ctx->peers[i].in_use = 1;
+            p->name[0] = '\0';
+            p->state = PT_PEER_DISCOVERED;
+            p->ip_addr = 0;
+            p->addr_str[0] = '\0';
+            p->app_data = NULL;
+            p->last_seen = 0;
+            p->last_tcp_activity = 0;
+            p->last_udp = 0;
+            p->last_tcp_send = 0;
+            p->connect_start = 0;
+            p->mesh_wait = 0;
+            p->dial = PT_DIAL_IDLE;
+            p->inbound = 0;
+            p->linked = 0;
+            p->auto_dial = 0;
+            p->held = 0;
+            p->dial_why = PT_WHY_UNKNOWN;
+            p->dial_warned = 0;
+            p->backoff = 0;
+            p->in_use = 1;
             if (i >= ctx->peer_top) ctx->peer_top = i + 1;
-            pt_peer_reset_rx(&ctx->peers[i]);
-            ctx->peers[i].reassembly_type = 0;
-            pt_platform_peer_clear(&ctx->peers[i].platform_peer);
-            return &ctx->peers[i];
+            pt_peer_reset_rx(p);
+            p->reassembly_type = 0;
+            pt_platform_peer_clear(&p->platform_peer);
+            return p;
         }
     }
     return NULL;
