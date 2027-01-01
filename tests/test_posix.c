@@ -1438,6 +1438,40 @@ static void test_dial_pending(void)
     close(l);
 }
 
+/* Rule: once his "I am full" has been read, in the same round as the dial's
+   end, it stays the reason, however the dial ends.  Fixed seed. */
+static void test_full_stays(void)
+{
+    static const int end[] = {0, ECONNRESET, ECONNREFUSED, ETIMEDOUT,
+                              EHOSTUNREACH, EPIPE};
+    unsigned long r = 1;
+    int i, bad = 0;
+
+    start();
+    for (i = 0; i < 60 && !bad; i++) {
+        PT_Peer_Internal *p;
+        PT_Event e;
+        int sv[2], err;
+
+        r = r * 1103515245UL + 12345UL;
+        err = end[(r >> 16) % (sizeof(end) / sizeof(end[0]))];
+        tcp_pair(sv);
+        p = peer_in(0, sv[0], PT_PEER_DISCOVERED);
+        dial_at(p, 1);
+        p->dial_why = PT_WHY_FULL;
+        posix_select_round(g_ctx);
+        if (err) t_fail(S_SOCKERR, err, 1);
+        bad = event(&e) != 1 || p->dial_why != PT_WHY_FULL;
+        if (bad) printf("  seed 1, step %d: errno %d\n", i, err);
+        t_reset();
+        peer_out(p);
+        close(sv[0]);
+        close(sv[1]);
+    }
+    CHECK(!bad, "full stays the reason");
+    stop();
+}
+
 static void test_dial_events(void)
 {
     PT_Peer_Internal *p;
@@ -1456,15 +1490,6 @@ static void test_dial_events(void)
     t_fail(S_SOCKERR, ECONNREFUSED, 1);
     CHECK(event(&e) == 1 && !e.ok && p->dial_why == PT_WHY_REFUSED,
           "or was refused");
-    event(&e);
-    /* his "I am full" is read in the same round, before the dial's end */
-    p->dial_why = PT_WHY_FULL;
-    CHECK(event(&e) == 1 && e.ok && p->dial_why == PT_WHY_FULL,
-          "full, and the dial got through: still full");
-    event(&e);
-    t_fail(S_SOCKERR, ECONNRESET, 1);
-    CHECK(event(&e) == 1 && !e.ok && p->dial_why == PT_WHY_FULL,
-          "full, and reset: still full");
     event(&e);
     peer_out(p);
 
@@ -1553,6 +1578,7 @@ int main(void)
     test_init_address();
     test_dial_pending();
     test_dial_events();
+    test_full_stays();
     test_data_events();
 
     printf("%d checks, %d failures\n", g_checks, g_failures);
