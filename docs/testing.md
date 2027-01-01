@@ -65,8 +65,11 @@ survives in the core carries a `mull-ignore` comment with its reason, or has
 a test. The backends keep survivors of these kinds, where no test could tell
 the two apart or a stand-in would only repeat the code: a descriptor compared
 with 0 as `<` or `<=` (0 is never one of ours), whether a `close` or a socket
-option call is made, initial values the system overwrites, and one slot more
-in a loop over slots that are all free.
+option call is made, initial values the system overwrites, one slot more in a
+loop over slots that are all free, a time limit off by a tick or only handed
+to the driver, a `free` or `freeifaddrs` (a leak is the sanitizers' to find),
+and calls the POSIX test replaces with a stand-in, which the mutation tool
+cannot see into.
 
 ### What a poll costs on a Mac SE
 
