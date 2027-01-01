@@ -46,9 +46,12 @@ flags: ask for `-O2` there, or a 68000 takes nearly twice as long.
 
 ## Running it on a classic Mac
 
-- **Your own 68000 code** needs `-fno-fold-mem-offsets` too: GCC 16.1 loses the
-  offsets of some stores when `-O2` folds them, and PeerTalk's own option does
-  not reach your files.
+- **Your own 68000 code** must not be built with `-ffold-mem-offsets`, which
+  `-O2` turns on from GCC 14: GCC 16.1 loses the offsets of some stores with it.
+  Linking the `peertalk` target gives your program's files
+  `-fno-fold-mem-offsets`, where the compiler takes it. A library of yours that
+  does not link it needs the option itself. (1.14.1 does not hand it on: give
+  it to your program too.)
 - **Memory.** Give your application a `SIZE` resource of its own. Retro68's
   default of 1 MB is too small once PeerTalk and the network drivers are in;
   the examples ask for 2.5 MB, and 1.5 MB at least

@@ -133,7 +133,8 @@ FetchContent_Declare(peertalk
 set(PEERTALK_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(peertalk)
 target_link_libraries(myapp PRIVATE peertalk clog)
-if(CMAKE_SYSTEM_NAME STREQUAL "Retro68")   # see docs/building.md
+# v1.14.1 needs this, later sources hand it on: see docs/building.md
+if(CMAKE_SYSTEM_NAME STREQUAL "Retro68")
     target_compile_options(myapp PRIVATE -fno-fold-mem-offsets)
 endif()
 ```
