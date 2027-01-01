@@ -2917,6 +2917,17 @@ static void test_discovery_leave_connected(void)
     CHECK(strcmp(g_order, "X") == 0, "disconnect reported before peer_lost");
     CHECK(p->in_use == 0 && g_ctx->peer_count == 0, "slot freed");
 
+    /* A leave comes twice, straight and by broadcast: the second, late, is
+       of nobody.  The one who quit is then heard again and kept. */
+    reset_recorders();
+    heard(pkt, len, 0x0A000009UL);
+    CHECK(g_disconnected == 0 && g_lost == 0, "the second leave says nothing");
+    len = build_discovery(pkt, PT_WIRE_VERSION,
+                          PT_DISCOVERY_FLAG_ANNOUNCE, "Bob");
+    heard(pkt, len, 0x0A000009UL);
+    CHECK(g_discovered == 1 && g_ctx->peer_count == 1, "and he is found anew");
+    len = build_discovery(pkt, PT_WIRE_VERSION, PT_DISCOVERY_FLAG_LEAVE, "Bob");
+
     /* Mid-dial: state DISCOVERED, connect_start set. */
     reset_all_peers();
     p = &g_ctx->peers[0];
