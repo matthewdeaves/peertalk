@@ -86,6 +86,7 @@ extern int fake_at_interrupt;
 extern int fake_interrupt_calls;
 
 extern unsigned long fake_local_ip; /* OT interface address, 0 = none yet */
+extern unsigned long fake_netmask;  /* ... and its mask */
 extern unsigned long fake_other_ip; /* a second OT interface, 0 = none */
 
 void   fake_udp(int port, const void *data, size_t len, unsigned long ip);
@@ -101,6 +102,7 @@ size_t fake_udp_last(unsigned char *out, size_t cap); /* last datagram sent */
 int    fake_listening(void);                 /* passive opens pending */
 int    fake_udp_releases(void);
 void   fake_stale_data_flag(int c);          /* ASR says data, none there */
+void   fake_late_terminate(int c);           /* ... or the link ended, late */
 void   fake_at_asr_window(void (*fn)(void)); /* run once inside the poll */
 void   fake_fail_listen(void);
 int    fake_tcp_aborts(void);                /* TCPAbort calls so far */

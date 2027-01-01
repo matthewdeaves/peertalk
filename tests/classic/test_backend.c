@@ -2880,6 +2880,22 @@ static void t_read_into_part_full(void)
     PT_Shutdown(ctx);
 }
 
+#ifdef PT_PLATFORM_OT
+/* The broadcast address of our own subnet is no machine's.  The host may be
+   little-endian, so the mask is the one of a /24 as it lies in memory. */
+static void t_own_broadcast_is_nobody(void)
+{
+    fake_netmask = 0x00FFFFFFUL;
+    start();
+    disc_pkt(fake_local_ip | 0xFF000000UL);
+    poll_n(2);
+    CHECK(PT_GetPeerCount(ctx) == 0, "not taken for a peer");
+    disc_pkt(0xFF000102UL);
+    poll_n(2);
+    CHECK(PT_GetPeerCount(ctx) == 1, "the next subnet's .255 is one");
+    fake_netmask = 0xFFFFFF00UL;
+}
+#endif
 #ifdef PT_PLATFORM_MACTCP
 /* A UDPWrite that hangs is waited on for three seconds at quit. */
 static void t_quit_waits_a_while(void)
@@ -3018,15 +3034,63 @@ static void t_stream_closes_twice(void)
 /* Our FIN unanswered, the stream waits though the peer has closed. */
 static void t_close_waits_for_ack(void)
 {
-    int c;
+    int c, aborts;
     start();
     c = accept_one(PEER_IP);
     fake_lose_fin(c);
+    aborts = fake_tcp_aborts();
     PT_Disconnect(ctx, g_peer);
     fake_close(c, 1);
     poll_n(3);
     CHECK(fake_closed_orderly(c) && !fake_aborted(c), "not reset");
+    CHECK(fake_tcp_aborts() == aborts, "nor before it is acknowledged");
 }
+
+#ifndef PT_PLATFORM_OT
+/* An ASR that ran late, after its link was gone, leaves the next link on
+   that stream alone. */
+static void t_late_asr_before_dial(void)
+{
+    int c;
+    start();
+    disc_pkt(PEER_IP);
+    poll_n(1);
+    c = accept_one(PEER_IP);
+    PT_Disconnect(ctx, g_peer);
+    fake_close(c, 1);
+    poll_n(5);
+    fake_late_terminate(c);
+    CHECK(PT_Connect(ctx, g_peer) == PT_OK && fake_dialed(PEER_IP) == c,
+          "dialled on the same stream");
+    fake_dial_result(c, 1);
+    poll_n(3);
+    CHECK(g_conn == 2 && g_disc == 1, "and the new link is up and stays");
+}
+
+/* Nothing more goes out on a UDP stream that waits to be released. */
+static void t_udp_restart_no_write(void)
+{
+    int writes;
+    start();
+    accept_one(PEER_IP);
+    poll_n(2);
+    fake_udp_stall(1);
+    PT_Send(ctx, g_peer, MSG_F, "x", 1);
+    PT_Disconnect(ctx, g_peer);
+    poll_n(3);
+    PT_StopAnnouncing(ctx);
+    writes = fake_udp_writes(1);
+    PT_StartDiscovery(ctx);
+    fake_ticks += 3 * 60;
+    poll_n(2);
+    fake_udp_stall(0);
+    poll_n(3);
+    CHECK(fake_udp_writes(1) == writes, "nothing went while it waited");
+    fake_ticks += 3 * 60;
+    poll_n(2);
+    CHECK(fake_udp_writes(1) > writes, "then announced again");
+}
+#endif
 
 /* A stream that a restart cannot reopen is tried again after a second. */
 static void t_stream_heals(void)
@@ -3821,6 +3885,12 @@ static const Test tests[] = {
     {"send_fails_later", t_send_fails_later},
     {"udp_payload", t_udp_payload},
     {"udp_lengths", t_udp_lengths},
+#ifndef PT_PLATFORM_OT
+    {"late_asr_before_dial", t_late_asr_before_dial},
+    {"udp_restart_no_write", t_udp_restart_no_write},
+#else
+    {"own_broadcast_is_nobody", t_own_broadcast_is_nobody},
+#endif
     {"restart_announces", t_restart_announces},
     {"send_after_their_close", t_send_after_their_close},
 #ifdef PT_PLATFORM_OT

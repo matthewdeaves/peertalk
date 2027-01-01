@@ -245,7 +245,7 @@ OSStatus OTInetGetInterfaceInfo(InetInterfaceInfo *info, long index)
     if (fake_fail_init == 2) return -1;
     if (index > 0 && fake_other_ip == 0) return -1;
     info->fAddress = index > 0 ? fake_other_ip : fake_local_ip;
-    info->fNetmask = 0xFFFFFF00UL;
+    info->fNetmask = fake_netmask;
     info->fBroadcastAddr = 0x0A0000FFUL;
     return kOTNoError;
 }

@@ -25,6 +25,7 @@ int           fake_fail_init = 0;
 int           fake_fail_upp = 0;
 int           fake_bad_request = 0;
 unsigned long fake_local_ip = 0x0A000002UL;
+unsigned long fake_netmask = 0xFFFFFF00UL;
 unsigned long fake_other_ip = 0;
 
 int fake_at_interrupt;

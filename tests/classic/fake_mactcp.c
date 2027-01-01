@@ -720,6 +720,7 @@ void fake_feed(int c, const void *data, size_t len)
 }
 
 void fake_stale_data_flag(int c) { notify(&s_tcp[c], TCPDataArrival); }
+void fake_late_terminate(int c) { notify(&s_tcp[c], TCPTerminate); }
 
 void fake_close(int c, int orderly)
 {
