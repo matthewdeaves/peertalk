@@ -875,7 +875,7 @@ static int posix_next_event(PT_Context_Internal *ctx, PT_Event *out)
             int err = 0;
             socklen_t errlen = sizeof(err);
             getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &errlen);
-            ctx->peers[i].dial_why = dial_why(err);
+            if (err != 0) PT_DIAL_FAILED(&ctx->peers[i], dial_why(err));
 
             g_posix.ev_cursor = i + 1;
             out->type = PT_EVT_CONNECTED;

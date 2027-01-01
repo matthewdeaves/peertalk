@@ -848,6 +848,25 @@ static void t_dial_reason(void)
     dial_says(-1, "Connection failed");
 }
 
+/* A dial is answered "full" and then reset: the app is told it is full. */
+static void t_full_then_reset(void)
+{
+    static const unsigned char full[] = {'P','T','L','K',2,
+                                         PT_DISCOVERY_FLAG_FULL,'h','i',0};
+    PT_Peer *p;
+    start();
+    g_errs = 0;
+    disc_pkt(OTHER_IP);
+    poll_n(2);
+    p = PT_GetPeer(ctx, 0);
+    CHECK(p && PT_Connect(ctx, p) == PT_OK, "dialling");
+    fake_udp(7353, full, sizeof(full), OTHER_IP);
+    fake_dial_result(fake_dialed(OTHER_IP), 0);
+    poll_n(3);
+    CHECK(g_errs == 1 && g_err_code == PT_ERR_NO_ROOM, "it says full");
+    PT_Shutdown(ctx);
+}
+
 #ifdef PT_PLATFORM_OT
 /* Item 3 (OT): an ICMP error must not stop the UDP port. */
 static void t_udp_error(void)
@@ -3458,6 +3477,7 @@ static const Test tests[] = {
     {"disconnect_then_rediscover", t_disconnect_then_rediscover},
     {"no_orderly_release", t_no_orderly_release},
     {"refused_dial", t_refused_dial},
+    {"full_then_reset", t_full_then_reset},
     {"discovery_restart", t_discovery_restart},
     {"double_connect", t_double_connect},
     {"timeout", t_timeout},

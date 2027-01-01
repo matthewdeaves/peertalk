@@ -1383,6 +1383,15 @@ static void test_dial_events(void)
     CHECK(event(&e) == 1 && !e.ok && p->dial_why == PT_WHY_REFUSED,
           "or was refused");
     event(&e);
+    /* his "I am full" is read in the same round, before the dial's end */
+    p->dial_why = PT_WHY_FULL;
+    CHECK(event(&e) == 1 && e.ok && p->dial_why == PT_WHY_FULL,
+          "full, and the dial got through: still full");
+    event(&e);
+    t_fail(S_SOCKERR, ECONNRESET, 1);
+    CHECK(event(&e) == 1 && !e.ok && p->dial_why == PT_WHY_FULL,
+          "full, and reset: still full");
+    event(&e);
     peer_out(p);
 
     tcp_pair(sv);                       /* two get through at once */

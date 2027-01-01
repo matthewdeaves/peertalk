@@ -1197,7 +1197,7 @@ static void dial_refused(OTEndpointSlot *slot)
     memset(&discon, 0, sizeof(discon));
     OTRcvDisconnect(slot->ep, &discon);
     CLOG_DEBUG("Dial failed, reason %ld", (long)discon.reason);
-    slot->link.owner->dial_why = dial_why((long)discon.reason);
+    PT_DIAL_FAILED(slot->link.owner, dial_why((long)discon.reason));
 }
 
 /* What an endpoint with a dial under way has to report. */

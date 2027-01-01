@@ -127,6 +127,13 @@ struct PT_Peer_Internal;
 #define PT_WHY_UNREACHABLE 2
 #define PT_WHY_TIMEOUT     3
 #define PT_WHY_FULL        4    /* it said it has no link for us */
+/* A backend says why a dial failed.  "Full", once heard, stands: the far end
+   closes behind it, and that close says nothing more. */
+#define PT_DIAL_FAILED(peer, why) do {                              \
+        if ((peer)->dial_why != PT_WHY_FULL) {                      \
+            (peer)->dial_why = (unsigned char)(why);                \
+        }                                                           \
+    } while (0)
 
 /* Seconds auto-mesh waits, at most, after links that ended before the far
    end said anything.  It starts at 2 and doubles. */

@@ -1363,7 +1363,7 @@ static void open_event(int i, PT_Event *out)
     } else {
         /* pt_complete_connect(ok=0) calls tcp_disconnect, which aborts
            this stream: single abort, owned by core. */
-        peer->dial_why = dial_why(ts->open_pb.ioResult);
+        PT_DIAL_FAILED(peer, dial_why(ts->open_pb.ioResult));
     }
 }
 
