@@ -1,68 +1,93 @@
 #!/usr/bin/env bash
 #
-# Build the files of a release from its tag: the POSIX library, the SDK source
-# and the release notes.  Nothing is published.
+# Make every file of a release from its tag, in containers with no network:
+# the Linux library and the SDK source, the classic Mac libraries, the release
+# notes and the checksums.  Nothing is published, and nothing else builds what
+# is released.
 #
 # Usage:  tools/release.sh TAG [OUTDIR]       (OUTDIR: release-TAG)
-# Env:    CLOG_DIR  a clog checkout, instead of fetching it
+# Env:    LINUX_IMAGE    a Docker image with git, CMake, make and gcc
+#         RETRO68_IMAGE  a Docker image with Retro68 and Apple's Universal
+#                        Interfaces, in /Retro68-build/toolchain
+#         CLOG_DIR       a clog git checkout that has the tag PeerTalk pins
 #
-# Needs Linux, git, CMake, make and a C compiler.  The library is for the
-# machine that builds it.  Afterwards:
-#   gh release create TAG OUTDIR/*.tar.gz --notes-file OUTDIR/notes.md
+# Needs git and Docker.  Upload the files yourself:
+#   gh release create TAG OUTDIR/*.tar.gz OUTDIR/SHA256SUMS \
+#       --notes-file OUTDIR/notes.md
 set -euo pipefail
 
 tag=${1:?usage: tools/release.sh TAG [OUTDIR]}
+: "${LINUX_IMAGE:?}" "${RETRO68_IMAGE:?}" "${CLOG_DIR:?}"
 repo=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "${2:-release-$tag}"
 out=$(cd "${2:-release-$tag}" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# only what the tag holds, whatever the checkout has in it now
-mkdir "$work/src" "$work/pkg" "$work/pkg/include" "$work/pkg/lib" "$work/sdk"
-git -C "$repo" archive "refs/tags/$tag" | tar x -C "$work/src"
+# clean clones: only what the tags hold
+git clone -q --depth 1 --branch "$tag" "file://$repo" "$work/src"
+pin=$(sed -n 's/^ *GIT_TAG *\(v[0-9.]*\)$/\1/p' "$work/src/CMakeLists.txt")
+git clone -q --depth 1 --branch "$pin" \
+    "file://$(cd "$CLOG_DIR" && pwd)" "$work/clog"
 
-build() { # source, build directory
-    cmake -S "$1" -B "$2" ${CLOG_DIR:+"-DCLOG_DIR=$CLOG_DIR"}
-    cmake --build "$2" -j2
+inside() { # image; the commands come on stdin
+    docker run --rm -i --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
+        -v "$work/src:/src:ro" -v "$work/clog:/clog:ro" -v "$out:/out" \
+        --entrypoint bash "$1" -euo pipefail -s
 }
 
-build "$work/src" "$work/build"
-ctest --test-dir "$work/build" --output-on-failure
-
-cd "$work/src"
+inside "$LINUX_IMAGE" <<'LINUX'
+cd /src
+cmake -S /src -B /tmp/build -DCLOG_DIR=/clog
+cmake --build /tmp/build -j2
+ctest --test-dir /tmp/build --output-on-failure
+# the library the tests were linked with, not a second build
 arch=$(uname -m)
-cp include/peertalk.h "$work/pkg/include/"
-cp "$work/build/libpeertalk.a" "$work/pkg/lib/"
-find "$work/build" -name libclog.a -exec cp {} "$work/pkg/lib/" \;
-cp -r README.md LICENSE docs examples ARCHITECTURE.md "$work/pkg/"
-tar czf "$out/libpeertalk-posix-linux-$arch.tar.gz" -C "$work/pkg" \
+mkdir -p /tmp/pkg/include /tmp/pkg/lib
+cp include/peertalk.h /tmp/pkg/include/
+cp /tmp/build/libpeertalk.a /tmp/build/clog/libclog.a /tmp/pkg/lib/
+cp -r README.md LICENSE docs examples ARCHITECTURE.md /tmp/pkg/
+tar czf "/out/libpeertalk-posix-linux-$arch.tar.gz" -C /tmp/pkg \
     include lib README.md LICENSE docs examples ARCHITECTURE.md
 
-tar czf "$out/peertalk-sdk-source.tar.gz" include/peertalk.h \
+tar czf /out/peertalk-sdk-source.tar.gz include/peertalk.h \
     include/peertalk_server.h src/core/ src/platform/ CMakeLists.txt \
     README.md docs/ examples/ ARCHITECTURE.md LICENSE
-
 # the source package must build on its own
-tar xzf "$out/peertalk-sdk-source.tar.gz" -C "$work/sdk"
-build "$work/sdk" "$work/sdk-build"
-cmake --build "$work/sdk-build" --target peertalk_server
+mkdir /tmp/sdk && tar xzf /out/peertalk-sdk-source.tar.gz -C /tmp/sdk
+cmake -S /tmp/sdk -B /tmp/sdk-build -DCLOG_DIR=/clog
+cmake --build /tmp/sdk-build -j2
+cmake --build /tmp/sdk-build --target peertalk_server
+LINUX
+
+# Libraries only: no program for a 68000 is released.
+inside "$RETRO68_IMAGE" <<'CLASSIC'
+CLOG_DIR=/clog RETRO68_TOOLCHAIN=/Retro68-build/toolchain \
+    /src/tools/build-classic.sh /tmp/classic
+mkdir -p /tmp/pkg/include
+cp /src/include/peertalk.h /tmp/pkg/include/
+cp /src/LICENSE /tmp/pkg/
+for name in 68k-mactcp 68k-ot ppc-mactcp ppc-ot carbon; do
+    mkdir "/tmp/pkg/$name"
+    cp "/tmp/classic/$name/libpeertalk.a" "/tmp/classic/$name/clog/libclog.a" \
+        "/tmp/pkg/$name/"
+done
+tar czf /out/libpeertalk-classic-mac.tar.gz -C /tmp/pkg .
+CLASSIC
 
 previous=$(git -C "$repo" describe --tags --abbrev=0 "$tag^" 2>/dev/null || true)
 {
-    sed -n '/^## Upgrading to /,$p' docs/details.md
+    sed -n '/^## Upgrading to /,$p' "$work/src/docs/details.md"
     cat <<NOTES
 
 ## What's in this release
 
-**Pre-built POSIX library** (\`libpeertalk-posix-linux-$arch.tar.gz\`):
-- \`lib/libpeertalk.a\`: static library for Linux $arch
-- \`lib/libclog.a\`: the logging library it links against
-- \`include/peertalk.h\`: public header
-
-**SDK source** (\`peertalk-sdk-source.tar.gz\`):
-- Everything needed for \`add_subdirectory()\` or FetchContent in CMake
-- Build for any platform: POSIX, 68k MacTCP, PPC MacTCP, PPC OT
+- \`libpeertalk-posix-linux-*.tar.gz\`: the static libraries for Linux
+  (PeerTalk and clog, which it logs through) and the header
+- \`libpeertalk-classic-mac.tar.gz\`: the same for classic Macs: 68k and
+  PowerPC, MacTCP and Open Transport, and Carbon
+- \`peertalk-sdk-source.tar.gz\`: everything needed for \`add_subdirectory()\`
+  or FetchContent in CMake
 
 ## Changes since last release
 
@@ -73,5 +98,13 @@ NOTES
         git -C "$repo" log --oneline -n 20 "$tag^"
     fi
 } > "$out/notes.md"
+
+{
+    echo "# PeerTalk $tag, commit $(git -C "$work/src" rev-parse HEAD), clog $pin"
+    for image in "$LINUX_IMAGE" "$RETRO68_IMAGE"; do
+        echo "# built in $(docker image inspect --format '{{.Id}}' "$image")"
+    done
+    cd "$out" && sha256sum ./*.tar.gz
+} > "$out/SHA256SUMS"
 
 echo "release files for $tag in $out"
