@@ -114,25 +114,14 @@ void pt_discovery_broadcast(PT_Context_Internal *ctx)
 }
 
 /* One announcement with a flag other than the usual: we leave, or we have no
-   link free.  To 1.x "full" is one more announcement.  A leave also goes
-   straight to each connected machine: a network card may drop the broadcast,
-   and the links' reset alone reads as a broken link. */
+   link free.  To 1.x "full" is one more announcement. */
 void pt_discovery_broadcast_flag(PT_Context_Internal *ctx, int flag)
 {
-    int i;
-
     /* Mutate the cached packet briefly; restore after send. */
     ctx->discovery_pkt[5] = (unsigned char)flag;
     ctx->platform_ops->udp_broadcast(ctx, PT_DISCOVERY_PORT,
                                      ctx->discovery_pkt,
                                      ctx->discovery_pkt_len);
-    for (i = 0; flag == PT_DISCOVERY_FLAG_LEAVE && i < ctx->peer_top; i++) {
-        if (ctx->peers[i].state == PT_PEER_CONNECTED) {
-            ctx->platform_ops->udp_send(ctx, &ctx->peers[i],
-                                        PT_DISCOVERY_PORT, ctx->discovery_pkt,
-                                        ctx->discovery_pkt_len);
-        }
-    }
     ctx->discovery_pkt[5] = PT_DISCOVERY_FLAG_ANNOUNCE;
 }
 
