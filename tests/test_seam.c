@@ -1570,6 +1570,74 @@ static void test_frame_batch(void)
           "the unfinished one is kept, at the front");
 }
 
+/* Rule: messages of any lengths, however the reads cut them, arrive in
+   order, whole and on a 4-byte boundary.  From fixed seeds. */
+static unsigned rnd(unsigned long *state, unsigned below);
+static int g_cuts_ok;
+
+static void on_msg_cuts(PT_Peer *peer, unsigned char type,
+                        const void *data, size_t len, void *ud)
+{
+    const unsigned char *d = (const unsigned char *)data;
+    size_t i;
+
+    (void)peer; (void)type; (void)ud;
+    g_messages++;
+    if (((size_t)data & 3) != 0) g_cuts_ok = 0;
+    for (i = 0; i < len; i++) {
+        if (d[i] != (unsigned char)(g_messages + i)) g_cuts_ok = 0;
+    }
+}
+
+static size_t cut_stream(unsigned char *s, unsigned long *r, int frames)
+{
+    size_t n = 0, i, len;
+    int f;
+
+    for (f = 1; f <= frames; f++) {
+        len = rnd(r, 30);
+        s[n] = 0;
+        s[n + 1] = (unsigned char)len;
+        s[n + 2] = MSG_TYPE;
+        s[n + 3] = 0;
+        for (i = 0; i < len; i++) s[n + 4 + i] = (unsigned char)((size_t)f + i);
+        n += 4 + len;
+    }
+    return n;
+}
+
+static void test_frames_in_any_reads(void)
+{
+    static unsigned char stream[34 * 20];
+    unsigned long seed;
+
+    printf("[frames_in_any_reads]\n");
+    PT_OnMessage((PT_Context *)g_ctx, MSG_TYPE, on_msg_cuts, NULL);
+    for (seed = 1; seed <= 200; seed++) {
+        unsigned long r = seed;
+        PT_Peer_Internal *p = fresh_peer(PT_PEER_CONNECTED);
+        int frames = 2 + (int)rnd(&r, 18);
+        size_t total = cut_stream(stream, &r, frames), at = 0, some;
+
+        g_messages = 0;
+        g_cuts_ok = 1;
+        while (at < total) {
+            some = 1 + rnd(&r, 90);
+            if (some > total - at) some = total - at;
+            stage_bytes(p, stream + at, some);
+            at += some;
+            pt_messaging_process_tcp_data(g_ctx, p);
+        }
+        if (!g_cuts_ok || g_messages != frames || p->tcp_recv_len != 0) {
+            printf("  seed %lu: %d messages of %d, %lu left\n", seed,
+                   g_messages, frames, (unsigned long)p->tcp_recv_len);
+            break;
+        }
+    }
+    CHECK(seed > 200, "in order, whole and aligned, however they are cut");
+    PT_OnMessage((PT_Context *)g_ctx, MSG_TYPE, on_msg, NULL);
+}
+
 /* A frame in two pieces is two sends, and MacTCP takes the second only when
    the first is done: a queue with nothing in it starts again at its front. */
 static void test_empty_queue_starts_at_front(void)
@@ -8088,6 +8156,7 @@ static void (*const g_tests[])(void) = {
     test_frame_partial_then_rest,
     test_frame_two_back_to_back,
     test_frame_batch,
+    test_frames_in_any_reads,
     test_empty_queue_starts_at_front,
     test_poll_sends_what_is_queued,
     test_frame_keepalive_consumed,

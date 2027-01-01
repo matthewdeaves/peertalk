@@ -482,6 +482,20 @@ static void consume_frames(PT_Peer_Internal *peer, size_t at)
     memmove(peer->tcp_recv_buf, peer->tcp_recv_buf + at, peer->tcp_recv_len);
 }
 
+/* The frame at `at` on the 4-byte boundary below it, if it is all there;
+   else where it is. */
+static const unsigned char *move_down(PT_Peer_Internal *peer, size_t at,
+                                      size_t have, size_t payload_len)
+{
+    unsigned char *frame = peer->tcp_recv_buf + at;
+    size_t size = payload_len + ((frame[3] & PT_CHUNK_FLAG)
+                                 ? PT_TCP_CHUNK_HEADER : PT_TCP_HEADER_SIZE);
+
+    if (size > have) return frame;
+    memmove(frame - (at & 3), frame, size);
+    return frame - (at & 3);
+}
+
 static void refuse_oversize(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
 {
     CLOG_WARN("Oversize frame from %s", pt_who(peer));
@@ -558,14 +572,6 @@ void pt_messaging_process_tcp_data(PT_Context_Internal *ctx,
         const unsigned char *frame;
         size_t have;
 
-        /* A game may lay a struct over what it is given, which a 68000
-           reads only from an even address: a frame that would start off a
-           4-byte boundary is moved to the front first. */
-        /* mull-ignore-next: cxx_and_to_or, moving one needlessly is only slower */
-        if (at & 3) {
-            consume_frames(peer, at);
-            at = 0;
-        }
         have = peer->tcp_recv_len - at;
         if (have < PT_TCP_HEADER_SIZE) break;
         frame = peer->tcp_recv_buf + at;
@@ -573,6 +579,14 @@ void pt_messaging_process_tcp_data(PT_Context_Internal *ctx,
         payload_len = (size_t)(unsigned short)(
             ((unsigned short)frame[0] << 8) |
             (unsigned short)frame[1]);
+
+        /* A game may lay a struct over what it is given, which a 68000
+           reads only from an even address: a whole frame that starts off a
+           4-byte boundary is moved down onto one, over bytes already used.
+           Only that frame: moving all that follows cost a second for a
+           read of small odd messages. */
+        /* mull-ignore-next: cxx_and_to_or, moving one needlessly is only slower */
+        if (at & 3) frame = move_down(peer, at, have, payload_len);
 
         if (!peer->linked && have >= PT_TCP_HEADER_SIZE + payload_len &&
             !first_frame(ctx, peer, frame, payload_len)) return;

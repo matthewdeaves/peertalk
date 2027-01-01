@@ -310,11 +310,11 @@ static void the_worst_poll(void)
 static void a_frame_arrives(void) { g_reading = &g_in->peers[0]; }
 
 /* g_frame becomes `n` reliable messages of 8 bytes, end to end */
-static void batch(int n)
+static void batch(int n, int size)
 {
     int i;
 
-    PT_Send(g_ctx, PT_GetPeer(g_ctx, 0), 2, g_message, 8);
+    PT_Send(g_ctx, PT_GetPeer(g_ctx, 0), 2, g_message, size);
     for (i = 1; i < n; i++) {
         memcpy(g_frame + (size_t)i * g_frame_len, g_frame, g_frame_len);
     }
@@ -440,9 +440,12 @@ void Sim_Main(int which, int steps)
     say("bytes heard: ", g_heard);
     say("datagram bytes for 32: ", (long)g_datagram_len);
     say("stream bytes for 32: ", (long)g_frame_len);
-    batch(BATCH);
+    batch(BATCH, 8);
     row("`PT_Poll` with twenty reliable messages of 8 bytes in one read",
         cost(a_frame_arrives, poll_once), 16640);
+    batch(100, 1);
+    row("`PT_Poll` with a hundred reliable messages of 1 byte in one read",
+        cost(a_frame_arrives, poll_once), 110000);
     held("bytes of a peer's records: ", (long)sizeof(PT_Peer_Internal), 190);
     say("bytes of the context: ", (long)sizeof(PT_Context_Internal));
     held("bytes of the peers' block, eight links: ",
