@@ -171,17 +171,17 @@ failed Open Transport accept have only been tested against the fake transport.
 The Carbon build has never run on a real Mac; its example has run on emulated
 Mac OS 9.2.2.
 
-2.0.0 has run its own tests on the same three Macs, but no whole game yet:
+2.0.0 has run its own tests on the same three Macs, linked with the libraries of
+the release package, but no whole game yet:
 
-- `test_mesh` passed on all three at once. While all were connecting, the 6400
-  met one refused connection and had that link half a second later.
+- `test_mesh` passed on all three at once, without an error.
 - The SE heard 30 of 30 quits of the 6400 and 30 of 30 of the 6200 as "left".
-- A program disconnected, shut down and quit; another was started 7 to 9 seconds
-  later and had its port, 3 of 3 times on the 6400 and once on the 6200. With
-  1.14.1 that failed on the 6400.
+- A program disconnected, shut down and quit; another was started 6 to 12 seconds
+  later and had its port, 3 of 3 times on the 6400 and on the 6200. With 1.14.1
+  that failed on the 6400.
 - One program shut PeerTalk down and started it again. That worked on the 6400
   3 of 3 times at once and 3 of 3 after a second, and on the 6200 3 of 3 after
-  a second. Each time it waited for a link, the link came back.
+  a second.
 
 ### Mac OS X on real Macs
 
