@@ -1,10 +1,14 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+    types: [labeled]        # with the label run-ci: once, before it is merged
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event.label.name }}
+  cancel-in-progress: true
 
 # The compiler image is private: the run's own token reads it.
 permissions:
@@ -13,6 +17,7 @@ permissions:
 
 jobs:
   build-posix:
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
     strategy:
       matrix:
         os: [ubuntu-24.04, macos-15]
@@ -33,6 +38,7 @@ jobs:
         run: ctest --test-dir build --output-on-failure
 
   sanitize:
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -46,6 +52,7 @@ jobs:
           ./build/test_fuzz -n 40000
 
   static-analysis:
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -71,6 +78,7 @@ jobs:
   # Cross-compilation using Retro68 container (has Apple's Universal Interfaces).
   # Fat Mac OS X has no job: it needs a vintage Mac (tools/build-macosx-fat.md).
   build-68k-mactcp:
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/matthewdeaves/retro68@sha256:cb5e53206f742cc49f4c7e6d5e12ef31928c309321479e7b6c5e5e0524e6ad3b
@@ -96,6 +104,7 @@ jobs:
           cmake --build build-sebench
 
   build-ppc-mactcp:
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/matthewdeaves/retro68@sha256:cb5e53206f742cc49f4c7e6d5e12ef31928c309321479e7b6c5e5e0524e6ad3b
@@ -113,6 +122,7 @@ jobs:
           cmake --build build-ppc
 
   build-ppc-ot:
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/matthewdeaves/retro68@sha256:cb5e53206f742cc49f4c7e6d5e12ef31928c309321479e7b6c5e5e0524e6ad3b
@@ -131,6 +141,7 @@ jobs:
 
   # Each of the five also builds the test apps and the classic example.
   build-68k-ot:
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/matthewdeaves/retro68@sha256:cb5e53206f742cc49f4c7e6d5e12ef31928c309321479e7b6c5e5e0524e6ad3b
@@ -148,6 +159,7 @@ jobs:
           cmake --build build-68k-ot
 
   build-carbon:
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/matthewdeaves/retro68@sha256:cb5e53206f742cc49f4c7e6d5e12ef31928c309321479e7b6c5e5e0524e6ad3b
