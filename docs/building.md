@@ -82,7 +82,14 @@ project it takes the build type and the flags you have set before you add it, an
   the examples ask for 2.5 MB, and 1.5 MB at least
   ([`examples/classic/size.r`](../examples/classic/size.r), or
   [`size-carbon.r`](../examples/classic/size-carbon.r) for Carbon, passed to
-  `add_application` with the sources).
+  `add_application` with the sources). `PT_Init`
+  calls `MaxApplZone` itself, so that the memory you asked for is there; call
+  it yourself first only if you take much before `PT_Init`.
+- **The build file.** [`examples/hello/CMakeLists.txt`](../examples/hello/CMakeLists.txt)
+  is complete and small. It shows the three things that catch people out:
+  `project(name C CXX)`, because a `CONSOLE` program (one whose `printf` opens a
+  window) links C++; `target_link_libraries` without `PRIVATE`, the form
+  `add_application` has then used already; and the `SIZE` resource.
 - **Getting it there.** `add_application(name ...)` makes `name.bin`
   (MacBinary) and `name.dsk` (a disk image). A Mac application has a resource
   fork, which an ordinary file copy loses, so move the `.bin`, which holds

@@ -118,8 +118,10 @@ int main(void)
 `PT_Poll` never waits, so a loop with nothing else to do needs a pause, or it
 takes a whole processor. On a classic Mac `WaitNextEvent` is the pause.
 
-Two complete programs: [`examples/classic/`](examples/classic) is a classic Mac
-application with its event loop, and [`examples/chat.c`](examples/chat.c) is a
+Three complete programs. [`examples/hello/`](examples/hello) is two machines
+saying hello, with a whole `CMakeLists.txt` to copy, for a classic Mac or any
+other. [`examples/classic/`](examples/classic) is a classic Mac application with
+its event loop, and [`examples/chat.c`](examples/chat.c) is a
 small chat for Mac OS X and Linux:
 
 ```sh

@@ -28,5 +28,8 @@ one 68k-ot "$repo" $m68k OT
 one ppc-mactcp "$repo" $ppc MACTCP
 one ppc-ot "$repo" $ppc OT
 one carbon "$repo" powerpc-apple-macos/cmake/retrocarbon OT
+# the example a newcomer starts from, with its own build file
+one 68k-hello "$repo/examples/hello" $m68k MACTCP
+one ppc-hello "$repo/examples/hello" $ppc OT
 # running it takes a Mac SE ROM (sebench/run.sh)
 one sebench "$repo/tools/sebench" $m68k MACTCP
