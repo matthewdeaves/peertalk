@@ -1798,6 +1798,20 @@ static void t_init_status(void)
     fake_port_taken();
     CHECK(init_status() == PT_ERR_PORT_TAKEN, "a port another has");
     CHECK(fake_open_handles() == 0 && fake_allocated == 0, "nothing left");
+#ifdef PT_PLATFORM_OT
+    fake_port_held(1);
+    CHECK(init_status() == PT_ERR_PORT_TAKEN, "7354 held: -3154 means it too");
+    fake_port_held(0);
+    fake_bind_elsewhere(1);
+    CHECK(init_status() == PT_ERR_PORT_TAKEN, "bound, but not on 7354");
+    fake_bind_elsewhere(0);
+    CHECK(fake_open_handles() == 0 && fake_allocated == 0, "nothing left");
+    fake_refuse_option(1);
+    CHECK(init_status() == PT_OK, "no reuse granted: a free port still binds");
+    fake_refuse_option(0);
+    fake_port_lingers();
+    CHECK(init_status() == PT_OK, "a start right after quitting");
+#endif
     fake_fail_create = 1;
     CHECK(init_status() == PT_ERR_INIT, "anything else: see the log");
     fake_fail_create = 0;

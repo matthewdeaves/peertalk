@@ -445,6 +445,54 @@ static void finish_accept(PT_Context_Internal *ctx, OTEndpointSlot *slot)
     }
 }
 
+/* Lets a listener bind while the last program's links still linger on its
+   port: without it, a program started soon after one that closed a link is
+   refused for a minute or so.  Another program that is listening still keeps
+   the port. */
+static void reuse_address(EndpointRef ep)
+{
+    unsigned long buf[(kOTFourByteOptionSize + 3) / 4];
+    TOption *opt = (TOption *)buf;
+    TOptMgmt call;
+    OSStatus err;
+
+    opt->len = kOTFourByteOptionSize;
+    opt->level = INET_IP;
+    opt->name = IP_REUSEADDR;
+    opt->status = 0;
+    opt->value[0] = T_YES;
+    call.opt.buf = (unsigned char *)buf;
+    call.opt.len = opt->len;
+    call.opt.maxlen = sizeof(buf);
+    call.flags = T_NEGOTIATE;
+
+    err = OTOptionManagement(ep, &call, &call);
+    if (err != kOTNoError || opt->status != T_SUCCESS) {
+        CLOG_WARN("Address reuse refused: %d, status %ld", (int)err,
+                  (long)opt->status);
+    }
+}
+
+/* OTBind, and for a listener a check that it got the port asked for: OT may
+   give a busy one's caller another, which nobody would dial. */
+static OSStatus bind_port(EndpointRef ep, InetPort port, OTQLen qlen)
+{
+    InetAddress addr, got;
+    TBind req, ret;
+    OSStatus err;
+
+    OTInitInetAddress(&addr, port, 0);
+    net_buf(&req.addr, &addr, sizeof(addr));
+    req.qlen = qlen;
+    if (!qlen) return OTBind(ep, &req, NULL);
+
+    reuse_address(ep);
+    net_buf(&ret.addr, &got, sizeof(got));
+    err = OTBind(ep, &req, &ret);
+    if (err == kOTNoError && got.fPort != port) err = kOTAddressBusyErr;
+    return err;
+}
+
 /* An endpoint given its notifier and bound while still synchronous (OTBind
    must complete before use; port 0 is any), then switched to asynchronous
    and non-blocking.  qlen above 0 makes it a listener. */
@@ -454,8 +502,6 @@ static EndpointRef create_endpoint(const char *name, InetPort port,
 {
     EndpointRef ep;
     OSStatus err;
-    InetAddress addr;
-    TBind req;
     OTConfigurationRef config;
 
     config = OTCreateConfiguration(name);
@@ -468,14 +514,10 @@ static EndpointRef create_endpoint(const char *name, InetPort port,
         return kOTInvalidEndpointRef;
     }
 
-    OTInitInetAddress(&addr, port, 0);
-    net_buf(&req.addr, &addr, sizeof(addr));
-    req.qlen = qlen;
-
     /* notifier first: what arrives as the port is bound is raised once */
     err = OTInstallNotifier(ep, notifyUPP, context);
     if (err == kOTNoError) {
-        err = OTBind(ep, &req, NULL);
+        err = bind_port(ep, port, qlen);
     }
     if (err != kOTNoError) {
         CLOG_ERR("Failed to set up %s, port %u: %d", name, (unsigned)port,
@@ -637,7 +679,9 @@ static PT_Status ot_init(PT_Context_Internal *ctx)
     return PT_OK;
 
 fail:
-    if (g_ot.bind_err == kOTAddressBusyErr) status = PT_ERR_PORT_TAKEN;
+    /* a busy port shows as either */
+    if (g_ot.bind_err == kOTAddressBusyErr ||
+        g_ot.bind_err == kOTNoAddressErr) status = PT_ERR_PORT_TAKEN;
     release_all();
     return status;
 }

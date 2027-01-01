@@ -35,7 +35,7 @@ struct FakeEP {
     InetHost      listen_ip[24];
     int           nlisten;
     int           uderr, unbound;
-    int           bound, blocking, fail_send, binds;
+    int           bound, blocking, fail_send, binds, reuse;
     size_t        chunk;
 };
 
@@ -60,6 +60,7 @@ static enum { COOKIE_EP, COOKIE_LISTENER, COOKIE_OPAQUE } s_cookie;
 static EndpointRef   s_hung_ep, s_last_ep;  /* named by a late failure */
 static long          s_stuck;   /* sequence of a call neither taken nor refused */
 static int           s_abort_after_listen;
+static int           s_lingers, s_held, s_elsewhere, s_refuse_option;
 static int           s_cfg_tcp, s_cfg_udp, s_cfg_listen;
 static int           s_fail_connect;
 static int           s_bind_tries, s_rebinds;
@@ -161,7 +162,6 @@ OSStatus OTCloseProvider(EndpointRef ep) { ep->used = 0; return kOTNoError; }
 OSStatus OTBind(EndpointRef ep, TBind *req, TBind *ret)
 {
     const InetAddress *a = (const InetAddress *)(const void *)req->addr.buf;
-    (void)ret;
     if (ep->aborting) return kOTOutStateErr;
     s_bind_tries++;
     REQUIRE(ep->sync);              /* nothing here awaits a late bind */
@@ -175,12 +175,42 @@ OSStatus OTBind(EndpointRef ep, TBind *req, TBind *ret)
         ep->unbound = 1;
         return err;
     }
+    /* a listener's port: the last program's links linger on it, or another
+       program has it */
+    if (req->qlen && (s_held || (s_lingers && !ep->reuse)))
+        return kOTNoAddressErr;
     ep->unbound = 0;
     ep->bound = 1;
     s_rebinds += !ep->udp && !req->qlen && ep->binds++ > 0;
     ep->port = a->fPort;
     ep->listener_qlen = (int)req->qlen;
+    if (req->qlen && s_elsewhere) ep->port = 49152;
+    if (ret) {
+        InetAddress *b = (InetAddress *)(void *)ret->addr.buf;
+
+        REQUIRE(ret->addr.maxlen >= sizeof(InetAddress));
+        OTInitInetAddress(b, (InetPort)ep->port, 0);
+        ret->addr.len = sizeof(InetAddress);
+    }
     arrive_at_bind(ep);
+    return kOTNoError;
+}
+OSStatus OTOptionManagement(EndpointRef ep, TOptMgmt *req, TOptMgmt *ret)
+{
+    const TOption *asked = (const TOption *)(const void *)req->opt.buf;
+    TOption *told = (TOption *)(void *)ret->opt.buf;
+
+    REQUIRE(ep->sync && !ep->bound);
+    REQUIRE(req->flags == T_NEGOTIATE);
+    REQUIRE(req->opt.len == kOTFourByteOptionSize &&
+            asked->len == kOTFourByteOptionSize);
+    REQUIRE(ret->opt.maxlen >= kOTFourByteOptionSize);
+    REQUIRE(asked->level == INET_IP && asked->name == IP_REUSEADDR &&
+            asked->value[0] == T_YES);
+    *told = *asked;
+    told->status = s_refuse_option ? T_FAILURE : T_SUCCESS;
+    ret->opt.len = kOTFourByteOptionSize;
+    ep->reuse = !s_refuse_option;
     return kOTNoError;
 }
 OSStatus OTUnbind(EndpointRef ep)
@@ -642,6 +672,10 @@ void fake_accept_cookie_listener(void) { s_cookie = COOKIE_LISTENER; }
 void fake_accept_cookie_opaque(void) { s_cookie = COOKIE_OPAQUE; }
 void fake_fail_bind(void) { s_fail_bind = kOTOutStateErr; }
 void fake_port_taken(void) { s_fail_bind = kOTAddressBusyErr; }
+void fake_port_lingers(void) { s_lingers = 1; }
+void fake_port_held(int on) { s_held = on; }
+void fake_bind_elsewhere(int on) { s_elsewhere = on; }
+void fake_refuse_option(int on) { s_refuse_option = on; }
 void fake_fail_connect(void) { s_fail_connect = 1; }
 void fake_fail_send(int c) { conn(c)->fail_send = 1; }
 size_t fake_udp_last(unsigned char *out, size_t cap)

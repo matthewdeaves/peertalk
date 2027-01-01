@@ -114,6 +114,10 @@ void   fake_hang_accept(void);       /* the next accept never completes */
 void   fake_late_accept_error(int hung); /* ... and may still fail, later */
 void   fake_fail_bind(void);                 /* the next OTBind fails */
 void   fake_fail_connect(void);              /* the next OTConnect fails */
+void   fake_port_lingers(void);      /* the last program's links, on 7354 */
+void   fake_port_held(int on);       /* another program has 7354 */
+void   fake_bind_elsewhere(int on);  /* ... and OT binds some other port */
+void   fake_refuse_option(int on);   /* no option is granted */
 int    fake_opens(void);                     /* endpoints ever opened */
 int    fake_unbound(void);                   /* open ones left unbound */
 void   fake_udp_error(int port);             /* ICMP error: T_UDERR */
