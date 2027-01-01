@@ -346,6 +346,9 @@ if(PT_PLATFORM STREQUAL "POSIX")
             target_link_libraries(test_loopnet PRIVATE peertalk clog
                                   ${CMAKE_DL_LIBS})
             add_test(NAME loopnet COMMAND test_loopnet)
+            # no mutation run: it waits seconds for the programs to meet, and
+            # the other tests are what hold the code
+            set_target_properties(test_loopnet PROPERTIES TEST_LAUNCHER "")
             add_subdirectory(tests/classic)
         endif()
     endif()
