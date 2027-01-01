@@ -6,11 +6,14 @@
 # held to HOLD_INIT_MS (1400): PT_Init happens once, before a game.
 #   SE_ROM=... SE_SYSTEM=... CLOG_DIR=... tools/sebench/run.sh [OUT]
 # SE_ROM, SE_SYSTEM: a Mac SE ROM and a system disk, which are Apple's and are
-# not here (the disk is copied, not touched). BUILD_IMAGE: Retro68. MAC_IMAGE:
-# maxivmac and hfsutils. A profile of the run: give maxivmac's commands in
+# not here (the disk is copied, not touched). BUILD_IMAGE: Retro68
+# (docker/Dockerfile's image unless set). MAC_IMAGE: a Docker image of yours
+# with maxivmac and hfsutils. A profile of the run: give maxivmac's commands in
 # OUT/extra.dbg.
 set -eu
 tree=$(cd "$(dirname "$0")/../.." && pwd)
+image=${BUILD_IMAGE:-$(sed -n 's/^FROM //p' "$tree/docker/Dockerfile")}
+mac=${MAC_IMAGE:?set MAC_IMAGE to a Docker image with maxivmac and hfsutils}
 rom=${SE_ROM:?a Mac SE ROM}
 system=${SE_SYSTEM:?a system disk}
 clog=$(cd "${CLOG_DIR:?the clog sources}" && pwd)
@@ -22,7 +25,7 @@ out=$(cd "$out" && pwd)
 # shellcheck disable=SC2016 # $M is the container's, not this shell's
 docker run --rm --network none --cpus 2 --cpu-shares 64 --user "$(id -u):$(id -g)" \
     -e HOME=/tmp -v "$tree:/peertalk:ro" -v "$clog:/clog:ro" -v "$out:/out" \
-    --entrypoint sh "${BUILD_IMAGE:-home-server/retro68:1}" -euc '
+    --entrypoint sh "$image" -euc '
         M=/Retro68-build/toolchain/m68k-apple-macos/cmake/retro68.toolchain.cmake
         { cmake -S /peertalk/tools/sebench -B /tmp/b -DCMAKE_TOOLCHAIN_FILE=$M \
               -DPT_PLATFORM=MACTCP -DCLOG_DIR=/clog -DCMAKE_BUILD_TYPE=Release \
@@ -33,7 +36,7 @@ docker run --rm --network none --cpus 2 --cpu-shares 64 --user "$(id -u):$(id -g
 rm -f "$out/report.txt"
 docker run --rm --network none --cpus 1 --cpu-shares 64 --user "$(id -u):$(id -g)" \
     -e HOME=/tmp -v "$(realpath "$rom"):/rom:ro" -v "$(realpath "$system"):/system:ro" \
-    -v "$out:/out" -w /out --entrypoint sh "${MAC_IMAGE:-home-server/mac-vms:1}" -euc '
+    -v "$out:/out" -w /out --entrypoint sh "$mac" -euc '
         cp /system /tmp/system.hfs
         truncate -s 4M /tmp/bench.hfs
         hformat -l Bench /tmp/bench.hfs >/dev/null

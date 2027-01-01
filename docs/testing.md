@@ -74,11 +74,12 @@ cannot see into.
 ### What a poll costs on a Mac SE
 
 ```bash
-SE_ROM=... SE_SYSTEM=... CLOG_DIR=... tools/sebench/run.sh
+SE_ROM=... SE_SYSTEM=... CLOG_DIR=... MAC_IMAGE=... tools/sebench/run.sh
 ```
 
-It builds a 68k program that times an empty `PT_Poll` and the calls that open
-and close PeerTalk, runs it on an emulated Mac SE and fails when a poll takes
+`MAC_IMAGE` is a Docker image of yours with maxivmac and hfsutils. The script
+builds a 68k program that times an empty `PT_Poll` and the calls that open and
+close PeerTalk, runs it on an emulated Mac SE and fails when a poll takes
 more than 900 us, starting or stopping discovery more than 60 ms, or `PT_Init`
 or `PT_Shutdown` more than 1.4 s. The ROM and the system disk are Apple's and
 are not in this repository.

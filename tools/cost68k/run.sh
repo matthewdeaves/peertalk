@@ -3,9 +3,11 @@
 # code, and writes the two tables of them in docs/details.md. Fails when one is
 # over its limit. MacTCP's share is in none of them.
 #   CLOG_DIR=... SIM68K_DIR=<gamekit>/tools/sim68k tools/cost68k/run.sh
-# BUILD_IMAGE: Retro68. TEXT_LIMIT: bytes of the core's code (16750).
+# BUILD_IMAGE: Retro68 (docker/Dockerfile's image, as CI uses, unless set).
+# TEXT_LIMIT: bytes of the core's code (16750).
 set -eu
 tree=$(cd "$(dirname "$0")/../.." && pwd)
+image=${BUILD_IMAGE:-$(sed -n 's/^FROM //p' "$tree/docker/Dockerfile")}
 clog=$(cd "${CLOG_DIR:?the clog sources}" && pwd)
 sim=$(cd "${SIM68K_DIR:?GameKit\'s tools/sim68k}" && pwd)
 
@@ -13,7 +15,7 @@ sim=$(cd "${SIM68K_DIR:?GameKit\'s tools/sim68k}" && pwd)
 report=$(docker run --rm --network none --cpus 2 --cpu-shares 64 --user "$(id -u):$(id -g)" \
     -e HOME=/tmp -e TEXT_LIMIT="${TEXT_LIMIT:-16750}" -v "$tree:/peertalk:ro" \
     -v "$clog:/clog:ro" -v "$sim:/sim:ro" \
-    --entrypoint sh "${BUILD_IMAGE:-home-server/retro68:1}" -euc '
+    --entrypoint sh "$image" -euc '
         T=/Retro68-build/toolchain
         M=$T/m68k-apple-macos/cmake/retro68.toolchain.cmake
         { cmake -S /peertalk/tools/cost68k -B /tmp/b -DCMAKE_TOOLCHAIN_FILE=$M \
