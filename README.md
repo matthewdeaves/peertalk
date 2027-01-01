@@ -119,7 +119,7 @@ is described here, put a commit from `main` in `GIT_TAG` and drop
 include(FetchContent)
 FetchContent_Declare(clog
     GIT_REPOSITORY https://github.com/matthewdeaves/clog.git
-    GIT_TAG        v1.7.2
+    GIT_TAG        v1.7.3
     GIT_SHALLOW    TRUE
 )
 set(CLOG_BUILD_TESTS OFF CACHE BOOL "" FORCE)
