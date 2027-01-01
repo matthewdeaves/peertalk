@@ -92,7 +92,7 @@ static void on_connected(PT_Peer *peer, void *data)
         static char big[1500];   /* not on a 68k stack */
         memset(big, 0, sizeof(big));
         if (PT_Send(g_ctx, peer, MSG_POSITION, big, sizeof(big))
-                == PT_ERR_NO_ROOM) {
+                == PT_ERR_TOO_LONG) {
             TEST_LOG("Oversized UDP correctly rejected");
             g_oversize_rejected = 1;
         } else {

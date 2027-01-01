@@ -61,10 +61,8 @@ typedef enum {
     PT_ERR_INVALID_ARG,   /* NULL, a name over 31 bytes, a reserved message
                              type, PT_Connect to a lost peer, or an identity
                              PT_SetAppID will not take */
-    PT_ERR_NO_ROOM,       /* message too long (PT_MAX_MESSAGE_SIZE reliable,
-                             PT_MAX_FAST_SIZE fast), no free connection for a
-                             dial, here or (PT_OnError) at the far end, or
-                             (PT_OnError) no free peer slot */
+    PT_ERR_NO_ROOM,       /* no free connection for a dial, here or (PT_OnError)
+                             at the far end, or (PT_OnError) no free peer slot */
     PT_ERR_QUEUE_FULL,    /* a send: nothing was taken and nothing is wrong
                              with the link.  Try later, after PT_Poll */
     PT_ERR_DIAL_FAILED,   /* (PT_Connect, PT_OnError) a dial failed */
@@ -75,7 +73,10 @@ typedef enum {
                              address */
     PT_ERR_PORT_TAKEN,    /* PT_Init, PT_StartDiscovery: another program has
                              one of PeerTalk's ports */
-    PT_ERR_ALREADY_RUNNING /* PT_Init: this program has a context already */
+    PT_ERR_ALREADY_RUNNING, /* PT_Init: this program has a context already */
+    PT_ERR_TOO_LONG       /* a message over PT_MAX_MESSAGE_SIZE (reliable) or
+                             PT_MAX_FAST_SIZE (fast), to send or (PT_OnError)
+                             received.  Sending it again will not help */
 } PT_Status;
 
 /* One plain sentence for a status, for a person to read; "Unknown error" for a
@@ -310,7 +311,7 @@ void      PT_EnableAutoMesh(PT_Context *ctx, int enable);
 
 /* The largest reliable message, the same between any two peers: a 4 MB
    Mac has to be able to receive it. PT_Send and PT_Broadcast refuse a
-   longer one with PT_ERR_NO_ROOM and queue nothing. */
+   longer one with PT_ERR_TOO_LONG and queue nothing. */
 #define PT_MAX_MESSAGE_SIZE 4096
 /* The largest fast message, refused the same way. */
 #define PT_MAX_FAST_SIZE    1400
@@ -355,7 +356,7 @@ PT_Status PT_Send(PT_Context *ctx, PT_Peer *peer,
    at least one took it, or if none is connected; else what PT_Send said for
    one that did not. A reliable message that any peer's queue has no room
    for goes to nobody (PT_ERR_QUEUE_FULL), so that sending it again gives
-   nobody a second copy. A message that is too long is PT_ERR_NO_ROOM either
+   nobody a second copy. A message that is too long is PT_ERR_TOO_LONG either
    way. Not the same as PT_DebugSend below. */
 PT_Status PT_Broadcast(PT_Context *ctx, unsigned char type,
                        const void *data, size_t len);
@@ -438,8 +439,8 @@ void PT_OnMessage(PT_Context *ctx, unsigned char type,
                          "Connection failed" when the system gives no reason
      PT_ERR_NO_ROOM      "Too many machines: no room for another", for a
                          dial (peer set) or for a peer or caller there is no
-                         room for (peer NULL, at most once a minute); or
-                         "Incoming ... too large" (peer set; a message from a
+                         room for (peer NULL, at most once a minute)
+     PT_ERR_TOO_LONG     "Incoming ... too large" (peer set; a message from a
                          build with a larger limit is reported at most once a
                          minute)
      PT_ERR_SLOW_QUIT    "No system heap: quitting may wait for the network"

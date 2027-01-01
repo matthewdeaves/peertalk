@@ -1964,7 +1964,7 @@ static void test_stranger_oversize_first_frame(void)
 }
 
 /* A chunk whose offset+payload exceeds the reassembly buffer must fire
-   PT_ERR_NO_ROOM and drop that message only -- never overrun the buffer,
+   PT_ERR_TOO_LONG and drop that message only -- never overrun the buffer,
    and never drop the link (the app would redial and be sent it again). */
 static void test_chunk_oversize_rejected(void)
 {
@@ -1987,7 +1987,7 @@ static void test_chunk_oversize_rejected(void)
     pt_messaging_process_tcp_data(g_ctx, p);
 
     CHECK(g_errors == 1, "oversize chunk fired one error");
-    CHECK(g_last_error == PT_ERR_NO_ROOM, "error code is NO_ROOM");
+    CHECK(g_last_error == PT_ERR_TOO_LONG, "error code is TOO_LONG");
     CHECK(g_messages == 0, "no message delivered");
     CHECK(p->reassembly_total == 0, "reassembly aborted");
     CHECK(p->state == PT_PEER_CONNECTED, "link kept");
@@ -2015,7 +2015,7 @@ static void test_message_size_limit(void)
     reset_recorders();
 
     CHECK(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, big,
-                  PT_MAX_MESSAGE_SIZE + 1) == PT_ERR_NO_ROOM,
+                  PT_MAX_MESSAGE_SIZE + 1) == PT_ERR_TOO_LONG,
           "one byte too many is refused");
     CHECK(g_tcp_sends == 0 && p->txq_len == 0, "nothing queued");
     CHECK(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, big,
@@ -2054,7 +2054,7 @@ static void test_incoming_size_limit(void)
             CHECK(g_messages == 1 && p->state == PT_PEER_CONNECTED,
                   "4096 bytes are delivered");
         } else {
-            CHECK(g_messages == 0 && g_last_error == PT_ERR_NO_ROOM &&
+            CHECK(g_messages == 0 && g_last_error == PT_ERR_TOO_LONG &&
                   p->state == PT_PEER_DISCONNECTED,
                   "4097 bytes are refused and the link dropped");
         }
@@ -2075,7 +2075,7 @@ static void test_fast_size_limit(void)
     g_ctx->message_types[MSG_TYPE] = PT_FAST;
 
     CHECK(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, big,
-                  PT_MAX_FAST_SIZE + 1) == PT_ERR_NO_ROOM,
+                  PT_MAX_FAST_SIZE + 1) == PT_ERR_TOO_LONG,
           "fast: one byte too many is refused");
     CHECK(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, big,
                   PT_MAX_FAST_SIZE) == PT_OK, "fast: the limit itself is sent");
@@ -2104,14 +2104,14 @@ static void test_broadcast_results(void)
           "nobody connected: PT_OK");
     g_ctx->message_types[MSG_TYPE] = PT_FAST;
     CHECK(PT_Broadcast(pub, MSG_TYPE, big, PT_MAX_FAST_SIZE + 1) ==
-          PT_ERR_NO_ROOM, "oversize fast, nobody connected: PT_ERR_NO_ROOM");
+          PT_ERR_TOO_LONG, "oversize fast, nobody connected: PT_ERR_TOO_LONG");
     g_ctx->message_types[MSG_TYPE] = PT_RELIABLE;
-    CHECK(PT_Broadcast(pub, MSG_TYPE, big, sizeof(big)) == PT_ERR_NO_ROOM,
-          "oversize, nobody connected: PT_ERR_NO_ROOM");
+    CHECK(PT_Broadcast(pub, MSG_TYPE, big, sizeof(big)) == PT_ERR_TOO_LONG,
+          "oversize, nobody connected: PT_ERR_TOO_LONG");
 
     p = fresh_peer(PT_PEER_CONNECTED);
-    CHECK(PT_Broadcast(pub, MSG_TYPE, big, sizeof(big)) == PT_ERR_NO_ROOM &&
-          g_tcp_sends == 0, "oversize: PT_ERR_NO_ROOM, nothing sent");
+    CHECK(PT_Broadcast(pub, MSG_TYPE, big, sizeof(big)) == PT_ERR_TOO_LONG &&
+          g_tcp_sends == 0, "oversize: PT_ERR_TOO_LONG, nothing sent");
     CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2) == PT_OK,
           "a peer took it: PT_OK");
     g_tcp_send_fail = 1;
@@ -2451,7 +2451,7 @@ static void test_error_strings(void)
     int a, b;
 
     printf("[error_strings]\n");
-    for (a = PT_OK; a <= PT_ERR_ALREADY_RUNNING; a++) {
+    for (a = PT_OK; a <= PT_ERR_TOO_LONG; a++) {
         const char *said = PT_ErrorString((PT_Status)a);
 
         CHECK(said && said[0] && strcmp(said, unknown) != 0, "one each");
@@ -2461,7 +2461,7 @@ static void test_error_strings(void)
         }
     }
     CHECK(!strcmp(PT_ErrorString((PT_Status)-1), unknown), "below");
-    CHECK(!strcmp(PT_ErrorString((PT_Status)(PT_ERR_ALREADY_RUNNING + 1)),
+    CHECK(!strcmp(PT_ErrorString((PT_Status)(PT_ERR_TOO_LONG + 1)),
                    unknown), "above");
 }
 
@@ -6375,7 +6375,7 @@ static void test_exact_limits(void)
           && PT_Broadcast(pub, MSG_TYPE, big, PT_MAX_FAST_SIZE) == PT_OK,
           "the largest fast message goes");
     CHECK(PT_Broadcast(pub, MSG_TYPE, big, PT_MAX_FAST_SIZE + 1) ==
-          PT_ERR_NO_ROOM, "one byte more does not");
+          PT_ERR_TOO_LONG, "one byte more does not");
     g_ctx->message_types[MSG_TYPE] = PT_RELIABLE;
 
     reset_recorders();

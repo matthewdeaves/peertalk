@@ -159,7 +159,7 @@ static PT_Status send_reliable(PT_Context_Internal *ctx,
     unsigned short seq;
     int room;
 
-    if (len > PT_MAX_MESSAGE_SIZE) return PT_ERR_NO_ROOM;
+    if (len > PT_MAX_MESSAGE_SIZE) return PT_ERR_TOO_LONG;
     if (peer->tx_failed) return PT_ERR_SEND_FAILED;
     wire = wire_size(peer, len, &chunks);
     /* a goodbye may take the room room_for() leaves behind a message */
@@ -236,7 +236,7 @@ static PT_Status send_fast(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
     /* one in: the payload starts even, and goes in by long words */
     unsigned char *buf = ctx->udp_send_buf + 1;
 
-    if (len > PT_MAX_FAST_SIZE) return PT_ERR_NO_ROOM;
+    if (len > PT_MAX_FAST_SIZE) return PT_ERR_TOO_LONG;
 
     buf[0] = (unsigned char)((len >> 8) & 0xFF);
     buf[1] = (unsigned char)(len & 0xFF);
@@ -304,7 +304,7 @@ static PT_Status broadcast_refused(PT_Context_Internal *ctx,
     }
     if (!data && len > 0) return PT_ERR_INVALID_ARG;
     if (len > (size_t)(reliable ? PT_MAX_MESSAGE_SIZE : PT_MAX_FAST_SIZE)) {
-        return PT_ERR_NO_ROOM;
+        return PT_ERR_TOO_LONG;
     }
     /* all or nobody: to try again must not give anyone the message twice */
     if (reliable && !all_have_room(ctx, len)) return PT_ERR_QUEUE_FULL;
@@ -384,7 +384,7 @@ static void append_chunk(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
         peer->reassembly_total = 0;
         /* a sender like that does it with every message */
         if (pt_warn_due(ctx, &ctx->big_warned)) {
-            pt_fire_error(ctx, peer, PT_ERR_NO_ROOM,
+            pt_fire_error(ctx, peer, PT_ERR_TOO_LONG,
                           "Incoming message too large");
         }
         return;
@@ -499,7 +499,7 @@ static const unsigned char *move_down(const PT_Peer_Internal *peer, size_t at,
 static void refuse_oversize(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
 {
     CLOG_WARN("Oversize frame from %s", pt_who(peer));
-    pt_fire_error(ctx, peer, PT_ERR_NO_ROOM, "Incoming frame too large");
+    pt_fire_error(ctx, peer, PT_ERR_TOO_LONG, "Incoming frame too large");
     pt_handle_peer_disconnect(ctx, peer, PT_DISCONNECT_ERROR);
 }
 
