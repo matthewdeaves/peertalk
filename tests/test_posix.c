@@ -1343,6 +1343,66 @@ static void test_select_round(void)
     stop();
 }
 
+/* An announcement from 127.0.0.1 and a call from there wait together. */
+static int meet(const unsigned char *pkt, size_t len)
+{
+    struct sockaddr_in a;
+    int u = socket(AF_INET, SOCK_DGRAM, 0);
+    int c = socket(AF_INET, SOCK_STREAM, 0);
+
+    memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(0x7F000001UL);
+    a.sin_port = htons(PT_DISCOVERY_PORT);
+    if (sendto(u, pkt, len, 0, (struct sockaddr *)&a, sizeof(a)) < 0) exit(2);
+    a.sin_port = htons(PT_TCP_PORT);
+    if (connect(c, (struct sockaddr *)&a, sizeof(a)) != 0) exit(2);
+    CHECK(readable(g_posix.discovery_fd) && readable(g_posix.tcp_listen_fd),
+          "both wait");
+    close(u);
+    posix_select_round(g_ctx);
+    return c;
+}
+
+/* One poll reads what is announced before it takes a call. */
+static char g_caller[PT_NAME_MAX + 1];
+
+static void on_caller(PT_Peer *peer, void *ud)
+{
+    (void)ud;
+    strcpy(g_caller, PT_GetPeerName(peer));
+}
+
+static void test_announcement_first(void)
+{
+    static const unsigned char own[] = {'P','T','L','K',2,0,'b','o','b',0};
+    static const unsigned char other[] = {'P','T','L','K',2,0,
+                                          0,'z',0,'b','o','b',0};
+    int c;
+
+    start();
+    posix_tcp_listen(g_ctx);
+    g_ctx->discovery_listening = 1;
+    g_ctx->loopback_peers = 1;
+    PT_OnConnected((PT_Context *)g_ctx, on_caller, NULL);
+    g_caller[0] = '\0';
+    c = meet(own, sizeof(own));
+    CHECK(strcmp(g_caller, "bob") == 0, "connected, and known by name");
+    close(c);
+    stop();
+
+    start();
+    posix_tcp_listen(g_ctx);
+    g_ctx->discovery_listening = 1;
+    g_ctx->loopback_peers = 1;
+    g_log[0] = '\0';
+    c = meet(other, sizeof(other));
+    CHECK(!logged("Incoming TCP connection"),
+          "another program's call is never taken");
+    close(c);
+    stop();
+}
+
 static int event(PT_Event *e)
 {
     return posix_next_event(g_ctx, e);
@@ -1489,6 +1549,7 @@ int main(void)
     test_service_closing();
     test_watch();
     test_select_round();
+    test_announcement_first();
     test_init_address();
     test_dial_pending();
     test_dial_events();
