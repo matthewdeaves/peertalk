@@ -2344,6 +2344,35 @@ static void t_udp_payload(void)
     }
 }
 
+/* Each datagram in is as long as the network says: a short one whole, a long
+   one whole, and one cut short of what its header claims not at all. */
+static void t_udp_lengths(void)
+{
+    unsigned char d[303], want[300];
+    size_t i;
+
+    start();
+    accept_one(PEER_IP);
+    for (i = 0; i < sizeof(want); i++) want[i] = (unsigned char)i;
+    memcpy(d + 3, want, sizeof(want));
+    d[2] = MSG_F;
+    d[0] = 0;
+    d[1] = 10;
+    fake_udp(7355, d, 13, PEER_IP);
+    poll_n(1);
+    CHECK(g_rxlen == 10 && !memcmp(g_rx, want, 10), "a short one");
+    d[0] = 1;
+    d[1] = 44;
+    g_rxlen = 0;
+    fake_udp(7355, d, sizeof(d), PEER_IP);
+    poll_n(1);
+    CHECK(g_rxlen == 300 && !memcmp(g_rx, want, 300), "a long one");
+    g_rxlen = 0;
+    fake_udp(7355, d, 200, PEER_IP);
+    poll_n(1);
+    CHECK(g_rxlen == 0, "a cut one is dropped");
+}
+
 /* The other end says goodbye and closes; we send before the next poll. */
 static void t_send_after_their_close(void)
 {
@@ -3791,6 +3820,7 @@ static const Test tests[] = {
     {"send_fails", t_send_fails},
     {"send_fails_later", t_send_fails_later},
     {"udp_payload", t_udp_payload},
+    {"udp_lengths", t_udp_lengths},
     {"restart_announces", t_restart_announces},
     {"send_after_their_close", t_send_after_their_close},
 #ifdef PT_PLATFORM_OT
