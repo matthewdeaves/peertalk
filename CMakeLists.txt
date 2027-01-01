@@ -207,7 +207,7 @@ if(PT_PLATFORM STREQUAL "POSIX" AND CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOUR
                 --check-level=exhaustive --suppress=staticFunction
                 --suppress-xml=tools/cppcheck-unused.xml -Iinclude -Isrc/core src
         COMMAND ${jscpd} --threshold 2.2 src include
-        COMMAND ${jscpd} --threshold 1.7 tests
+        COMMAND ${jscpd} --threshold 0.9 tests
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
         VERBATIM)
 endif()

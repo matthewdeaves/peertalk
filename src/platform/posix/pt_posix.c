@@ -316,6 +316,7 @@ static void add_iface(PT_Context_Internal *ctx, const struct ifaddrs *ifa,
     if (ctx->local_ip == 0 && (ifa->ifa_flags & IFF_RUNNING)) {
         ctx->local_ip = (unsigned long)ip;
     }
+    /* only what was written: see above about gcc -fanalyzer */
     for (i = 0; i < g_posix.bcast_count; i++) {
         if (net[i] == (ip & mask)) return;
     }
