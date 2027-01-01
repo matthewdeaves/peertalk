@@ -574,8 +574,16 @@ static void require_write(const UDPiopb *pb)
             pb->csParam.send.sendLength == 0 &&
             pb->csParam.send.userDataPtr == NULL &&
             pb->csParam.send.localPort == 0);
-    REQUIRE(pb->csParam.send.remotePort != 0);
-    REQUIRE(((wdsEntry *)pb->csParam.send.wdsPtr)[1].length == 0);
+    {
+        const wdsEntry *w = (const wdsEntry *)pb->csParam.send.wdsPtr;
+        int ours = w->length >= 4 && !memcmp(w->ptr, "PTLK", 4);
+
+        REQUIRE(w[1].length == 0);
+        /* an announcement and a leave to one port, a fast message to the
+           other */
+        require(pb->csParam.send.remotePort == (ours ? 7353 : 7355),
+                "sent to its port");
+    }
     /* announcements come from the port they go to */
     require(pb->csParam.send.remotePort != 7353 ||
             s_udp[pb->udpStream - 1].port == 7353, "announced from its port");
