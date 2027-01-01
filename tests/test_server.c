@@ -4,6 +4,8 @@
  *
  * It includes pt_server.c with a few system calls renamed, so that the
  * interface can be taken away, another invented, and a call made to fail.
+ * The clock stands still until a test moves it, so no test waits for a second
+ * to pass (the mutation run cuts off a slow program).
  */
 
 #define _DEFAULT_SOURCE 1
@@ -15,7 +17,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <time.h>
 
+static int t_clock_gettime(clockid_t clock, struct timespec *ts);
 static unsigned t_if_nametoindex(const char *name);
 static int t_setsockopt(int fd, int level, int name, const void *value,
                         socklen_t len);
@@ -30,6 +34,7 @@ static void t_freeifaddrs(struct ifaddrs *list);
 #define sendto         t_sendto
 #define getifaddrs     t_getifaddrs
 #define freeifaddrs    t_freeifaddrs
+#define clock_gettime  t_clock_gettime
 #include "../src/platform/posix/pt_server.c"
 #undef if_nametoindex
 #undef setsockopt
@@ -37,9 +42,9 @@ static void t_freeifaddrs(struct ifaddrs *list);
 #undef sendto
 #undef getifaddrs
 #undef freeifaddrs
+#undef clock_gettime
 
 #include <dirent.h>
-#include <time.h>
 
 #include "check.h"
 
@@ -48,6 +53,17 @@ static void t_freeifaddrs(struct ifaddrs *list);
 #define FAST_T     6
 
 static int g_interface_gone;
+
+/* The server's clock, in seconds. */
+static time_t g_now = 1000;
+
+static int t_clock_gettime(clockid_t clock, struct timespec *ts)
+{
+    (void)clock;
+    ts->tv_sec = g_now;
+    ts->tv_nsec = 0;
+    return 0;
+}
 
 /* The calls that can be made to fail. */
 static int g_refuse_interface;      /* SO_BINDTODEVICE */
@@ -599,13 +615,13 @@ static void test_old_link_first(void)
     PT_ServerMute(g_alpha.pt, NULL, 1);
     CHECK(!replaces(&old), "nor while the context is paused");
     PT_ServerMute(g_alpha.pt, NULL, 0);
-    pause_ms(1100);
+    g_now++;
     CHECK(send(old, bulk, sizeof(bulk) / 32 * 32, MSG_NOSIGNAL) ==
           (ssize_t)(sizeof(bulk) / 32 * 32), "much waiting");
     arrived(PT_DEFAULT_TCP_RECV);
     CHECK(!replaces(&old), "the old one is read out first");
     CHECK(replaces(&old), "with nothing waiting, the new one is taken");
-    pause_ms(1100);
+    g_now++;
     CHECK(send(old, bulk, PT_DEFAULT_TCP_RECV, MSG_NOSIGNAL) ==
           PT_DEFAULT_TCP_RECV, "what one read takes");
     arrived(PT_DEFAULT_TCP_RECV - 1);
@@ -630,16 +646,14 @@ static int taken(const char *ip)
 static void test_calls_a_second(void)
 {
     int i, kept = 0;
-    unsigned long second;
 
     start();
     announce("127.0.0.2", "alpha");
-    second = pt_platform_time();        /* start at the top of a second */
-    while (pt_platform_time() == second) pause_ms(5);
+    g_now++;                        /* a second nobody has called in */
     for (i = 0; i < PT_SERVER_CALLS; i++) kept += taken("127.0.0.2");
     CHECK(kept == PT_SERVER_CALLS, "so many are taken");
     CHECK(!taken("127.0.0.2"), "one more is not");
-    pause_ms(1100);
+    g_now++;
     CHECK(taken("127.0.0.2"), "the next second he may call again");
     stop();
 }
@@ -649,13 +663,13 @@ static void test_interface_made_anew(void)
     int link;
 
     start();
-    pause_ms(1100);
+    g_now++;
     g_interface_gone = 1;
     PT_ServerReceive();
     CHECK(PT_ServerClosed() && strstr(PT_ServerClosed(), "is gone"), "gone");
     CHECK(watched() == 3, "with no ports to watch");
     g_interface_gone = 0;
-    pause_ms(1100);
+    g_now++;
     PT_ServerReceive();
     CHECK(PT_ServerClosed() == NULL, "back");
     announce("127.0.0.2", "alpha");
@@ -748,16 +762,13 @@ static void test_names_offered(void)
    second, said once, and said again if it happens again. */
 static void test_retries(void)
 {
-    unsigned long second;
     int turn;
 
     free_ports();
     g_log[0] = '\0';
     CHECK(PT_ServerOpen("lo") == PT_OK, "open");
     CHECK(logged("Listening on lo (127.0.0.1)") == 1, "and says where");
-    pause_ms(1100);
-    second = pt_platform_time();
-    while (pt_platform_time() == second) pause_ms(5);
+    g_now++;
     PT_ServerReceive();             /* looked: not again this second */
     g_interface_gone = 1;
     PT_ServerReceive();
@@ -765,21 +776,21 @@ static void test_retries(void)
 
     for (turn = 0; turn < 2; turn++) {
         g_interface_gone = 1;
-        pause_ms(1100);
+        g_now++;
         PT_ServerReceive();
-        pause_ms(1100);
+        g_now++;
         PT_ServerReceive();
         CHECK(logged("is gone") == turn + 1, "gone, said once");
         g_interface_gone = 0;
         g_refuse_listen = 1;
-        pause_ms(1100);
+        g_now++;
         PT_ServerReceive();
-        pause_ms(1100);
+        g_now++;
         PT_ServerReceive();
         CHECK(logged("Cannot open TCP port") == turn + 1, "failing, said once");
         CHECK(logged("is back") == turn, "not back yet");
         g_refuse_listen = 0;
-        pause_ms(1100);
+        g_now++;
         PT_ServerReceive();
         CHECK(PT_ServerClosed() == NULL, "tried again");
         CHECK(logged("is back") == turn + 1, "back");
@@ -942,20 +953,13 @@ static unsigned long caller(int n)
     return inet_addr("10.0.0.0") + htonl((unsigned long)n);
 }
 
-static void top_of_a_second(void)
-{
-    unsigned long second = pt_platform_time();
-
-    while (pt_platform_time() == second) pause_ms(5);
-}
-
 /* CALLERS addresses are counted apart; a new one takes the place of the one
    that has been silent longest. */
 static void test_callers_apart(void)
 {
     int i, k, over = 0;
 
-    top_of_a_second();
+    g_now++;
     for (k = 0; k < PT_SERVER_CALLS; k++) {
         for (i = 1; i <= CALLERS; i++) over += called_too_often(caller(i));
     }
@@ -963,9 +967,9 @@ static void test_callers_apart(void)
     for (i = 1; i <= CALLERS; i++) over += called_too_often(caller(i));
     CHECK(over == CALLERS, "and not one more, whoever asks");
 
-    top_of_a_second();
+    g_now++;
     for (i = 1; i < CALLERS; i++) (void)called_too_often(caller(i));
-    top_of_a_second();
+    g_now++;
     /* all but the last were heard a second after it */
     for (i = 1; i < CALLERS; i++) (void)called_too_often(caller(i));
     (void)called_too_often(caller(CALLERS + 1));
