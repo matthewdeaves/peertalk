@@ -571,7 +571,10 @@ static void receive_connections(void)
         struct sockaddr_in from;
         PT_Context_Internal *ctx;
         socklen_t fromlen = sizeof(from);
-        int fd = accept(g.listener, (struct sockaddr *)&from, &fromlen);
+        int fd;
+
+        memset(&from, 0, sizeof(from));
+        fd = accept(g.listener, (struct sockaddr *)&from, &fromlen);
 
         if (fd < 0) return;
         fcntl(fd, F_SETFD, FD_CLOEXEC);

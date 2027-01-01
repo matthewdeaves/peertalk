@@ -157,14 +157,16 @@ static int make_nonblocking(int fd)
 
 /* On Darwin/BSD there is no MSG_NOSIGNAL send flag; suppress SIGPIPE on
    a dead-peer write via the SO_NOSIGPIPE socket option instead. Compiled
-   out on Linux, which lacks SO_NOSIGPIPE and uses MSG_NOSIGNAL. */
-static void set_nosigpipe(int fd)
+   out on Linux, which lacks SO_NOSIGPIPE and uses MSG_NOSIGNAL.  0: refused, as Darwin does for a
+   link reset before we took it; such a socket is not to be written on. */
+static int set_nosigpipe(int fd)
 {
 #ifdef SO_NOSIGPIPE
     int opt = 1;
-    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &opt, sizeof(opt));
+    return setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &opt, sizeof(opt)) == 0;
 #else
     (void)fd;
+    return 1;
 #endif
 }
 
@@ -633,8 +635,11 @@ static PT_Status posix_tcp_connect(PT_Context_Internal *ctx,
     if (fd < 0) return PT_ERR_DIAL_FAILED;
     if (!fd_fits_select(fd)) return PT_ERR_DIAL_FAILED;
 
+    if (!set_nosigpipe(fd)) {
+        close(fd);
+        return PT_ERR_DIAL_FAILED;
+    }
     make_nonblocking(fd);
-    set_nosigpipe(fd);
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &opt, sizeof(opt));
 
     memset(&addr, 0, sizeof(addr));
@@ -782,8 +787,12 @@ static void adopt_inbound(PT_Context_Internal *ctx, int newfd, in_addr_t ip)
     int opt = 1;
 
     if (!fd_fits_select(newfd)) return;     /* it closed it */
+    /* no address: accept() had none to give */
+    if (!ip || !set_nosigpipe(newfd)) {
+        close(newfd);
+        return;
+    }
     make_nonblocking(newfd);
-    set_nosigpipe(newfd);
     setsockopt(newfd, IPPROTO_TCP, TCP_NODELAY, &opt, sizeof(opt));
 
     memset(&ppeer, 0, sizeof(ppeer));
@@ -804,6 +813,7 @@ static void accept_inbound(PT_Context_Internal *ctx)
     if (!g_posix.listening || g_posix.tcp_listen_fd < 0 ||
         !FD_ISSET(g_posix.tcp_listen_fd, &g_posix.ev_readfds)) return;
 
+    memset(&from, 0, sizeof(from));
     newfd = accept(g_posix.tcp_listen_fd,
                    (struct sockaddr *)&from, &fromlen);
     if (newfd >= 0) adopt_inbound(ctx, newfd, from.sin_addr.s_addr);

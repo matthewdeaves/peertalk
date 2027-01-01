@@ -40,7 +40,7 @@
 enum {
     S_SOCKET, S_BIND, S_LISTEN, S_CONNECT, S_ACCEPT, S_SEND, S_RECV,
     S_SENDTO, S_RECVFROM, S_SELECT, S_SHUTDOWN, S_FCNTL, S_SOCKNAME,
-    S_SOCKERR, S_UNAME, S_CLOCK, S_COUNT
+    S_SOCKERR, S_UNAME, S_CLOCK, S_NOSIGPIPE, S_COUNT
 };
 
 static struct {
@@ -50,6 +50,7 @@ static struct {
     unsigned short bind_fails;  /* only the bind to this port */
     int socket_returns;         /* an fd number to make up, 0 = none */
     int accept_returns;
+    int accept_blind;           /* take the call, say nothing of who */
     long recv_returns;          /* >0: that many bytes, without a socket */
     long send_returns;          /* >=0: claim this much */
     int recvfrom_forever;
@@ -126,6 +127,10 @@ static int t_accept(int fd, struct sockaddr *a, socklen_t *len)
 {
     if (failing(S_ACCEPT)) return -1;
     if (t.accept_returns) return t.accept_returns;
+    if (t.accept_blind) {
+        *len = 0;
+        return accept(fd, NULL, NULL);
+    }
     return accept(fd, a, len);
 }
 
@@ -227,6 +232,24 @@ static int t_getsockopt(int fd, int level, int name, void *v, socklen_t *len)
     return getsockopt(fd, level, name, v, len);
 }
 
+/* so that a system without it runs the code of one with it */
+#ifndef SO_NOSIGPIPE
+#define SO_NOSIGPIPE 0x1022
+#endif
+
+static int t_setsockopt(int fd, int level, int name, const void *v,
+                        socklen_t len)
+{
+    if (level != SOL_SOCKET || name != SO_NOSIGPIPE)
+        return setsockopt(fd, level, name, v, len);
+    if (failing(S_NOSIGPIPE)) return -1;
+#ifdef __APPLE__
+    return setsockopt(fd, level, name, v, len);
+#else
+    return 0;               /* the stand-in number below means nothing here */
+#endif
+}
+
 static int t_getifaddrs(struct ifaddrs **list)
 {
     static struct ifaddrs ifa[10];
@@ -279,6 +302,7 @@ static void t_free(void *p)
     free(p);
 }
 
+#define setsockopt(f, lv, n, v, l) t_setsockopt(f, lv, n, v, l)
 #define socket(d, ty, p)          t_socket(d, ty, p)
 #define bind(f, a, l)             t_bind(f, a, l)
 #define listen(f, b)              t_listen(f, b)
@@ -992,6 +1016,48 @@ static void test_accept(void)
     stop();
 }
 
+/* A link we could not make safe to write on, or from nobody, is not one. */
+static void test_accept_unusable(void)
+{
+    int a;
+
+    start();
+    posix_tcp_listen(g_ctx);
+    g_ctx->discovery_listening = 1;
+    g_ctx->loopback_peers = 1;
+
+    a = call_in();
+    t_reset();
+    t_fail(S_NOSIGPIPE, EINVAL, 1);     /* reset before we took it */
+    accept_inbound(g_ctx);
+    CHECK(t.closes == 1 && g_ctx->peer_count == 0,
+          "one that cannot be kept from SIGPIPE");
+    close(a);
+
+    a = call_in();
+    t_reset();
+    t.accept_blind = 1;
+    accept_inbound(g_ctx);
+    CHECK(t.closes == 1 && g_ctx->peer_count == 0, "one with no address");
+    close(a);
+    stop();
+}
+
+/* Nor is a dial on a socket we could not make safe. */
+static void test_dial_unusable(void)
+{
+    PT_Peer_Internal *p;
+
+    start();
+    p = peer_in(0, -1, PT_PEER_DISCOVERED);
+    t_reset();
+    t_fail(S_NOSIGPIPE, EINVAL, 1);
+    CHECK(posix_tcp_connect(g_ctx, p) == PT_ERR_DIAL_FAILED, "not dialled");
+    CHECK(t.closes == 1 && t.calls[S_CONNECT] == 0 &&
+          p->platform_peer.tcp_fd < 0, "and closed");
+    stop();
+}
+
 /* The way in for a program with several contexts on one port: it accepts
    and finds the context itself. */
 static void test_hand_over(void)
@@ -1564,6 +1630,8 @@ int main(void)
     test_dial();
     test_accept_guards();
     test_accept();
+    test_accept_unusable();
+    test_dial_unusable();
     test_hand_over();
     test_fd_held();
     test_send();
