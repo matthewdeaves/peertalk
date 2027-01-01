@@ -218,6 +218,16 @@ void pt_messaging_send_goodbye(PT_Context_Internal *ctx,
     send_reliable(ctx, peer, PT_MSG_TYPE_GOODBYE, NULL, 0);
 }
 
+/* The datagram send_fast() left in ctx->udp_send_buf, to one more peer */
+static PT_Status send_built(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
+                            size_t len)
+{
+    peer->last_fast = ctx->current_time;
+    return ctx->platform_ops->udp_send(ctx, peer, PT_UDP_MSG_PORT,
+                                       ctx->udp_send_buf + 1,
+                                       PT_UDP_HEADER_SIZE + len);
+}
+
 /* A PT_FAST message: one datagram.  It is built in ctx->udp_send_buf, not on
    the stack: a Mac SE application has about 8 KB of stack. */
 static PT_Status send_fast(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
@@ -231,12 +241,10 @@ static PT_Status send_fast(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
     buf[0] = (unsigned char)((len >> 8) & 0xFF);
     buf[1] = (unsigned char)(len & 0xFF);
     buf[2] = type;
-    peer->last_fast = ctx->current_time;
     /* data may be NULL with nothing to copy; copying nothing changes nothing */
     if (len > 0) memcpy(buf + PT_UDP_HEADER_SIZE, data, len);   /* mull-ignore: cxx_gt_to_ge */
 
-    return ctx->platform_ops->udp_send(ctx, peer, PT_UDP_MSG_PORT, buf,
-                                       PT_UDP_HEADER_SIZE + len);
+    return send_built(ctx, peer, len);
 }
 
 /* ------------------------------------------------------------------ */
@@ -291,6 +299,7 @@ PT_Status PT_Broadcast(PT_Context *pub_ctx, unsigned char type,
     PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
     int reliable;
     int i;
+    int built = 0;
     int succeeded = 0;
     PT_Status failed = PT_OK;
 
@@ -308,13 +317,17 @@ PT_Status PT_Broadcast(PT_Context *pub_ctx, unsigned char type,
     if (reliable && !all_have_room(ctx, len)) return PT_ERR_QUEUE_FULL;
 
     for (i = 0; i < ctx->peer_top; i++) {   /* mull-ignore: cxx_lt_to_le, a slot more is not in use */
-        if (ctx->peers[i].in_use && PT_LINK_UP(&ctx->peers[i])) {
-            PT_Status st = PT_Send(pub_ctx,
-                                   (PT_Peer *)&ctx->peers[i],
-                                   type, data, len);
-            if (st == PT_OK) succeeded = 1;
-            else failed = st;
-        }
+        PT_Peer_Internal *p = &ctx->peers[i];
+        PT_Status st;
+
+        if (!p->in_use || !PT_LINK_UP(p)) continue;
+        /* PT_Send makes a fast datagram for the first, and the rest are sent
+           what it made */
+        st = built ? send_built(ctx, p, len) :
+             PT_Send(pub_ctx, (PT_Peer *)p, type, data, len);
+        built = !reliable;
+        if (st == PT_OK) succeeded = 1;
+        else failed = st;
     }
 
     return succeeded ? PT_OK : failed;

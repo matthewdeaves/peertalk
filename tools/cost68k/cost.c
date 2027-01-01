@@ -356,8 +356,8 @@ static void game(void)
     say("  us a poll with three messages in: ", us(take));
     say("  us an empty poll, three peers: ", us(rest));
     say("  us a poll with keep-alives due: ", us(alive));
-    timed("a second of a game: PeerTalk's share of it", second, 31860);
-    timed("its longest poll", worst, 3430);
+    timed("a second of a game: PeerTalk's share of it", second, 28460);
+    timed("its longest poll", worst, 3317);
     timed("a fast message out, 40 bytes, to one", cost(NULL, send_fast), 325);
     timed("a reliable one out", cost(NULL, send_reliable), 628);
 }
@@ -377,7 +377,7 @@ static void comings_and_goings(long joining)
         g_in->peers[i].last_tcp_activity = g_seconds;
     }
     gone = once(poll_once);
-    timed("the poll that finds a peer gone silent", gone, 5550);
+    timed("the poll that finds a peer gone silent", gone, 5271);
 }
 
 static void idle(int peers, long limit)
@@ -422,13 +422,13 @@ void Sim_Main(int which, int steps)
     }
     idle(PEERS, 1970);
     row("`PT_Poll` that sends eight keep-alives (every 2 s when idle)",
-        cost(next_interval, poll_once), 47040);
+        cost(next_interval, poll_once), 44700);
     /* g_frame: the last of those sent */
     row("`PT_Poll` with one keep-alive in", cost(a_frame_arrives, poll_once), 4190);
     row("`PT_Send`, fast, 32 bytes", cost(NULL, send_fast), 2540);
     row("`PT_Send`, reliable, 32 bytes", cost(NULL, send_reliable), 4925);
     row("`PT_Broadcast`, fast, 32 bytes to eight",
-        cost(NULL, broadcast_fast), 21290);
+        cost(NULL, broadcast_fast), 12125);
     send_fast();
     arrive();
     row("a fast message in, 32 bytes, to the end of its callback",

@@ -129,7 +129,7 @@ quarter more. Times are at 7.83 MHz.
 | `PT_Poll` with one keep-alive in | 4,132 | 0.53 |
 | `PT_Send`, fast, 32 bytes | 2,514 | 0.32 |
 | `PT_Send`, reliable, 32 bytes | 4,874 | 0.62 |
-| `PT_Broadcast`, fast, 32 bytes to eight | 21,074 | 2.7 |
+| `PT_Broadcast`, fast, 32 bytes to eight | 12,002 | 1.5 |
 | a fast message in, 32 bytes, to the end of its callback | 2,110 | 0.27 |
 | `PT_Poll` with one reliable message of 32 bytes in | 4,432 | 0.57 |
 | `PT_Poll` with twenty reliable messages of 8 bytes in one read | 16,562 | 2.1 |
@@ -169,7 +169,7 @@ larger part of a game's traffic.
 
 | In a game of four Macs, and when one comes or goes | ms |
 |---|---:|
-| a second of a game: PeerTalk's share of it | 31.5 |
+| a second of a game: PeerTalk's share of it | 28.2 |
 | its longest poll | 3.3 |
 | a fast message out, 40 bytes, to one | 0.32 |
 | a reliable one out | 0.62 |

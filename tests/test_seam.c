@@ -1980,6 +1980,44 @@ static void test_broadcast_results(void)
     reset_all_peers();
 }
 
+/* A fast broadcast is one datagram, made once, to every peer with a link */
+static void test_broadcast_fast(void)
+{
+    PT_Context *pub = (PT_Context *)g_ctx;
+    PT_Peer_Internal *p, *q;
+    PT_PlatformOps *saved = install_mock_ops();
+
+    printf("[broadcast_fast]\n");
+    reset_all_peers();
+    g_ctx->message_types[MSG_TYPE] = PT_FAST;
+    p = fresh_peer(PT_PEER_CONNECTED);
+    q = &g_ctx->peers[1];
+    q->in_use = 1;
+    q->state = PT_PEER_CONNECTED;
+    q->linked = 0;
+    g_ctx->peer_top = 2;
+    reset_recorders();
+    g_ctx->current_time = 1000;
+    p->last_fast = q->last_fast = 0;
+
+    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2) == PT_OK &&
+          g_udp_last_len == PT_UDP_HEADER_SIZE + 2 &&
+          memcmp(g_udp_last + PT_UDP_HEADER_SIZE, "hi", 2) == 0,
+          "the datagram is what was given");
+    CHECK(p->last_fast == 1000 && q->last_fast == 0,
+          "sent to the linked one, and not to the other");
+    q->linked = 1;
+    CHECK(PT_Broadcast(pub, MSG_TYPE, "yo", 2) == PT_OK &&
+          p->last_fast == 1000 && q->last_fast == 1000, "and to both");
+    g_ctx->current_time = 2000;
+    CHECK(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, "hi", 2) == PT_OK &&
+          p->last_fast == 2000 && q->last_fast == 1000, "PT_Send: to one");
+
+    g_ctx->message_types[MSG_TYPE] = PT_RELIABLE;
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
 /* Chunk reassembly must accept only the next expected chunk of the SAME
    message.  A forged total in a later chunk, or a duplicated chunk, used to
    deliver a message with a bad length or a hole; now it must be dropped and
@@ -8012,6 +8050,7 @@ static void (*const g_tests[])(void) = {
     test_incoming_size_limit,
     test_fast_size_limit,
     test_broadcast_results,
+    test_broadcast_fast,
     test_chunk_forged_total,
     test_chunk_duplicate,
     test_chunk_out_of_order,
