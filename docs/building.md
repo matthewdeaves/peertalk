@@ -64,9 +64,10 @@ cmake -B build-carbon -DPT_PLATFORM=OT \
 cmake --build build-68k
 ```
 
-With no `CMAKE_BUILD_TYPE` and no `CFLAGS`, a build of PeerTalk itself is
-compiled with `-O2`. As part of your own project it takes your project's
-flags: ask for `-O2` there, or a 68000 takes nearly twice as long.
+With no `CMAKE_BUILD_TYPE` and no `CFLAGS`, PeerTalk is compiled with `-O2`;
+without optimising, a 68000 takes nearly twice as long. As part of your own
+project it takes the build type and the flags you have set before you add it, and
+`-O2` if those say nothing of optimising.
 
 ## Running it on a classic Mac
 

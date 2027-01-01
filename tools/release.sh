@@ -44,11 +44,15 @@ ctest --test-dir /tmp/build --output-on-failure
 # the library the tests were linked with, not a second build
 arch=$(uname -m)
 mkdir -p /tmp/pkg/include /tmp/pkg/lib
-cp include/peertalk.h /tmp/pkg/include/
+cp include/peertalk.h /clog/include/clog.h /tmp/pkg/include/
 cp /tmp/build/libpeertalk.a /tmp/build/clog/libclog.a /tmp/pkg/lib/
 cp -r README.md LICENSE docs examples ARCHITECTURE.md /tmp/pkg/
 tar czf "/out/libpeertalk-posix-linux-$arch.tar.gz" -C /tmp/pkg \
     include lib README.md LICENSE docs examples ARCHITECTURE.md
+
+# the package must be enough for the example, with nothing beside it
+gcc -I/tmp/pkg/include -o /tmp/chat /tmp/pkg/examples/chat.c \
+    -L/tmp/pkg/lib -lpeertalk -lclog
 
 tar czf /out/peertalk-sdk-source.tar.gz include/peertalk.h \
     include/peertalk_server.h src/core/ src/platform/ CMakeLists.txt \
@@ -65,7 +69,7 @@ inside "$RETRO68_IMAGE" <<'CLASSIC'
 CLOG_DIR=/clog RETRO68_TOOLCHAIN=/Retro68-build/toolchain \
     /src/tools/build-classic.sh /tmp/classic
 mkdir -p /tmp/pkg/include
-cp /src/include/peertalk.h /tmp/pkg/include/
+cp /src/include/peertalk.h /clog/include/clog.h /tmp/pkg/include/
 cp /src/LICENSE /tmp/pkg/
 for name in 68k-mactcp 68k-ot ppc-mactcp ppc-ot carbon; do
     mkdir "/tmp/pkg/$name"
@@ -83,7 +87,7 @@ previous=$(git -C "$repo" describe --tags --abbrev=0 "$tag^" 2>/dev/null || true
 ## What's in this release
 
 - \`libpeertalk-posix-linux-*.tar.gz\`: the static libraries for Linux
-  (PeerTalk and clog, which it logs through) and the header
+  (PeerTalk and clog, which it logs through) and the headers
 - \`libpeertalk-classic-mac.tar.gz\`: the same for classic Macs: 68k and
   PowerPC, MacTCP and Open Transport, and Carbon
 - \`peertalk-sdk-source.tar.gz\`: everything needed for \`add_subdirectory()\`
@@ -93,9 +97,9 @@ previous=$(git -C "$repo" describe --tags --abbrev=0 "$tag^" 2>/dev/null || true
 
 NOTES
     if [ -n "$previous" ]; then
-        git -C "$repo" log --oneline -n 50 "$previous..$tag^"
+        git -C "$repo" log --oneline --first-parent -n 50 "$previous..$tag"
     else
-        git -C "$repo" log --oneline -n 20 "$tag^"
+        git -C "$repo" log --oneline --first-parent -n 20 "$tag"
     fi
 } > "$out/notes.md"
 

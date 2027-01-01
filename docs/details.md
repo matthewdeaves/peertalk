@@ -172,7 +172,9 @@ What a game gains:
 - The others are told that a player has left, not that the link broke: each
   linked machine is told straight, as well as by broadcast. A real Mac SE heard
   30 of 30 quits of an Open Transport Mac as left, and 30 of 30 of a MacTCP one.
-  With the broadcast alone it was 0 of 10 and 2 of 10.
+  With the broadcast alone, in an earlier build, it was 0 of 10 and 2 of 10.
+- PeerTalk and clog are optimised also where your project does not ask for it.
+  Without, a 68000 took nearly twice as long in them.
 - A busy moment no longer costs the link: a full send queue refuses the send.
 - The game hears of another machine once it is really there, with its name.
 - A Mac with no link free says so, and is dialled again later.
