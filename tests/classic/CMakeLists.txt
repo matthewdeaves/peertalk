@@ -4,6 +4,13 @@
 get_target_property(clog_dir clog SOURCE_DIR)
 set(src ${PROJECT_SOURCE_DIR}/src)
 
+# The test list is asked for and run by hand below, so a cross build's emulator
+# has to be named there. Empty in a host build.
+set(emulator "")
+foreach(word IN LISTS CMAKE_CROSSCOMPILING_EMULATOR)
+    string(APPEND emulator "\"${word}\" ")
+endforeach()
+
 foreach(backend mactcp ot)
     if(backend STREQUAL "mactcp")
         set(define PT_PLATFORM_MACTCP)
@@ -53,14 +60,14 @@ foreach(backend mactcp ot)
     # One ctest test for each name the program lists, so it is asked when
     # ctest runs. No list (not built, or broken) is a failing test.
     file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${backend}-tests.cmake
-         CONTENT "execute_process(COMMAND \"$<TARGET_FILE:test_${backend}>\"
+         CONTENT "execute_process(COMMAND ${emulator}\"$<TARGET_FILE:test_${backend}>\"
                 OUTPUT_VARIABLE names RESULT_VARIABLE result TIMEOUT 20)
 string(REGEX MATCHALL \"[^\\n]+\" names \"\${names}\")
 if(NOT result EQUAL 0 OR NOT names)
     add_test(classic_${backend} false)
 endif()
 foreach(name IN LISTS names)
-    add_test(classic_${backend}.\${name} \"$<TARGET_FILE:test_${backend}>\" \${name})
+    add_test(classic_${backend}.\${name} ${emulator}\"$<TARGET_FILE:test_${backend}>\" \${name})
     set_tests_properties(classic_${backend}.\${name} PROPERTIES TIMEOUT 20)
 endforeach()
 ")

@@ -4374,7 +4374,12 @@ int clock_gettime(clockid_t id, struct timespec *ts)
     const char *start = getenv("PT_SEAM_CLOCK");
     int result;
 
-    if (!real) *(void **)&real = dlsym(RTLD_NEXT, "clock_gettime");
+    /* A 32-bit glibc with a 64-bit time_t gives this function another name:
+       the plain one fills the old, shorter timespec. */
+    if (!real) {
+        *(void **)&real = dlsym(RTLD_NEXT, sizeof(time_t) > sizeof(long)
+                                ? "__clock_gettime64" : "clock_gettime");
+    }
     result = real(id, ts);
     if (result != 0 || id != CLOCK_MONOTONIC) return result;
     if (start) {

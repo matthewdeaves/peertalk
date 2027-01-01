@@ -206,6 +206,21 @@ static void stop(void)
 
 /* ---- the tests ---- */
 
+/* qemu-user, which runs the PowerPC build, sets SO_BINDTODEVICE but cannot
+   be asked about it. */
+static int can_ask_interface(void)
+{
+    char name[IF_NAMESIZE] = "";
+    socklen_t len = sizeof(name);
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    int can = getsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, name, &len) == 0;
+
+    if (!can) printf("  cannot ask a socket its interface: %s\n",
+                     strerror(errno));
+    close(fd);
+    return can;
+}
+
 static int kept_to_lo(int fd)
 {
     char name[IF_NAMESIZE] = "";
@@ -239,8 +254,10 @@ static void test_open(void)
     close(taken);
 
     CHECK(PT_ServerOpen("lo") == PT_OK, "the port is free again");
-    CHECK(kept_to_lo(g.discovery) && kept_to_lo(g.listener) &&
-          kept_to_lo(g.messages), "on this interface only");
+    if (can_ask_interface()) {
+        CHECK(kept_to_lo(g.discovery) && kept_to_lo(g.listener) &&
+              kept_to_lo(g.messages), "on this interface only");
+    }
     CHECK(PT_ServerOpen("lo") == PT_ERR_ALREADY_RUNNING, "once is enough");
     CHECK(PT_ServerClosed() == NULL, "open");
     PT_ServerClose();
