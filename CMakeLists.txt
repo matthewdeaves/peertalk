@@ -69,7 +69,7 @@ if(NOT TARGET clog)
         message(STATUS "Fetching clog from GitHub")
         FetchContent_Declare(clog
             GIT_REPOSITORY https://github.com/matthewdeaves/clog.git
-            GIT_TAG        v1.7.3
+            GIT_TAG        v1.7.4
             GIT_SHALLOW    TRUE
         )
         set(CLOG_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -124,6 +124,18 @@ endif()
 # The same flag where PeerTalk is part of another project, for its files and
 # for those of whatever links it.
 target_compile_options(peertalk PUBLIC ${PT_M68K_FLAGS})
+
+# And -O2 there too, where that project has said nothing of it by now: flags set
+# after add_subdirectory do not reach PeerTalk. (Alone, see the top.)
+set(PT_OPTIMISE "")
+get_directory_property(given COMPILE_OPTIONS)
+if(NOT CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR
+   AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang"
+   AND NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES
+   AND NOT "${CMAKE_C_FLAGS};${given}" MATCHES "(^|[ ;])-O")
+    set(PT_OPTIMISE -O2)
+endif()
+target_compile_options(peertalk PRIVATE ${PT_OPTIMISE})
 
 # Retro68: suppress warnings that Classic Mac headers trigger
 if(PT_PLATFORM STREQUAL "MACTCP" OR PT_PLATFORM STREQUAL "OT")
@@ -234,6 +246,7 @@ if(PT_PLATFORM STREQUAL "POSIX" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set_target_properties(peertalk_server PROPERTIES C_STANDARD 90)
     target_compile_options(peertalk_server PRIVATE -Wall -Wextra
         -Wdeclaration-after-statement)
+    target_compile_options(peertalk_server PRIVATE ${PT_OPTIMISE})
     target_link_libraries(peertalk_server PRIVATE clog)
 endif()
 

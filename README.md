@@ -150,7 +150,7 @@ These pages and the examples describe 2.0.0. Coming from 1.x, see
 include(FetchContent)
 set(CLOG_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(PEERTALK_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-FetchContent_Declare(clog GIT_TAG v1.7.3 GIT_SHALLOW TRUE
+FetchContent_Declare(clog GIT_TAG v1.7.4 GIT_SHALLOW TRUE
     GIT_REPOSITORY https://github.com/matthewdeaves/clog.git)
 FetchContent_Declare(peertalk GIT_TAG v2.0.0 GIT_SHALLOW TRUE
     GIT_REPOSITORY https://github.com/matthewdeaves/peertalk.git)
