@@ -365,7 +365,6 @@ static int server_next_event(PT_Context_Internal *ctx, PT_Event *out)
     if (g_posix.ev_round != ctx) {
         int i;
 
-        service_closing(ctx);
         posix_select_round(ctx);
         g_posix.ev_round = ctx;
         for (i = 0; served && i < ctx->max_peers; i++) {
@@ -554,9 +553,8 @@ static int old_link_first(PT_Context_Internal *ctx, unsigned long ip)
     const PT_Peer_Internal *p = pt_find_peer_by_ip(ctx, ip);
     int waiting = 0;
 
-    if (!p || p->state != PT_PEER_CONNECTED || p->platform_peer.tcp_fd < 0) {
-        return 0;
-    }
+    /* with no socket, nothing is muted and ioctl() fails: 0 below */
+    if (!p || p->state != PT_PEER_CONNECTED) return 0;
     return served_of(ctx)->muted[p - ctx->peers] ||
            (ioctl(p->platform_peer.tcp_fd, FIONREAD, &waiting) == 0 &&
             waiting > PT_DEFAULT_TCP_RECV);
