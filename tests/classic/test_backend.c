@@ -2831,6 +2831,39 @@ static void t_udp_reopen(void)
     CHECK(fake_open_handles() == open, "had back");
 }
 
+#ifndef PT_PLATFORM_OT
+/* Each of the two ports (the nth UDPCreate) is asked for again once a second,
+   no sooner, until it is had. */
+static void t_udp_retry(void)
+{
+    int nth, open;
+    for (nth = 1; nth <= 2; nth++) {
+        start();
+        fake_ticks += 100000;
+        open = fake_open_handles();
+        PT_StopDiscovery(ctx);
+        fake_fail_udp = nth;
+        CHECK(PT_StartDiscovery(ctx) != PT_OK, "one port is not had");
+        fake_fail_udp = 1;
+        fake_ticks += 59;
+        poll_n(3);
+        CHECK(fake_fail_udp == 1, "not asked again within a second");
+        fake_ticks += 1;
+        poll_n(1);
+        CHECK(fake_fail_udp == 0, "asked again after it");
+        fake_ticks += 59;
+        fake_fail_udp = 1;
+        poll_n(3);
+        CHECK(fake_fail_udp == 1, "and a second passes again");
+        fake_fail_udp = 0;
+        fake_ticks += 1;
+        poll_n(1);
+        CHECK(fake_open_handles() == open, "had back");
+        PT_Shutdown(ctx);
+    }
+}
+#endif
+
 /* A restart that waited on a write is finished by a later poll. */
 static void t_udp_restart_waits(void)
 {
@@ -3432,6 +3465,9 @@ static const Test tests[] = {
     {"stream_heals", t_stream_heals},
     {"restart_one_listener", t_restart_one_listener},
     {"udp_reopen", t_udp_reopen},
+#ifndef PT_PLATFORM_OT
+    {"udp_retry", t_udp_retry},
+#endif
     {"udp_restart_waits", t_udp_restart_waits},
     {"listen_fails_once", t_listen_fails_once},
     {"dial_and_listener", t_dial_and_listener},
