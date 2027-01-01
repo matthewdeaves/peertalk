@@ -2192,6 +2192,20 @@ static void t_shutdown_resets(void)
 }
 
 #ifdef PT_PLATFORM_OT
+/* Open Transport queues the leave.  Links reset before it is on the wire read
+   at the far end as an error, not a quit. */
+static void t_quit_says_so_first_ot(void)
+{
+    unsigned long before;
+    start();
+    accept_one(PEER_IP);
+    fake_udp_stall_for(4);
+    before = fake_ticks;
+    PT_Shutdown(ctx);
+    CHECK(fake_releases_over_writes == 0, "the leave is out before the reset");
+    CHECK(fake_released_at - before <= 8, "and quitting is not held up");
+}
+
 /* PT_Shutdown resets a link that has news nobody has read: else OT refuses
    the reset, and the link closes the slow way on the listener's port. */
 static void t_shutdown_resets_unread(void)
@@ -3709,6 +3723,9 @@ static const Test tests[] = {
     {"call_behind_goodbye", t_call_behind_goodbye},
     {"dial_answered_and_closed", t_dial_answered_and_closed},
     {"read_into_part_full", t_read_into_part_full},
+#ifdef PT_PLATFORM_OT
+    {"quit_says_so_first", t_quit_says_so_first_ot},
+#endif
 #ifdef PT_PLATFORM_MACTCP
     {"quit_waits_a_while", t_quit_waits_a_while},
     {"quit_says_so_first", t_quit_says_so_first},

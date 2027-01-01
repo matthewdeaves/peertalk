@@ -28,6 +28,7 @@
 
 #include <OpenTransport.h>
 #include <OpenTransportProviders.h>
+#include <Events.h>
 
 #if !TARGET_API_MAC_CARBON
 /*
@@ -55,6 +56,7 @@
 #define PT_ROUND_WINDOW()   ((void)0)
 #endif
 
+#define LEAVE_TICKS         6       /* for the goodbye to go before the links */
 #define CLOSING_DRAIN_MAX   8       /* events consumed per step */
 
 /* Event flag bit indices for OTAtomicSetBit/ClearBit (0-7 per byte).
@@ -692,11 +694,22 @@ fail:
     return status;
 }
 
+/* Open Transport sends the queued leave some ticks later, and says nothing
+   when it has.  Links reset before then read at the far end as an error. */
+static void send_leave_first(void)
+{
+    unsigned long start = TickCount();
+
+    while (TickCount() - start < LEAVE_TICKS)
+        ;
+}
+
 static void ot_shutdown(PT_Context_Internal *ctx)
 {
     int i;
 
     pt_mac_leave_unwatch();
+    send_leave_first();
     for (i = 0; i < OT_MAX_ENDPOINTS; i++) {   /* mull-ignore: cxx_lt_to_le, one past is no endpoint */
         if (g_ot.tcp_eps[i].ep != kOTInvalidEndpointRef) {
             reset_link(g_ot.tcp_eps[i].ep);
