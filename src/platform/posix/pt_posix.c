@@ -75,7 +75,7 @@ typedef struct {
        one lifecycle event handed back per call). */
     fd_set ev_readfds;
     fd_set ev_writefds;
-    int    ev_have_select;  /* select() done for this round? */
+    const PT_Context_Internal *ev_round; /* whose select() the sets hold */
     int    ev_cursor;       /* next peer index to examine */
 
     PosixClosing closing[PT_MAX_PEERS]; /* by peer slot */
@@ -860,10 +860,10 @@ static int posix_next_event(PT_Context_Internal *ctx, PT_Event *out)
 {
     int i;
 
-    if (!g_posix.ev_have_select) {
+    if (g_posix.ev_round != ctx) {
         service_closing(ctx);
         posix_select_round(ctx);
-        g_posix.ev_have_select = 1;
+        g_posix.ev_round = ctx;
     }
 
     for (i = g_posix.ev_cursor; i < ctx->max_peers; i++) {
@@ -899,7 +899,7 @@ static int posix_next_event(PT_Context_Internal *ctx, PT_Event *out)
     }
 
     /* Round drained */
-    g_posix.ev_have_select = 0;
+    g_posix.ev_round = NULL;
     out->type = PT_EVT_NONE;
     out->peer = NULL;
     return 0;

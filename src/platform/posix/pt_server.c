@@ -294,6 +294,8 @@ static void server_shutdown(PT_Context_Internal *ctx)
         }
     }
     if (served) served->ctx = NULL;
+    /* the next context may be given this one's memory */
+    if (g_posix.ev_round == ctx) g_posix.ev_round = NULL;
 }
 
 /* Announcements and leaving: to each machine that runs this program. */
@@ -358,12 +360,12 @@ static int server_next_event(PT_Context_Internal *ctx, PT_Event *out)
 {
     const Served *served = served_of(ctx);
 
-    if (!g_posix.ev_have_select) {
+    if (g_posix.ev_round != ctx) {
         int i;
 
         service_closing(ctx);
         posix_select_round(ctx);
-        g_posix.ev_have_select = 1;
+        g_posix.ev_round = ctx;
         for (i = 0; served && i < ctx->max_peers; i++) {
             int fd = ctx->peers[i].platform_peer.tcp_fd;
 
@@ -467,6 +469,21 @@ static long read_datagram(int fd, unsigned char *buf, size_t size,
     return (long)n;
 }
 
+/* What is read here reaches the app outside PT_Poll, and a callback may call
+   PT_Shutdown: the context must last until the read is handled.  The core
+   does the same for its own calls. */
+static void hold(PT_Context_Internal *ctx)
+{
+    ctx->api_depth++;
+}
+
+static void release(PT_Context_Internal *ctx)
+{
+    if (--ctx->api_depth == 0 && ctx->shutdown_pending) {
+        PT_Shutdown((PT_Context *)ctx);
+    }
+}
+
 static void receive_discovery(void)
 {
     unsigned char buf[PT_DISCOVERY_MAX + 16];
@@ -477,9 +494,12 @@ static void receive_discovery(void)
         long n = read_datagram(g.discovery, buf, sizeof(buf), &ip);
         if (n < 0) return;
         for (i = 0; i < PT_SERVER_CONTEXTS; i++) {
-            if (g.served[i].ctx) {
-                pt_discovery_receive(g.served[i].ctx, buf, (size_t)n, ip);
-            }
+            PT_Context_Internal *ctx = g.served[i].ctx;
+
+            if (!ctx) continue;
+            hold(ctx);
+            pt_discovery_receive(ctx, buf, (size_t)n, ip);
+            release(ctx);
         }
     }
 }
@@ -496,7 +516,10 @@ static void receive_messages(void)
 
         if (n < 0) return;
         ctx = context_for(ip);
-        if (ctx) pt_messaging_process_udp_data(ctx, buf, (size_t)n, ip);
+        if (!ctx) continue;
+        hold(ctx);
+        pt_messaging_process_udp_data(ctx, buf, (size_t)n, ip);
+        release(ctx);
     }
 }
 
@@ -557,7 +580,9 @@ static void receive_connections(void)
             close(fd);                  /* it will call again */
             continue;
         }
+        if (ctx) hold(ctx);
         adopt_inbound(ctx, fd, from.sin_addr.s_addr);
+        if (ctx) release(ctx);
     }
 }
 

@@ -1038,6 +1038,101 @@ static void test_silent_machine(void)
     stop();
 }
 
+/* ---- PT_Shutdown from a callback ---- */
+
+static void shut_heard(PT_Peer *peer, unsigned char type, const void *data,
+                       size_t len, void *user)
+{
+    Program *p = (Program *)user;
+
+    (void)peer;
+    (void)type;
+    (void)data;
+    (void)len;
+    PT_Shutdown(p->pt);
+    p->pt = NULL;
+}
+
+static void shut_gone(PT_Peer *peer, PT_DisconnectReason why, void *user)
+{
+    Program *p = (Program *)user;
+
+    (void)peer;
+    (void)why;
+    PT_Shutdown(p->pt);
+    p->pt = NULL;
+}
+
+/* What PT_ServerReceive reads reaches the app outside PT_Poll: a callback
+   there may end the context while more is still being done with it. */
+static void test_shutdown_in_receive(void)
+{
+    static const unsigned char fast[] = {0, 2, FAST_T, 'f', '!'};
+    static PT_Context_Internal said;
+    int leave, udp, link;
+
+    for (leave = 0; leave < 2; leave++) {
+        start();
+        announce("127.0.0.2", "alpha");
+        link = dial("127.0.0.2");
+        say(link, "x");
+        udp = machine_socket("127.0.0.2", SOCK_DGRAM, 0);
+        if (leave) {
+            PT_OnDisconnected(g_alpha.pt, shut_gone, &g_alpha);
+            memset(&said, 0, sizeof(said));
+            strcpy(said.name, "mac");
+            strcpy(said.app_id, "alpha");
+            pt_discovery_build_packet(&said);
+            said.discovery_pkt[5] = PT_DISCOVERY_FLAG_LEAVE;
+            send_to(udp, PT_DISCOVERY_PORT, said.discovery_pkt,
+                    said.discovery_pkt_len);
+        } else {
+            PT_OnMessage(g_alpha.pt, FAST_T, shut_heard, &g_alpha);
+            send_to(udp, PT_UDP_MSG_PORT, fast, sizeof(fast));
+            send_to(udp, PT_UDP_MSG_PORT, fast, sizeof(fast));
+        }
+        pause_ms(20);
+        pump();
+        CHECK(g_alpha.pt == NULL, "shut down from the callback");
+        CHECK(closed(link), "and its link with it");
+        close(udp);
+        close(link);
+        stop();
+    }
+}
+
+/* A poll cut short leaves nothing of its round for the next context. */
+static void test_round_cut_short(void)
+{
+    static const unsigned char frame[] = {0, 1, RELIABLE_T, 0, 'y'};
+    unsigned char f[PT_TCP_HEADER_SIZE + 1];
+    int a, b;
+
+    start();
+    announce("127.0.0.2", "alpha");
+    announce("127.0.0.3", "beta");
+    a = dial("127.0.0.2");
+    say(a, "x");
+    b = dial("127.0.0.3");
+    say(b, "x");
+    PT_OnMessage(g_alpha.pt, RELIABLE_T, shut_heard, &g_alpha);
+    memset(f, 0, sizeof(f));
+    memcpy(f, frame, 3);
+    f[PT_TCP_HEADER_SIZE] = 'y';
+    CHECK(send(a, f, sizeof(f), MSG_NOSIGNAL) == (ssize_t)sizeof(f), "said");
+    CHECK(send(b, f, sizeof(f), MSG_NOSIGNAL) == (ssize_t)sizeof(f), "said");
+    pause_ms(20);
+    PT_ServerReceive();
+    PT_Poll(g_alpha.pt);
+    CHECK(g_alpha.pt == NULL, "alpha stopped in its poll");
+    g_beta.messages = 0;
+    PT_Poll(g_beta.pt);
+    CHECK(g_beta.messages == 1, "beta's next poll reads its own link");
+    close(a);
+    close(b);
+    stop();
+}
+
 int main(void)
 {
     static void (*const tests[])(void) = {
@@ -1046,7 +1141,7 @@ int main(void)
         test_calls_a_second, test_interface_made_anew, test_open_fails,
         test_names_offered, test_retries, test_sends, test_rounds,
         test_descriptor_zero, test_callers_apart, test_connected_once,
-        test_silent_machine
+        test_silent_machine, test_shutdown_in_receive, test_round_cut_short
     };
     size_t i;
 
