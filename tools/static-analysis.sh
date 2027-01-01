@@ -30,7 +30,14 @@ rc=0
 fail() { echo "FAIL: $1" >&2; rc=1; }
 
 SDK=(src/core/pt_core.c src/core/pt_memory.c src/core/pt_discovery.c
-     src/core/pt_messaging.c src/core/pt_link.c src/platform/posix/pt_posix.c)
+     src/core/pt_messaging.c src/core/pt_link.c src/core/pt_error.c
+     src/platform/posix/pt_posix.c)
+# peertalk_server (peertalk_server.h) is a second library, on Linux only
+TARGETS=(peertalk)
+if [ "$(uname)" = Linux ]; then
+    SDK+=(src/platform/posix/pt_server.c)
+    TARGETS+=(peertalk_server)
+fi
 INC=(-DPT_PLATFORM_POSIX -I include -I src/core -I "$clog/include")
 cd "$repo" || exit 1
 
@@ -44,7 +51,7 @@ c89)
     echo "== C89 declarations, SDK sources =="
     if cmake -S "$repo" -B "$out/c89" -DCLOG_DIR="$clog" -DCMAKE_C_FLAGS=-Werror \
         > "$out/c89.txt" 2>&1 \
-        && cmake --build "$out/c89" --clean-first --target peertalk >> "$out/c89.txt" 2>&1; then
+        && cmake --build "$out/c89" --clean-first --target "${TARGETS[@]}" >> "$out/c89.txt" 2>&1; then
         echo "ok"
     else
         grep -E 'error' "$out/c89.txt" | head -20
@@ -115,7 +122,7 @@ $("$cl" -cc1 -analyzer-checker-help-developer 2>/dev/null)"
     rm -rf "$out/scan-tree"
     if "${analyze[@]}" cmake -S "$repo" -B "$out/scan-tree" -DCLOG_DIR="$clog" \
         > "$out/scan-build.log" 2>&1 \
-        && "${analyze[@]}" cmake --build "$out/scan-tree" --target peertalk \
+        && "${analyze[@]}" cmake --build "$out/scan-tree" --target "${TARGETS[@]}" \
             >> "$out/scan-build.log" 2>&1 \
         && ! grep -qE '^error:|encountered problems' "$out/scan-build.log"; then
         echo "ok"

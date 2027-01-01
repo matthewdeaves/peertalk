@@ -31,17 +31,7 @@
 #include <fcntl.h>
 #include <errno.h>
 
-unsigned short seam_port[3];
-
-static int g_checks, g_failures;
-
-#define CHECK(cond, msg) do {                                       \
-        g_checks++;                                                 \
-        if (!(cond)) {                                              \
-            g_failures++;                                           \
-            printf("  FAIL: %s  (%s:%d)\n", (msg), __FILE__, __LINE__); \
-        }                                                           \
-    } while (0)
+#include "check.h"
 
 /* ------------------------------------------------------------------ */
 /* Stand-ins                                                           */
@@ -471,22 +461,6 @@ static void peer_out(PT_Peer_Internal *p)
 /* ------------------------------------------------------------------ */
 /* Starting and stopping                                               */
 /* ------------------------------------------------------------------ */
-
-static void free_ports(void)
-{
-    int i, fd[3];
-    for (i = 0; i < 3; i++) {
-        struct sockaddr_in a;
-        socklen_t len = sizeof(a);
-        fd[i] = socket(AF_INET, i == 1 ? SOCK_STREAM : SOCK_DGRAM, 0);
-        memset(&a, 0, sizeof(a));
-        a.sin_family = AF_INET;
-        if (bind(fd[i], (struct sockaddr *)&a, sizeof(a)) != 0 ||
-            getsockname(fd[i], (struct sockaddr *)&a, &len) != 0) exit(2);
-        seam_port[i] = ntohs(a.sin_port);
-    }
-    for (i = 0; i < 3; i++) close(fd[i]);
-}
 
 static int no_socket_left(void)
 {

@@ -223,6 +223,20 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
                       WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} USES_TERMINAL)
 endif()
 
+# For a server that is several programs at once (include/peertalk_server.h):
+# the same library with pt_server.c in place of pt_posix.c.
+if(PT_PLATFORM STREQUAL "POSIX" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_library(peertalk_server STATIC EXCLUDE_FROM_ALL ${CORE_SOURCES}
+        src/platform/posix/pt_server.c)
+    target_include_directories(peertalk_server PUBLIC include)
+    target_include_directories(peertalk_server PRIVATE src/core)
+    target_compile_definitions(peertalk_server PRIVATE PT_PLATFORM_POSIX)
+    set_target_properties(peertalk_server PROPERTIES C_STANDARD 90)
+    target_compile_options(peertalk_server PRIVATE -Wall -Wextra
+        -Wdeclaration-after-statement)
+    target_link_libraries(peertalk_server PRIVATE clog)
+endif()
+
 # Test and demo applications (skip when used as a subdirectory)
 # The release source package has no tests/ directory.
 if(NOT PEERTALK_BUILD_TESTS OR NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests")
@@ -270,6 +284,17 @@ if(PT_PLATFORM STREQUAL "POSIX")
         -include ${CMAKE_CURRENT_SOURCE_DIR}/tests/seam_ports.h)
     target_link_libraries(test_posix PRIVATE clog)
 
+    # The server (peertalk_server.h): it includes pt_server.c.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(test_server tests/test_server.c ${CORE_SOURCES})
+        target_include_directories(test_server PRIVATE include src/core)
+        target_compile_definitions(test_server PRIVATE ${PLATFORM_DEFINE})
+        set_target_properties(test_server PROPERTIES C_STANDARD 11)
+        target_compile_options(test_server PRIVATE -Wall -Wextra
+            -include ${CMAKE_CURRENT_SOURCE_DIR}/tests/seam_ports.h)
+        target_link_libraries(test_server PRIVATE clog)
+    endif()
+
     # The core on a pretend network (tests/sim): hours of eight machines in
     # simulated time (soak), and whatever a stranger can send (fuzz).
     option(PT_FUZZ "Let libFuzzer drive test_fuzz (clang)" OFF)
@@ -303,6 +328,9 @@ if(PT_PLATFORM STREQUAL "POSIX")
             endforeach()
         endif()
         add_test(NAME test_posix COMMAND test_posix)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            add_test(NAME test_server COMMAND test_server)
+        endif()
         # A 1.x callback must not compile: passes only on that error.
         add_library(old_callback OBJECT EXCLUDE_FROM_ALL
                     tests/must_not_compile/old_callback.c)

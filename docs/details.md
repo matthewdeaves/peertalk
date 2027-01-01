@@ -246,8 +246,10 @@ New:
 
 - `PT_SetAppID`. A program that does not call it behaves as before.
 - `PT_ErrorString`, a plain sentence for any status.
-- `pt_other_app.h` in `src/platform/posix`, not part of the interface: for a
-  program that serves several identities on one machine.
+- `peertalk_server.h` and the CMake target `peertalk_server` (Linux), for a
+  server that is several programs on one machine, one context each. A program
+  that included `pt_posix.c` to do this includes that header instead, and
+  `PT_OnOtherApp` is declared there (`pt_other_app.h` is gone).
 - `PT_GetPeerIP` and `PT_GetLocalIP`, the addresses as numbers.
   `PT_GetLocalIP(ctx, peer)` is this machine's address as that peer sees it.
 - `PT_SetPeerData` and `PT_GetPeerData`, a pointer of the program's own on a peer.

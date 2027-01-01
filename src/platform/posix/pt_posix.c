@@ -9,7 +9,7 @@
 #endif
 
 #include "pt_internal.h"  /* IWYU pragma: keep: used under the #ifdef */
-#include "pt_other_app.h"
+#include "peertalk_server.h"
 
 #ifdef PT_PLATFORM_POSIX
 
@@ -931,7 +931,7 @@ PT_PlatformOps *posix_get_ops(void)
 
 #endif /* PT_PLATFORM_POSIX */
 
-/* ---- for a hub (pt_other_app.h) ---- */
+/* ---- for a server (peertalk_server.h) ---- */
 
 void PT_OnOtherApp(PT_Context *ctx, PT_OtherAppCallback cb, void *user_data)
 {

@@ -32,6 +32,7 @@ jobs:
         run: |
           tar czf peertalk-sdk-source.tar.gz \
             include/peertalk.h \
+            include/peertalk_server.h \
             src/core/ \
             src/platform/ \
             CMakeLists.txt \
@@ -45,6 +46,7 @@ jobs:
         run: |
           mkdir /tmp/sdk && tar xzf peertalk-sdk-source.tar.gz -C /tmp/sdk
           cmake -S /tmp/sdk -B /tmp/sdk-build && cmake --build /tmp/sdk-build
+          cmake --build /tmp/sdk-build --target peertalk_server
 
       - name: Generate release notes
         id: notes

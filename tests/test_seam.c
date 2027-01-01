@@ -22,7 +22,7 @@
 #include "peertalk.h"
 #include "clog.h"
 #include "../src/core/pt_internal.h"
-#include "../src/platform/posix/pt_other_app.h"
+#include "peertalk_server.h"
 
 #include <stdio.h>
 #include <stdlib.h>   /* malloc, free */

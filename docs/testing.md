@@ -13,6 +13,7 @@
 | test_init_only | Init/shutdown | Memory allocation, error path validation |
 | test_seam | Core logic (white-box) | Event-seam transitions, framing/reassembly, discovery v2 parse, ranking, timeout sweeps, send-error paths, POSIX close and accept over loopback |
 | test_posix | POSIX backend (white-box) | One system call at a time: failures, full buffers, signals, interface lists |
+| test_server | `peertalk_server.h` (Linux) | Several programs on one interface over the loopback: who hears what, muting, calls a second, the interface made anew |
 | test_soak | Simulated time | Eight peers for hours on a pretend network: loss, delay, doubled and late datagrams, leavers, silent peers, the clock wrapping |
 | test_fuzz | Bytes from outside | Announcements, datagrams and TCP frames, damaged and cut anywhere |
 | net_node | LAN mesh | One node of `tools/mesh-test.sh`: ordered delivery, kill/restart, silent peer |
