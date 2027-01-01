@@ -70,8 +70,7 @@ flags: ask for `-O2` there, or a 68000 takes nearly twice as long.
 The POSIX backend also builds as a single universal Mach-O that runs on any
 Mac OS X 10.4–10.7 machine, PowerPC or Intel. It needs a vintage build host
 (Intel Lion with Xcode 3.2.6 / the 10.4u SDK), not CMake — see
-[tools/build-macosx-fat.md](https://github.com/matthewdeaves/peertalk/blob/main/tools/build-macosx-fat.md). CI cannot build it:
-there is no hosted machine with that compiler.
+[tools/build-macosx-fat.md](https://github.com/matthewdeaves/peertalk/blob/main/tools/build-macosx-fat.md).
 
 ```bash
 CLOG_DIR=~/clog tools/build-macosx-fat.sh   # run on the OS X build host
