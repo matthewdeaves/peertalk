@@ -142,10 +142,10 @@ times a second and polling every tick, takes this long in PeerTalk:
 | its longest poll | 3.3 |
 | a fast message out, 40 bytes, to one | 0.32 |
 | a reliable one out | 0.62 |
-| the longest join | 1.3 |
+| the longest join | 1.2 |
 | `PT_Disconnect` | 0.56 |
 | the poll that finds a peer gone silent | 5.2 |
-| `PT_Shutdown` | 1.7 |
+| `PT_Shutdown` | 2.4 |
 
 What a game should do with this:
 
@@ -164,6 +164,27 @@ The release after 1.14.1 is 2.0.0 because a call is gone, the message callback h
 shape and a full send queue no longer drops the link (below), not because the
 network changed: the wire format is that of 1.14. Build every machine's program with the same release
 all the same.
+
+What a game gains:
+
+- On an Open Transport Mac a player can quit and start again at once. Up to
+  1.14.1, a program that had disconnected and then quit left its port taken, and
+  the next start failed.
+- The others are told that a player has left, not that the link broke: each
+  linked machine is told straight, as well as by broadcast. In 10 quits each
+  from an Open Transport and a MacTCP Mac, 10 of 10 were heard as left; with
+  the broadcast alone, 0 of 10 and 2 of 10.
+- A busy moment no longer costs the link: a full send queue refuses the send.
+- The game hears of another machine once it is really there, with its name.
+- A Mac with no link free says so, and is dialled again later.
+- A failed start says why, in words a player can read (`PT_ErrorString`).
+- A Linux server can be several programs on one machine.
+
+Two limits of that "left". A leave is a UDP datagram and can be lost. It also
+carries nothing that says which run sent it, so one delayed past a quit and a
+restart would end the new link: the latest seen arrived 0.4 s after a quit, and
+the quickest a Mac was back and linked was 0.9 s. A MacTCP machine sends three
+straight leaves at a time, so with more links some hear the broadcast only.
 
 Change these names in your program:
 

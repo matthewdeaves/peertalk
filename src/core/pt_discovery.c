@@ -115,8 +115,8 @@ void pt_discovery_broadcast(PT_Context_Internal *ctx)
 
 /* One announcement with a flag other than the usual: we leave, or we have no
    link free.  To 1.x "full" is one more announcement.  A leave also goes
-   straight to each connected machine: a network card may drop the broadcast,
-   and the links' reset alone reads as a broken link. */
+   straight to each connected machine: a broadcast can arrive after the
+   link's reset, which alone reads as a broken link. */
 void pt_discovery_broadcast_flag(PT_Context_Internal *ctx, int flag)
 {
     PT_Peer_Internal *p;
