@@ -438,6 +438,37 @@ static void t_timeout_takes_the_blame(void)
     CHECK(fake_refusals() == 1, "only the older one is given up");
 }
 
+/* Of two accepts under way, one failed (none says which) and its caller
+   then gave up: that accounts for the failure, and the other is kept. */
+static void t_blame_used_once(void)
+{
+    int first;
+    fake_accept_cookie_opaque();
+    start();
+    first = fake_incoming(PEER_IP);
+    fake_incoming(OTHER_IP);
+    PT_Poll(ctx);                   /* both under way */
+    fake_late_accept_error(0);
+    fake_close(first, 0);
+    PT_Poll(ctx);
+    poll_n(3);
+    CHECK(fake_refusals() == 1 && g_conn == 1, "the other gets in");
+}
+
+/* More accepts fail at once than there are endpoints: each is given back. */
+static void t_accepts_keep_failing(void)
+{
+    int i;
+    start();
+    for (i = 0; i < PT_MAC_MAX_PEERS + 4; i++) {
+        fake_fail_accept_sync();
+        accept_one(PEER_IP);
+    }
+    CHECK(g_conn == 0 && fake_refusals() == i, "each is turned down");
+    accept_one(OTHER_IP);
+    CHECK(g_conn == 1, "and the next gets in");
+}
+
 /* A caller that gives up while we turn another away. */
 static void t_refusal_meets_abort(void)
 {
@@ -2651,6 +2682,56 @@ static void t_short_pool(void)
     CHECK(fake_allocated == 0 && fake_open_handles() == 0, "nothing left over");
 }
 
+/* A second call from a peer whose link is alive is turned away. */
+static void t_second_call(void)
+{
+    start();
+    accept_one(PEER_IP);
+    accept_one(PEER_IP);
+    CHECK(g_conn == 1 && g_disc == 0, "one link kept");
+}
+
+/* A call from a peer whose old link still holds a message and its end:
+   both are read first, and the new link takes its place. */
+static void t_call_behind_goodbye(void)
+{
+    unsigned char one[16];
+    int c;
+    start();
+    c = accept_one(PEER_IP);
+    fake_feed(c, one, frame(one, MSG_R, "bye", 3));
+    fake_close(c, 1);
+    fake_incoming(PEER_IP);
+    poll_n(3);
+    CHECK(g_msgs == 1 && g_disc == 1 && g_conn == 2, "in that order");
+}
+
+/* A dial answered and closed before the next poll: both are told. */
+static void answered_and_closed(int orderly)
+{
+    int c;
+    PT_Peer *p;
+    start();
+    g_conn = g_disc = g_errs = 0;
+    disc_pkt(OTHER_IP);
+    poll_n(2);
+    p = PT_GetPeer(ctx, 0);
+    CHECK(p && PT_Connect(ctx, p) == PT_OK, "dialling");
+    c = fake_dialed(OTHER_IP);
+    fake_dial_result(c, 1);
+    fake_close(c, orderly);
+    poll_n(4);
+    CHECK(g_conn == g_disc && g_disc + g_errs == 1,
+          orderly ? "the app is told it ended" : "or that it was reset");
+    PT_Shutdown(ctx);
+}
+
+static void t_dial_answered_and_closed(void)
+{
+    answered_and_closed(1);
+    answered_and_closed(0);
+}
+
 /* A read never writes past the receive buffer, however much of it a part of
    a message already fills. */
 static void t_read_into_part_full(void)
@@ -3514,6 +3595,8 @@ static const Test tests[] = {
     {"caller_gave_up", t_caller_gave_up},
     {"named_failure_beside_hung", t_named_failure_beside_hung},
     {"timeout_takes_the_blame", t_timeout_takes_the_blame},
+    {"blame_used_once", t_blame_used_once},
+    {"accepts_keep_failing", t_accepts_keep_failing},
     {"refusal_meets_abort", t_refusal_meets_abort},
     {"restart_clears_listener", t_restart_clears_listener},
     {"udp_error_consumed", t_udp_error_consumed},
@@ -3528,6 +3611,9 @@ static const Test tests[] = {
 #endif
     {"partial_send", t_partial_send},
     {"overflow", t_overflow},
+    {"second_call", t_second_call},
+    {"call_behind_goodbye", t_call_behind_goodbye},
+    {"dial_answered_and_closed", t_dial_answered_and_closed},
     {"read_into_part_full", t_read_into_part_full},
 #ifdef PT_PLATFORM_MACTCP
     {"quit_waits_a_while", t_quit_waits_a_while},
