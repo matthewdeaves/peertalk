@@ -891,6 +891,121 @@ static void test_rounds(void)
     stop();
 }
 
+/* ---- PT_Shutdown from a callback ---- */
+
+static int g_watched_after;     /* what is watched when PT_Shutdown returns */
+
+static void shut_alpha(void)
+{
+    PT_Shutdown(g_alpha.pt);
+    g_watched_after = watched();
+    g_alpha.pt = NULL;
+}
+
+static void shut_on_connected(PT_Peer *peer, void *user)
+{
+    (void)peer;
+    (void)user;
+    shut_alpha();
+}
+
+static void shut_on_message(PT_Peer *peer, unsigned char type,
+                            const void *data, size_t len, void *user)
+{
+    (void)peer;
+    (void)type;
+    (void)data;
+    (void)len;
+    (void)user;
+    shut_alpha();
+}
+
+/* A callback that PT_ServerReceive runs may call PT_Shutdown: the context
+   lasts until what was read has been handled. */
+static void test_shutdown_while_received(void)
+{
+    static const unsigned char fast[] = {0, 2, FAST_T, 'f', '!'};
+    int link, udp;
+
+    start();
+    announce("127.0.0.2", "alpha");
+    PT_OnConnected(g_alpha.pt, shut_on_connected, NULL);
+    g_watched_after = 0;
+    link = dial("127.0.0.2");
+    pump();
+    CHECK(g_watched_after == 4 && !g_alpha.pt, "linked: the link is there yet");
+    CHECK(watched() == 3 && closed(link), "and goes then");
+    close(link);
+    stop();
+
+    start();
+    announce("127.0.0.2", "alpha");
+    link = dial("127.0.0.2");
+    say(link, "x");
+    PT_OnMessage(g_alpha.pt, FAST_T, shut_on_message, NULL);
+    g_watched_after = 0;
+    udp = machine_socket("127.0.0.2", SOCK_DGRAM, 0);
+    send_to(udp, PT_UDP_MSG_PORT, fast, sizeof(fast));
+    pump();
+    CHECK(g_watched_after == 4 && !g_alpha.pt, "a datagram: the same");
+    CHECK(watched() == 3, "and then it is gone");
+    close(link);
+    close(udp);
+    stop();
+}
+
+/* PT_Shutdown from a callback of PT_Poll ends a round of reading half way.
+   The next context, which malloc may put where the old one was, must begin a
+   round of its own: its first PT_Poll reads what is there. */
+static void test_round_ends_with_its_context(void)
+{
+    static const unsigned char f[] = {0, 1, RELIABLE_T, 0, 'x'};
+    static PT_Context_Internal said;
+    int taken[8];
+    int link, udp, i;
+
+    free_ports();
+    CHECK(PT_ServerOpen("lo") == PT_OK, "open");
+    serve(&g_alpha, "alpha");
+    announce("127.0.0.2", "alpha");
+    link = dial("127.0.0.2");
+    say(link, "hello");
+    PT_OnMessage(g_alpha.pt, RELIABLE_T, shut_on_message, NULL);
+    CHECK(send(link, f, sizeof(f), MSG_NOSIGNAL) == (ssize_t)sizeof(f), "said");
+    pause_ms(20);
+    PT_Poll(g_alpha.pt);
+    CHECK(!g_alpha.pt, "shut down in the middle of the round");
+    close(link);
+
+    /* the new link gets a descriptor the old round has never seen */
+    for (i = 0; i < 8; i++) taken[i] = dup(1);
+
+    serve(&g_alpha, "alpha");
+    memset(&said, 0, sizeof(said));
+    strcpy(said.name, "mac");
+    strcpy(said.app_id, "alpha");
+    pt_discovery_build_packet(&said);
+    udp = machine_socket("127.0.0.2", SOCK_DGRAM, 0);
+    send_to(udp, PT_DISCOVERY_PORT, said.discovery_pkt,
+            said.discovery_pkt_len);
+    close(udp);
+    pause_ms(20);
+    PT_ServerReceive();             /* no PT_Poll yet */
+    link = dial("127.0.0.2");
+    pause_ms(20);
+    PT_ServerReceive();
+    CHECK(send(link, f, sizeof(f), MSG_NOSIGNAL) == (ssize_t)sizeof(f), "said");
+    pause_ms(20);
+    PT_Poll(g_alpha.pt);
+    CHECK(g_alpha.messages == 1, "read by the first PT_Poll");
+
+    for (i = 0; i < 8; i++) close(taken[i]);
+    close(link);
+    PT_Shutdown(g_alpha.pt);
+    g_alpha.pt = NULL;
+    PT_ServerClose();
+}
+
 /* ---- descriptor 0 ---- */
 
 /* A server started with its standard input closed has sockets and links
@@ -1141,7 +1256,8 @@ int main(void)
         test_calls_a_second, test_interface_made_anew, test_open_fails,
         test_names_offered, test_retries, test_sends, test_rounds,
         test_descriptor_zero, test_callers_apart, test_connected_once,
-        test_silent_machine, test_shutdown_in_receive, test_round_cut_short
+        test_silent_machine, test_shutdown_in_receive, test_round_cut_short,
+        test_shutdown_while_received, test_round_ends_with_its_context
     };
     size_t i;
 

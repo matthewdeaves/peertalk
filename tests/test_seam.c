@@ -469,6 +469,7 @@ static PT_Status mock_udp_broadcast(PT_Context_Internal *c, unsigned short p,
 }
 
 static unsigned g_leaves_straight;      /* the slots a leave was sent to */
+static int g_udp_sends;                 /* datagrams sent to one machine */
 
 static PT_Status mock_udp_send(PT_Context_Internal *c,
                                const PT_Peer_Internal *pe,
@@ -476,6 +477,7 @@ static PT_Status mock_udp_send(PT_Context_Internal *c,
 {
     memcpy(g_udp_last, d, l < sizeof(g_udp_last) ? l : sizeof(g_udp_last));
     g_udp_last_len = l;
+    g_udp_sends++;
     if (p == PT_DISCOVERY_PORT && l > 5 &&
         ((const unsigned char *)d)[5] == PT_DISCOVERY_FLAG_LEAVE) {
         g_leaves_straight |= 1u << (pe - c->peers);
@@ -7335,6 +7337,9 @@ static void test_shutdown_and_rename(void)
     c->peer_count = c->peer_top = 2;
     c->discovery_listening = 1;
     g_tcp_closes = 0;
+    g_udp_sends = 0;
+    pt_discovery_broadcast_flag(c, PT_DISCOVERY_FLAG_FULL);
+    CHECK(g_udp_sends == 0, "\"full\" goes to nobody by himself");
     g_udp_last_len = 0;
     pt_discovery_broadcast_flag(c, PT_DISCOVERY_FLAG_LEAVE);
     CHECK(g_udp_last_len > 0 && g_udp_last[5] == PT_DISCOVERY_FLAG_LEAVE,
