@@ -1,5 +1,6 @@
-# PeerTalk cross-compile environment: the Retro68 image that CI uses (GCC for
-# 68k, PPC and Carbon, with Apple's Universal Interfaces, and CMake).
+# PeerTalk cross-compile environment: Retro68 (GCC for 68k, PPC and Carbon,
+# with Apple's Universal Interfaces) and CMake. The base image is private to
+# the author: if it is not yours, see docs/building.md.
 #
 # Build: docker build -t peertalk-dev docker
 # Run:   docker run -it -v "$(pwd):/workspace" peertalk-dev

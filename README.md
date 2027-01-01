@@ -37,7 +37,7 @@ for up to four players across four decades of Macs.
 |---|---|---|
 | Mac SE and other 68000 Macs | 6 or 7 | 68k, MacTCP |
 | 68030 and 68040 | with MacTCP | 68k, MacTCP |
-| 68030 and 68040 | 7.6.1 to 8.1 with Open Transport | 68k, Open Transport (built by CI, not run on a real Mac) |
+| 68030 and 68040 | 7.6.1 to 8.1 with Open Transport | 68k, Open Transport (it builds; never run on a real Mac) |
 | Power Mac | with MacTCP | PPC, MacTCP |
 | Power Mac | 7.6.1 to 9 with Open Transport | PPC, Open Transport |
 | Power Mac | 8.6 to 9 with CarbonLib | Carbon (the example has run on emulated Mac OS 9.2.2; never on a real Mac) |

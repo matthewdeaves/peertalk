@@ -41,8 +41,8 @@ a list of figures. A figure worth quoting belongs on that list.
 ### Soak and fuzz
 
 `tests/sim` runs the core over a network made of memory, in simulated time, so
-hours take seconds. `ctest` runs both briefly; CI also runs them with the
-address and undefined-behaviour sanitizers. For longer runs:
+hours take seconds. `ctest` runs both briefly. Run them with the address
+and undefined-behaviour sanitizers too (`-DPT_SANITIZE=ON`). For longer runs:
 
 ```bash
 ./build/test_soak 240 7             # simulated minutes, seed
@@ -92,7 +92,7 @@ namespace: one container per peer on the same docker bridge network. Discovery
 broadcasts reach every container on the bridge. A second instance in the same
 namespace gets `PT_ERR_PORT_TAKEN` (see [troubleshooting](troubleshooting.md)). `tools/mesh-test.sh` (three peers, one killed
 and restarted, one frozen) is a working example. It needs Docker and runs for
-over a minute, so it is a gate to run locally before a release, not part of CI.
+over a minute, so run it before a release.
 
 It and `tools/two-peer-test.sh` need a local image with a compiler and CMake.
 Make one from a pinned public base:

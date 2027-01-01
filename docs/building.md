@@ -3,13 +3,37 @@
 ## Prerequisites
 
 - CMake, make and a C compiler. That is all for Mac OS X and Linux.
-- For classic Mac, [Retro68](https://github.com/autc04/Retro68) set up with
-  **Apple's Universal Interfaces**. The free "multiversal" headers it can be
-  built with have no `MacTCP.h` or `OpenTransport.h`. [`docker/Dockerfile`](https://github.com/matthewdeaves/peertalk/blob/main/docker/Dockerfile) gives
-  you an image that has them. `$RETRO68_TOOLCHAIN` below is Retro68's
-  `toolchain` folder; in that image it is `/Retro68-build/toolchain`.
+- For classic Mac, Retro68 with **Apple's Universal Interfaces**: see below.
 - [clog](https://github.com/matthewdeaves/clog) is fetched automatically, or
   pass `-DCLOG_DIR=path` for a local checkout.
+
+## Retro68 and Apple's interfaces
+
+Retro68 comes with free "multiversal" headers. They have no `MacTCP.h` or
+`OpenTransport.h`, so PeerTalk does not build with them. You need Apple's
+Universal Interfaces (3.4 is the most tested; any 3.x should do). Apple put them
+in MPW, the Macintosh Programmer's Workshop: the file is the MPW 3.5 Golden
+Master, `MPW-GM.img.bin`. You have to find a copy yourself, and you may not
+pass it on.
+
+Then take one of two ways.
+
+**Build Retro68 yourself.** Follow [its own
+instructions](https://github.com/autc04/Retro68#readme): clone it with
+`--recursive`, put the interfaces in its `InterfacesAndLibraries` folder, and
+run `build-toolchain.bash` from an empty folder beside it. `$RETRO68_TOOLCHAIN`
+below is the `toolchain` folder it makes there.
+
+**Or use its public Docker image,** `ghcr.io/autc04/retro68`. It starts with the
+multiversal headers; give it your MPW file to get Apple's. Every classic target
+of PeerTalk builds in it then. `$RETRO68_TOOLCHAIN` is `/Retro68-build/toolchain`.
+
+```bash
+docker run -it --rm -v "$PWD:/root" \
+  -v /path/to/MPW-GM.img.bin:/mpw/MPW-GM.img.bin:ro \
+  -e INTERFACES=universal -e INTERFACESFILE=/mpw/MPW-GM.img.bin \
+  ghcr.io/autc04/retro68
+```
 
 ## Building
 
@@ -64,6 +88,19 @@ flags: ask for `-O2` there, or a 68000 takes nearly twice as long.
   both forks. Fetch it over FTP in binary mode (the Mac program Fetch unpacks
   it as it arrives), or get it across any other way that keeps the bytes and
   drop it on StuffIt Expander. Emulators can mount the `.dsk`.
+
+### All classic targets at once
+
+```bash
+RETRO68_TOOLCHAIN=/path/to/toolchain tools/build-classic.sh [OUTDIR]
+```
+
+### A release
+
+`tools/release.sh TAG` makes every file of a release from the tag: the Linux
+and classic Mac libraries, the source, the notes and the checksums. It needs
+git, Docker and two images of your own, named at the top of the script. It runs
+the Linux tests on the way, and publishes nothing.
 
 ### Fat Mac OS X binary (PPC + Intel, 10.4–10.7)
 
