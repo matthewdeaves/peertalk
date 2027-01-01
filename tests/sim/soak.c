@@ -9,7 +9,8 @@
  * goes missing on a link that never broke, if a link or memory is left
  * behind, if a link stays half open, if a machine is reported found twice
  * with no loss between, or if the eight do not all find each other again
- * once the network behaves, a cut link coming back by itself.
+ * once the network behaves, a cut link coming back by itself. At the end every machine polls only
+ * once in five seconds: no link may go.
  */
 
 #include "sim.h"
@@ -387,6 +388,37 @@ static void cut_comes_back(void)
     }
 }
 
+/* A program may stay away from PT_Poll this long, the figure README gives. */
+#define NAP_MS 5000
+
+/* Every machine polls only once in NAP_MS, each at its own moment: no link
+   goes, and everything sent arrives. */
+static void naps(void)
+{
+    long lost = g.drops;
+    unsigned long t;
+    int i, j;
+
+    for (t = 0; t < 90000 && !g.failed; t += STEP_MS) {
+        for (i = 0; i < SIM_NODES; i++) {
+            if ((t + (unsigned long)i * 600) % NAP_MS != 0) continue;
+            sim_poll(i);
+            send_something(i);
+        }
+        sim_advance(STEP_MS);
+    }
+    g_second += 90;
+    if (g.drops != lost) fail("a link went while everybody napped", -1, -1);
+    run(10, 0);
+    for (i = 0; i < SIM_NODES; i++) {
+        for (j = 0; j < SIM_NODES; j++) {
+            if (i != j && g.got[j][i] != g.sent[i][j]) {
+                fail("a message sent between naps did not arrive", j, i);
+            }
+        }
+    }
+}
+
 int main(int argc, char **argv)
 {
     unsigned long minutes = argc > 1 ? strtoul(argv[1], NULL, 10) : 30;
@@ -402,6 +434,7 @@ int main(int argc, char **argv)
     run((minutes * 60) - g_second, 1);
     if (!g.failed) settle();
     if (!g.failed) cut_comes_back();
+    if (!g.failed) naps();
 
     for (i = 0; i < SIM_NODES; i++) sim_leave(i);
     if (sim_stray_links()) fail("a link left open at the end", -1, -1);
