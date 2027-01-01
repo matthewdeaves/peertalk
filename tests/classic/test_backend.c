@@ -11,6 +11,7 @@
 #include <Traps.h>
 #ifndef PT_PLATFORM_OT
 #include <MacTCP.h>
+#include "../../src/platform/mactcp/pt_copy.h"
 #endif
 
 #include <stdio.h>
@@ -2832,6 +2833,61 @@ static void t_udp_reopen(void)
 }
 
 #ifndef PT_PLATFORM_OT
+/* A read never writes past the receive buffer, however much of it a part of
+   a message already fills. */
+static void t_read_into_part_full(void)
+{
+    static unsigned char data[12000];
+    const PT_Peer_Internal *p;
+    size_t at;
+    int c;
+    start();
+    c = accept_one(PEER_IP);
+    memset(data, 'x', sizeof(data));
+    for (at = 0; at + 1004 <= sizeof(data); at += 1004) {
+        frame(data + at, MSG_R, data + at + 4, 1000);
+    }
+    p = (const PT_Peer_Internal *)g_peer;
+    fake_feed(c, data, 100);
+    poll_n(1);
+    CHECK(p->tcp_recv_len == 100, "part of a message is kept");
+    fake_rcv_end = NULL;
+    fake_feed(c, data + 100, at - 100);
+    poll_n(5);
+    CHECK(fake_rcv_end <= p->tcp_recv_buf + p->tcp_recv_size,
+          "nothing written past the buffer");
+    CHECK(g_msgs == (int)(at / 1004), "and every message arrives");
+    PT_Shutdown(ctx);
+}
+
+/* Rule: the copy for a datagram has every byte, ends even on both sides and
+   writes nothing else, for any length and any start.  Fixed seed. */
+static void t_copy_alike(void)
+{
+    static unsigned long src_words[70], dst_words[70];
+    unsigned char *src = (unsigned char *)src_words;
+    unsigned char *dst = (unsigned char *)dst_words;
+    unsigned long r = 1;
+    int i, bad = 0;
+    for (i = 0; i < (int)sizeof(src_words); i++) src[i] = (unsigned char)i;
+    for (i = 0; i < 2000 && !bad; i++) {
+        size_t from, len, k;
+        const unsigned char *got;
+        r = r * 1103515245UL + 12345UL;
+        from = (r >> 16) & 3;
+        len = 1 + (size_t)((r >> 20) % 200);
+        memset(dst, 0xEE, sizeof(dst_words));
+        got = pt_copy_alike(dst, src + from, len);
+        bad = got != dst + (from & 1) || memcmp(got, src + from, len) != 0;
+        for (k = (from & 1) + len; k < sizeof(dst_words); k++) {
+            bad |= dst[k] != 0xEE;
+        }
+        if (bad) printf("  seed 1, step %d: from %lu, %lu bytes\n", i,
+                        (unsigned long)from, (unsigned long)len);
+    }
+    CHECK(!bad, "exact copies");
+}
+
 /* Each of the two ports (the nth UDPCreate) is asked for again once a second,
    no sooner, until it is had. */
 static void t_udp_retry(void)
@@ -3467,6 +3523,8 @@ static const Test tests[] = {
     {"udp_reopen", t_udp_reopen},
 #ifndef PT_PLATFORM_OT
     {"udp_retry", t_udp_retry},
+    {"read_into_part_full", t_read_into_part_full},
+    {"copy_alike", t_copy_alike},
 #endif
     {"udp_restart_waits", t_udp_restart_waits},
     {"listen_fails_once", t_listen_fails_once},

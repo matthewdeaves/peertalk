@@ -91,6 +91,7 @@ extern unsigned long fake_released_at;       /* and the tick of the last */
 size_t fake_udp_last(unsigned char *out, size_t cap); /* last datagram sent */
 
 /* MacTCP only */
+extern const unsigned char *fake_rcv_end;    /* the furthest a TCPRcv wrote */
 int    fake_listening(void);                 /* passive opens pending */
 int    fake_udp_releases(void);
 void   fake_stale_data_flag(int c);          /* ASR says data, none there */
