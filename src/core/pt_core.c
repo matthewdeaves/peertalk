@@ -240,6 +240,7 @@ PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx)
             p->linked = 0;
             p->auto_dial = 0;
             p->held = 0;
+            p->reported = 0;
             p->dial_why = PT_WHY_UNKNOWN;
             p->dial_warned = 0;
             p->backoff = 0;
@@ -410,8 +411,14 @@ static PT_Peer_Internal *pt_new_caller(PT_Context_Internal *ctx,
     return peer;
 }
 
+/* Tell the app the link is up.  A caller it has not had yet is found first,
+   and what it does then may leave nothing to tell. */
 void pt_announce(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
 {
+    if (!peer->reported) {
+        pt_report_found(ctx, peer);
+        if (peer->state != PT_PEER_CONNECTED) return;
+    }
     peer->linked = 1;
     peer->backoff = 0;
     if (ctx->callbacks.on_connected) {
@@ -463,8 +470,8 @@ PT_Peer_Internal *pt_handle_incoming_connection(PT_Context_Internal *ctx,
     peer->held = 0;
 
     CLOG_INFO("Incoming TCP connection from %s accepted", pt_who(peer));
-    /* a caller never heard or linked: his first frame has his name */
-    if (peer->linked || peer->name[0] != '\0') pt_announce(ctx, peer);
+    /* a caller not found yet: his first frame has his name */
+    if (peer->reported) pt_announce(ctx, peer);
     return peer;
 }
 
@@ -515,9 +522,8 @@ static void pt_release_transport(PT_Context_Internal *ctx,
 void pt_remove_peer(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
 {
     pt_release_transport(ctx, peer);
-    /* A caller who never sent his name goes as he came: unannounced */
-    if (ctx->callbacks.on_peer_lost &&
-        (peer->linked || peer->name[0] != '\0')) {
+    /* lost only if found: a silent caller goes as he came */
+    if (ctx->callbacks.on_peer_lost && peer->reported) {
         ctx->callbacks.on_peer_lost((PT_Peer *)peer,
                                     ctx->callbacks.on_peer_lost_data);
     }

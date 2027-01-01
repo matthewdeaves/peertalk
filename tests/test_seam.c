@@ -232,6 +232,7 @@ static PT_Peer_Internal *fresh_peer(PT_PeerState state)
 
     p->in_use = 1;
     p->linked = (state == PT_PEER_CONNECTED);
+    p->reported = 1;
     p->backoff = 0;
     p->state = state;
     /* a dial only just begun, unless connected */
@@ -1815,6 +1816,102 @@ static void test_chunk_total_one(void)
 }
 
 /* A stranger whose first frame is no frame of ours was never connected. */
+static void (*g_then)(PT_Context_Internal *ctx, PT_Peer *peer);
+
+static void then_disconnect(PT_Context_Internal *ctx, PT_Peer *peer)
+{
+    PT_Disconnect((PT_Context *)ctx, peer);
+}
+
+static void found_then(PT_Peer *peer, void *ud)
+{
+    (void)ud;
+    g_discovered++;
+    rec_order('F');
+    if (g_then) g_then(g_ctx, peer);
+}
+
+static void lost_noted(PT_Peer *peer, void *ud)
+{
+    on_lost(peer, ud);
+    rec_order('L');
+}
+
+/* A machine we have not heard calls us, and has said nothing yet. */
+static PT_Peer_Internal *unheard_caller(void)
+{
+    PT_PlatformPeer incoming;
+
+    reset_all_peers();
+    reset_recorders();
+    memset(&incoming, 0, sizeof(incoming));
+    incoming.tcp_fd = 42;
+    return incoming_from(0x0A000009UL, &incoming);
+}
+
+static void its_first_frame(PT_Peer_Internal *p, const unsigned char *frame,
+                            size_t len)
+{
+    stage_bytes(p, frame, len);
+    pt_messaging_process_tcp_data(g_ctx, p);
+}
+
+static void test_found_before_connected(void)
+{
+    static const unsigned char HELLO[PT_TCP_HEADER_SIZE + PT_NAME_MAX + 1] = {
+        0, PT_NAME_MAX + 1, PT_MSG_TYPE_KEEPALIVE, 0, 'B', 'o', 'b' };
+    static const unsigned char TEXT[PT_TCP_HEADER_SIZE + 1] = {
+        0, 1, MSG_TYPE, 0, 'x' };
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Context *pub = (PT_Context *)g_ctx;
+    unsigned char pkt[64];
+    size_t len = build_discovery(pkt, PT_WIRE_VERSION,
+                                 PT_DISCOVERY_FLAG_ANNOUNCE, "Bob");
+    PT_Peer_Internal *p;
+
+    printf("[found_before_connected]\n");
+    PT_OnPeerDiscovered(pub, found_then, NULL);
+    PT_OnPeerLost(pub, lost_noted, NULL);
+
+    p = unheard_caller();
+    its_first_frame(p, HELLO, sizeof(HELLO));
+    CHECK(!strcmp(g_order, "FC"), "a caller not heard is found, then there");
+    heard(pkt, len, p->ip_addr);
+    CHECK(g_discovered == 1, "and hearing him is no second find");
+
+    p = unheard_caller();
+    its_first_frame(p, TEXT, sizeof(TEXT));
+    CHECK(!strcmp(g_order, "FCM"), "also one whose first frame is no hello");
+
+    p = unheard_caller();
+    heard(pkt, len, p->ip_addr);
+    its_first_frame(p, HELLO, sizeof(HELLO));
+    CHECK(!strcmp(g_order, "FC"), "heard before his hello: found once");
+
+    p = unheard_caller();
+    heard(pkt, len, p->ip_addr);
+    pt_remove_peer(g_ctx, p);
+    CHECK(g_lost == g_discovered, "gone before it: lost only if found");
+
+    p = unheard_caller();
+    pt_remove_peer(g_ctx, p);
+    CHECK(g_discovered == 0 && g_lost == 0, "a silent one is neither");
+
+    p = unheard_caller();
+    g_then = then_disconnect;
+    its_first_frame(p, HELLO, sizeof(HELLO));
+    CHECK(!strcmp(g_order, "F") && p->state == PT_PEER_DISCONNECTED,
+          "disconnected when found: no link is told of");
+    g_then = NULL;
+    pt_remove_peer(g_ctx, p);
+    CHECK(!strcmp(g_order, "FL"), "and he is lost as any other");
+
+    PT_OnPeerDiscovered(pub, on_disc_found, NULL);
+    PT_OnPeerLost(pub, on_lost, NULL);
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
 static void test_stranger_largest_first_frame(void)
 {
     static const unsigned char HDR[PT_TCP_HEADER_SIZE] = {
@@ -8126,7 +8223,8 @@ static void test_nameless_caller_forgotten(void)
         p = (PT_Peer_Internal *)pt_handle_incoming_connection(
             g_ctx, 0x0A000009UL, &link);
         if (!p) { CHECK(0, "taken"); break; }
-        p->linked = heard_him;          /* a 1.x caller's frame has no name */
+        /* one heard need not have a name */
+        p->linked = p->reported = heard_him;
         pt_handle_peer_disconnect(g_ctx, p, PT_DISCONNECT_ERROR);
         pt_remove_peer(g_ctx, p);
         CHECK(g_lost == heard_him && g_ctx->peer_count == 0,
@@ -8376,6 +8474,7 @@ static void (*const g_tests[])(void) = {
     test_chunk_oversize_rejected,
     test_stranger_oversize_first_frame,
     test_stranger_largest_first_frame,
+    test_found_before_connected,
     test_message_size_limit,
     test_full_message_round_trip,
     test_incoming_size_limit,

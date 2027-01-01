@@ -223,9 +223,10 @@ static void warn_wire_version(PT_Context_Internal *ctx, unsigned char version,
               addr, (int)version, PT_WIRE_VERSION);
 }
 
-static void notify_discovered(PT_Context_Internal *ctx,
-                              PT_Peer_Internal *peer)
+PT_NOINLINE void pt_report_found(PT_Context_Internal *ctx,
+                                 PT_Peer_Internal *peer)
 {
+    peer->reported = 1;
     if (ctx->callbacks.on_peer_discovered) {
         ctx->callbacks.on_peer_discovered(
             (PT_Peer *)peer,
@@ -245,7 +246,7 @@ static void refresh_peer(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
         peer->state = PT_PEER_DISCOVERED;
         peer->linked = 0;   /* a redial that fails leaves it so */
         CLOG_INFO("Re-discovered disconnected peer: %s", pt_who(peer));
-        notify_discovered(ctx, peer);
+        pt_report_found(ctx, peer);
     }
 }
 
@@ -318,7 +319,7 @@ static void add_peer(PT_Context_Internal *ctx, unsigned long source_ip,
     ctx->peer_count++;
 
     CLOG_INFO("Discovered peer: %s", pt_who(peer));
-    notify_discovered(ctx, peer);
+    pt_report_found(ctx, peer);
 }
 
 /* ------------------------------------------------------------------ */

@@ -292,6 +292,7 @@ typedef struct PT_Peer_Internal {
                                   on a CONNECTED peer until his name comes */
     int           auto_dial;   /* the dial is auto-mesh's, not the app's */
     unsigned char held;        /* an app disconnected: auto-mesh leaves it */
+    unsigned char reported;    /* PT_OnPeerDiscovered has had it */
     unsigned char dial_why;    /* PT_WHY_* of the last dial */
     unsigned char backoff;     /* seconds auto-mesh waits after silent_at */
     unsigned long dial_warned; /* last report of a failed auto dial */
@@ -521,6 +522,8 @@ void      pt_messaging_send_goodbye(PT_Context_Internal *ctx,
                                     PT_Peer_Internal *peer);
 void      pt_messaging_send_hello(PT_Context_Internal *ctx,
                                   PT_Peer_Internal *peer);
+/* Call PT_OnPeerDiscovered. */
+void      pt_report_found(PT_Context_Internal *ctx, PT_Peer_Internal *peer);
 void      pt_announce(PT_Context_Internal *ctx, PT_Peer_Internal *peer);
 void      pt_messaging_send_keepalive(PT_Context_Internal *ctx,
                                       PT_Peer_Internal *peer);

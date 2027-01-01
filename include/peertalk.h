@@ -383,16 +383,16 @@ void PT_Poll(PT_Context *ctx);
 /* A machine has announced itself for the first time, or again after its
    connection ended or a dial to it failed: it is then reported again without
    having been lost.
-   A machine that connects to us before we hear it gets PT_OnConnected
-   first, and may never be reported here. */
+   It always comes before PT_OnConnected, also for a machine that connects
+   to us before we hear it: PT_Connect does nothing for that one. */
 void PT_OnPeerDiscovered(PT_Context *ctx, PT_PeerCallback cb,
                          void *user_data);
 
 /* The peer is gone: it quit, or was not connected and not heard for 15 s. A
    connected peer gets PT_OnDisconnected first. A dial still under way is
    dropped without PT_OnError. peer is good until this returns: drop every
-   copy you kept. Not called by PT_Shutdown, nor for a caller who never
-   sent his name. */
+   copy you kept. Not called by PT_Shutdown, nor for a machine never
+   reported found. */
 void PT_OnPeerLost(PT_Context *ctx, PT_PeerCallback cb,
                    void *user_data);
 
