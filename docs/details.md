@@ -170,9 +170,9 @@ What a game gains:
   1.14.1, a program that had disconnected and then quit left its port taken, and
   the next start failed.
 - The others are told that a player has left, not that the link broke: each
-  linked machine is told straight, as well as by broadcast. In 10 quits each
-  from an Open Transport and a MacTCP Mac, 10 of 10 were heard as left; with
-  the broadcast alone, 0 of 10 and 2 of 10.
+  linked machine is told straight, as well as by broadcast. A real Mac SE heard
+  30 of 30 quits of an Open Transport Mac as left, and 30 of 30 of a MacTCP one.
+  With the broadcast alone it was 0 of 10 and 2 of 10.
 - A busy moment no longer costs the link: a full send queue refuses the send.
 - The game hears of another machine once it is really there, with its name.
 - A Mac with no link free says so, and is dialled again later.

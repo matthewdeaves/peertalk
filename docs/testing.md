@@ -173,13 +173,15 @@ Mac OS 9.2.2.
 
 2.0.0 has run its own tests on the same three Macs, but no whole game yet:
 
-- `test_lifecycle` passed between the SE and the 6400, `test_reliable` between
-  the 6200 and the 6400, and all three heard each other in one mesh. This was
-  shortly before the last changes to quitting and starting.
-- With those changes, the SE heard 10 of 10 quits of the 6400 and 10 of 10 of
-  the 6200 as "left". On the 6400 a program that had disconnected and quit was
-  started again at once 3 times and after 1 second 3 times, and had a link each
-  time.
+- `test_mesh` passed on all three at once. While all were connecting, the 6400
+  met one refused connection and had that link half a second later.
+- The SE heard 30 of 30 quits of the 6400 and 30 of 30 of the 6200 as "left".
+- A program disconnected, shut down and quit; another was started 7 to 9 seconds
+  later and had its port, 3 of 3 times on the 6400 and once on the 6200. With
+  1.14.1 that failed on the 6400.
+- One program shut PeerTalk down and started it again. That worked on the 6400
+  3 of 3 times at once and 3 of 3 after a second, and on the 6200 3 of 3 after
+  a second. Each time it waited for a link, the link came back.
 
 ### Mac OS X on real Macs
 
