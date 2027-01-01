@@ -48,9 +48,16 @@ int PT_ServerWatch(struct pollfd *fds, int max, int *timeout_ms);
 void PT_ServerReceive(void);
 
 /* Stop reading from one machine (peer), or from all of a context's (peer
-   NULL), until called again with muted 0: their links fill and they slow
-   down.  Use peer NULL while you do not call PT_Poll.  The two are kept
-   apart: unmuting the context leaves a muted machine muted. */
+   NULL): their links fill and they slow down.  The two are kept apart:
+   unmuting the context leaves a muted machine muted.
+
+   A machine's mute ends when you call this with muted 0, and with its link:
+   the next link is read.  It needs a link, so for a machine with none this
+   does nothing.  A machine muted on its own looks silent: it is dropped after
+   8 s (20 s while its fast messages arrive), so keep the mute shorter.
+
+   peer NULL mutes the whole context, until muted 0: use it while you do not
+   call PT_Poll. */
 void PT_ServerMute(PT_Context *ctx, const PT_Peer *peer, int muted);
 
 /* Called as PeerTalk notes a machine running another program than this

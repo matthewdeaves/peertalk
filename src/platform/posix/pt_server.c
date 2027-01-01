@@ -347,7 +347,9 @@ static PT_Status server_tcp_listen(PT_Context_Internal *ctx)
 static void server_tcp_disconnect(PT_Context_Internal *ctx,
                                   PT_Peer_Internal *peer)
 {
-    (void)ctx;
+    Served *served = served_of(ctx);
+
+    if (served) served->muted[peer - ctx->peers] = 0;  /* a mute ends here */
     if (peer->platform_peer.tcp_fd < 0) return;
     FD_CLR(peer->platform_peer.tcp_fd, &g_posix.ev_readfds);
     FD_CLR(peer->platform_peer.tcp_fd, &g_posix.ev_writefds);
@@ -402,8 +404,10 @@ void PT_ServerMute(PT_Context *ctx, const PT_Peer *peer, int muted)
     if (!peer) {
         served->paused = muted != 0;
     } else {
-        served->muted[(const PT_Peer_Internal *)peer - in->peers] =
-            muted != 0;
+        const PT_Peer_Internal *p = (const PT_Peer_Internal *)peer;
+
+        /* only a link is muted: nothing then stays with an empty slot */
+        served->muted[p - in->peers] = muted != 0 && p->platform_peer.tcp_fd >= 0;
     }
 }
 

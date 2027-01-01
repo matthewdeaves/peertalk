@@ -520,6 +520,55 @@ static void test_mute(void)
     stop();
 }
 
+/* A mute ends with the link it was for: the next link, and the next machine
+   in the slot, are heard.  A machine muted on its own is silent to us, and
+   dropped as any silent one. */
+static void test_mute_ends(void)
+{
+    int link;
+
+    start();
+    announce("127.0.0.2", "alpha");
+    PT_ServerMute(g_alpha.pt, PT_GetPeer(g_alpha.pt, 0), 1);   /* no link */
+    link = dial("127.0.0.2");
+    say(link, "one");
+    CHECK(g_alpha.messages == 1, "no link to mute yet: nothing is muted");
+
+    PT_ServerMute(g_alpha.pt, PT_GetPeer(g_alpha.pt, 0), 1);
+    g_now += PT_TCP_TIMEOUT + 1;
+    pump();
+    CHECK(PT_GetPeerState(PT_GetPeer(g_alpha.pt, 0)) != PT_PEER_CONNECTED,
+          "muted on its own, it is dropped");
+    close(link);
+    link = dial("127.0.0.2");
+    say(link, "two");
+    CHECK(g_alpha.messages == 2, "the mute ended with the link");
+
+    PT_ServerMute(g_alpha.pt, PT_GetPeer(g_alpha.pt, 0), 1);
+    g_now += PT_TCP_TIMEOUT + 1;
+    pump();
+    g_now += PT_DISCOVERY_TIMEOUT + 1;
+    pump();
+    CHECK(PT_GetPeerCount(g_alpha.pt) == 0, "and the machine is lost");
+    close(link);
+    announce("127.0.0.3", "alpha");
+    link = dial("127.0.0.3");
+    say(link, "three");
+    CHECK(g_alpha.messages == 3, "another in its slot is heard");
+
+    PT_ServerMute(g_alpha.pt, PT_GetPeer(g_alpha.pt, 0), 1);
+    close(link);
+    PT_Shutdown(g_alpha.pt);
+    serve(&g_alpha, "alpha");           /* a new context in the old place */
+    g_now++;
+    announce("127.0.0.2", "alpha");
+    link = dial("127.0.0.2");
+    say(link, "four");
+    CHECK(g_alpha.messages == 1, "nor does a new context inherit it");
+    close(link);
+    stop();
+}
+
 static void test_watch(void)
 {
     struct pollfd fds[8];
@@ -1252,7 +1301,8 @@ int main(void)
 {
     static void (*const tests[])(void) = {
         test_open, test_eight_contexts, test_each_its_own, test_strangers,
-        test_announces_to_each, test_mute, test_watch, test_old_link_first,
+        test_announces_to_each, test_mute, test_mute_ends, test_watch,
+        test_old_link_first,
         test_calls_a_second, test_interface_made_anew, test_open_fails,
         test_names_offered, test_retries, test_sends, test_rounds,
         test_descriptor_zero, test_callers_apart, test_connected_once,
