@@ -433,6 +433,16 @@ static PT_Status posix_init(PT_Context_Internal *ctx)
     return PT_OK;
 }
 
+int PT_IsClosing(const PT_Context *ctx)
+{
+    int i;
+
+    for (i = 0; ctx && i < PT_MAX_PEERS; i++) {
+        if (g_posix.closing[i].fd >= 0) return 1;
+    }
+    return 0;
+}
+
 static void closing_abort(PosixClosing *c)
 {
     if (c->fd >= 0) pt_parting_release(&c->out);

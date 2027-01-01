@@ -5216,8 +5216,11 @@ static void test_posix_parting_full_socket(void)
     p = connected_on(sv[0]);
     CHECK(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, "hi", 2)
           == PT_OK, "queued behind a full socket");
+    CHECK(!PT_IsClosing((PT_Context *)g_ctx) && !PT_IsClosing(NULL),
+          "nothing closing");
     bye(p);
     CHECK(p->platform_peer.tcp_fd == -1, "the slot lets go at once");
+    CHECK(PT_IsClosing((PT_Context *)g_ctx), "but the link is closing");
     memset(&f, 0, sizeof(f));
     pump(sv[1], &f);
     CHECK(f.total == filled + sizeof(MSG_HI) + sizeof(GOODBYE),
@@ -5226,6 +5229,8 @@ static void test_posix_parting_full_socket(void)
           memcmp(f.tail + 6, GOODBYE, 4) == 0, "message, then goodbye");
     CHECK(f.end == 1, "then an orderly end");
     close(sv[1]);
+    PT_Poll((PT_Context *)g_ctx);
+    CHECK(!PT_IsClosing((PT_Context *)g_ctx), "closed at both ends");
     reset_all_peers();
 }
 

@@ -489,6 +489,13 @@ static int sim_next_event(PT_Context_Internal *ctx, PT_Event *out)
     return 0;
 }
 
+/* the pretend network takes a close at once */
+int PT_IsClosing(const PT_Context *ctx)
+{
+    (void)ctx;
+    return 0;
+}
+
 static PT_PlatformOps g_ops = {
     sim_init, sim_shutdown, sim_udp_broadcast, sim_udp_send, sim_udp_listen,
     sim_tcp_listen, sim_tcp_connect, sim_tcp_send, sim_tcp_disconnect,

@@ -230,8 +230,9 @@ PT_Status PT_SetAppID(PT_Context *ctx, const char *app_id);
 
 /* PT_Disconnect and PT_DisconnectAll do not block. What is queued, then a
    goodbye, is sent in the background by later PT_Poll calls, for up to 8 s.
-   PT_Shutdown is abortive, so after a disconnect keep calling PT_Poll for a
-   moment (half a second on a healthy LAN) before shutting down.
+   PT_Shutdown is abortive, so after a disconnect keep calling PT_Poll until
+   PT_IsClosing says 0 before shutting down (at once on a healthy LAN, 8 s at
+   the most).
    PT_OnDisconnected fires with PT_QUIT before PT_Disconnect returns. On a
    peer that is not connected PT_Disconnect does nothing, save that a dial
    which has connected and not yet heard the far end is dropped, with no
@@ -269,6 +270,10 @@ PT_Status PT_SetAppID(PT_Context *ctx, const char *app_id);
 PT_Status PT_Connect(PT_Context *ctx, PT_Peer *peer);
 void      PT_Disconnect(PT_Context *ctx, PT_Peer *peer);
 void      PT_DisconnectAll(PT_Context *ctx);
+
+/* 1 while a link you closed is still sending what was queued on it, or its
+   goodbye, or waiting for the far end to close too; else 0. */
+int       PT_IsClosing(const PT_Context *ctx);
 
 /* ------------------------------------------------------------------ */
 /* Who dials whom                                                      */

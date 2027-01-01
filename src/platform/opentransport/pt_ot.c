@@ -1357,6 +1357,16 @@ static void ot_cleanup_streams(PT_Context_Internal *ctx)
     drain_endpoint_events(g_ot.listener_ep);
 }
 
+int PT_IsClosing(const PT_Context *ctx)
+{
+    int i;
+
+    for (i = 0; ctx && i < OT_MAX_ENDPOINTS; i++) {
+        if (g_ot.tcp_eps[i].link.state == PT_LINK_PARTING) return 1;
+    }
+    return 0;
+}
+
 /* ------------------------------------------------------------------ */
 /* Ops table                                                           */
 /* ------------------------------------------------------------------ */

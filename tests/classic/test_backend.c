@@ -650,6 +650,21 @@ static void t_streams_start_clean(void)
 }
 #endif
 
+/* PT_IsClosing is 1 from a disconnect until the far end has closed too. */
+static void t_is_closing(void)
+{
+    int c;
+    start();
+    c = accept_one(PEER_IP);
+    CHECK(!PT_IsClosing(ctx), "a link that is up is not closing");
+    PT_Disconnect(ctx, g_peer);
+    poll_n(3);
+    CHECK(PT_IsClosing(ctx), "closing while the far end has not");
+    fake_close(c, 1);
+    poll_n(5);
+    CHECK(!PT_IsClosing(ctx), "and closed once it has");
+}
+
 /* Item 2: everything that arrived is read, not one segment per event. */
 static void t_read_all(void)
 {
@@ -3838,6 +3853,7 @@ static const Test tests[] = {
     {"dial_and_listener", t_dial_and_listener},
     {"dial_takes_listener", t_dial_takes_listener},
 #endif
+    {"is_closing", t_is_closing},
     {"read_all", t_read_all},
     {"read_bounded", t_read_bounded},
     {"closing_drains_bounded", t_closing_drains_bounded},

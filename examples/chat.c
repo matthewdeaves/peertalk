@@ -119,7 +119,6 @@ static int step(PT_Context *ctx, int listen_to_keyboard)
 int main(int argc, char **argv)
 {
     PT_Context *ctx = NULL;
-    int         i;
 
     setvbuf(stdout, NULL, _IOLBF, 0);
     signal(SIGINT, on_signal);
@@ -158,11 +157,11 @@ int main(int argc, char **argv)
     while (!quit_wanted && step(ctx, 1))
         ;
 
-    /* Give the last lines and the goodbye half a second to leave, and dial
-       nobody while doing it. */
+    /* Let the last lines and the goodbye leave, and dial nobody while they
+       do. */
     PT_EnableAutoMesh(ctx, 0);
     PT_DisconnectAll(ctx);
-    for (i = 0; i < 25; i++)
+    while (PT_IsClosing(ctx))
         step(ctx, 0);
 
     PT_Shutdown(ctx);
