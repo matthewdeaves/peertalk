@@ -157,7 +157,8 @@ platform decisions that this file cites as R1-R50.
   an older peer is timed out, and so is an app that stops calling `PT_Poll` for more than 8 s.
 - `PT_OK` from a reliable send means the message is delivered or the peer is reported disconnected. The largest reliable
   message is `PT_MAX_MESSAGE_SIZE` (4096 bytes) on every machine.
-- One instance per network namespace: a second gets `PT_ERR_INIT` (ports 7353-7355 are taken).
+- One instance per network namespace: another program gets `PT_ERR_PORT_TAKEN` (ports 7353-7355), a second context in the
+  same program `PT_ERR_ALREADY_RUNNING`.
 - The Carbon build runs on Classic Mac OS 8.6-9 only. OS X uses the POSIX backend: Open Transport has no CFM library there.
 - The platform seam stays a static vtable; non-lifecycle I/O calls shared core functions directly. Declined with reasons in
   `research.md` R50: accept and UDP as events, retiring `udp_listen`, a dynamic event-handler registry.

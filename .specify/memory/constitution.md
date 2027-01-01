@@ -55,7 +55,7 @@ PT_Connect(ctx, peer);
 PT_Send(ctx, peer, MSG_POSITION, &pos, sizeof(pos));
 PT_Broadcast(ctx, MSG_POSITION, &pos, sizeof(pos));
 PT_Poll(ctx);
-PT_StopDiscovery(ctx);
+PT_StopAnnouncing(ctx);
 
 int count = PT_GetPeerCount(ctx);
 PT_Peer *peer = PT_GetPeer(ctx, i);
