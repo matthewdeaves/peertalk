@@ -77,6 +77,14 @@ negative number, what a socket call does not look at (an `errno` kept across
 numbered 0, a round of more calls than the listener can queue, and which of
 two callers silent equally long is forgotten.
 
+Mull does not see what a macro does (`FD_SET`, `FD_CLR`, `PT_DIAL_FAILED` and
+the like). `tools/planted.sh` plants those faults by hand, one at a time, and
+fails if the tests pass with one of them or if its place has gone:
+
+```sh
+CLOG_DIR=/path/to/clog tools/planted.sh
+```
+
 ### What PeerTalk's code costs on a 68000
 
 The two tables in [details.md](details.md#what-peertalks-own-code-costs-on-a-68000)

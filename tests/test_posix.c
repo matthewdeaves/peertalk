@@ -1487,6 +1487,37 @@ static void test_init_address(void)
 }
 
 /* A socket nothing can be written to yet, as a dial still on its way is. */
+/* The sets say only what the last select() saw. */
+static void test_select_sets(void)
+{
+    PT_Peer_Internal *p;
+    int l = socket(AF_INET, SOCK_STREAM, 0);
+    int sv[2];
+
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) exit(2);
+    start();
+    p = peer_in(0, l, PT_PEER_DISCOVERED);
+    dial_at(p, 1);                      /* so it is watched for writing */
+    t_fail(S_SELECT, EINTR, 1);         /* which leaves the sets as given */
+    posix_select_round(g_ctx);
+    CHECK(!FD_ISSET(l, &g_posix.ev_writefds),
+          "a failed select is no news of a dial");
+
+    p->platform_peer.tcp_fd = sv[0];    /* writable: this select succeeds */
+    FD_SET(FD_SETSIZE - 1, &g_posix.ev_readfds);
+    FD_SET(FD_SETSIZE - 1, &g_posix.ev_writefds);
+    posix_select_round(g_ctx);
+    CHECK(!FD_ISSET(FD_SETSIZE - 1, &g_posix.ev_readfds) &&
+          !FD_ISSET(FD_SETSIZE - 1, &g_posix.ev_writefds),
+          "a round starts from nothing");
+    CHECK(FD_ISSET(sv[0], &g_posix.ev_writefds), "and says what it saw");
+    peer_out(p);
+    stop();
+    close(l);
+    close(sv[0]);
+    close(sv[1]);
+}
+
 static void test_dial_pending(void)
 {
     PT_Peer_Internal *p;
@@ -1642,6 +1673,7 @@ int main(void)
     test_service_closing();
     test_watch();
     test_select_round();
+    test_select_sets();
     test_announcement_first();
     test_init_address();
     test_dial_pending();
