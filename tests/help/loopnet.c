@@ -126,6 +126,17 @@ ssize_t recvfrom(int fd, void *data, size_t n, int flags, struct sockaddr *from,
     return got;
 }
 
+/* What recvfrom is called where a compiler checks sizes (_FORTIFY_SOURCE: Ubuntu's does
+ * in each build with -O) */
+ssize_t __recvfrom_chk(int fd, void *data, size_t n, size_t room, int flags, struct sockaddr *from,
+                       socklen_t *len);
+ssize_t __recvfrom_chk(int fd, void *data, size_t n, size_t room, int flags, struct sockaddr *from,
+                       socklen_t *len)
+{
+    if (n > room) abort();
+    return recvfrom(fd, data, n, flags, from, len);
+}
+
 int accept(int fd, struct sockaddr *from, socklen_t *len)
 {
     int got;

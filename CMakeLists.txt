@@ -22,7 +22,10 @@ message(STATUS "PeerTalk platform: ${PT_PLATFORM}")
 option(PT_SANITIZE "Build with AddressSanitizer and UBSan" OFF)
 if(PT_SANITIZE)
     set(sanitize -fsanitize=address,undefined -fno-sanitize-recover=undefined)
-    add_compile_options(${sanitize} -fno-omit-frame-pointer -g)
+    # _FORTIFY_SOURCE as Ubuntu's compiler has it by itself: some calls get other names,
+    # which tests/help/loopnet.c has to know
+    add_compile_options(${sanitize} -fno-omit-frame-pointer -g
+                        -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2)
     add_link_options(${sanitize})
 endif()
 
