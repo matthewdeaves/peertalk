@@ -76,17 +76,10 @@ is silenced by including clog via `-isystem`.
 No hosted CI machine can build or run this: it needs a vintage Mac, so check it
 by hand before a release.
 
-## Runtime verification — full OS X hardware matrix, all PASS
+## Runtime verification
 
-`test_lifecycle` run against a POSIX peer on the Linux host, both sides
-`Connects: 2, Disconnects: 2 *** PASS ***`:
-
-| Mac | OS / CPU | Build | Result |
-|-----|----------|-------|--------|
-| Intel Mac mini | 10.7.5 / i386 | fat (min 10.4) | PASS |
-| iMac G5 | 10.5.8 / ppc970 | fat ppc slice | PASS |
-| Power Mac G4 | 10.4.11 / ppc7450 | fat ppc slice | PASS |
-| Power Mac G3 | 10.3.9 / ppc750 | **ppc-only, 10.3.9** | PASS |
+The last run of the Mac OS X builds on real Macs is in
+[docs/testing.md](../docs/testing.md#mac-os-x-on-real-macs).
 
 The G3 runs 10.3.9, below the fat binary's 10.4 floor, so it needs a
 PPC-only build against the 10.3.9 SDK (Intel didn't exist pre-10.4):

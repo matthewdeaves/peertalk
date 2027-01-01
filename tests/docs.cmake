@@ -2,7 +2,9 @@
 #   - every relative link and anchor in a Markdown file leads somewhere;
 #   - every log line docs/troubleshooting.md quotes is one the program writes;
 #   - every status a document names is in peertalk.h;
-#   - the figures listed below are the constants they speak of.
+#   - the figures listed below are the constants they speak of;
+#   - ARCHITECTURE.md puts the discovery flag where the program does;
+#   - tools/static-analysis.sh names the same stages where it lists them.
 # cmake -DSOURCE=<repo> -P tests/docs.cmake
 
 set(failures 0)
@@ -189,6 +191,36 @@ figure(README.md "up to ([0-9]+) bytes\\)" PT_MAX_FAST_SIZE ${H})
 figure(README.md "links to at most ([0-9]+)" PT_MAC_MAX_PEERS ${I})
 figure(ARCHITECTURE.md "most ([0-9]+) links" PT_MAC_MAX_PEERS ${I})
 figure(ARCHITECTURE.md "and ([0-9]+) known peers" PT_MAC_MAX_KNOWN ${I})
+figure(docs/details.md "\\(([0-9]+) of them say" PT_KEEPALIVE_SIZE ${I})
+figure(${H} "every ([0-9]+) s, in PT_Poll" PT_MESH_RETRY_INTERVAL ${I})
+
+# ---- the discovery flag ----
+
+read_text("${SOURCE}/src/core/pt_discovery.c" text)
+if(NOT text MATCHES "discovery_pkt@L@([0-9])@R@ = PT_DISCOVERY_FLAG")
+    fail("pt_discovery.c: the flag's place was not found")
+else()
+    set(ordinals first second third fourth fifth sixth seventh eighth)
+    list(GET ordinals ${CMAKE_MATCH_1} ordinal)
+    read_text("${SOURCE}/ARCHITECTURE.md" text)
+    if(NOT text MATCHES "The ${ordinal} byte of the discovery header")
+        fail("ARCHITECTURE.md: the flag is the ${ordinal} byte of the header")
+    endif()
+endif()
+
+# ---- the stages of the static analysis ----
+
+read_text("${SOURCE}/tools/static-analysis.sh" text)
+string(REGEX MATCH "stages: ([a-z0-9 ]+) .default: all" usage "${text}")
+set(usage "${CMAKE_MATCH_1}")
+string(REGEX MATCH "&& stages=.([a-z0-9 ]+)." run "${text}")
+set(run "${CMAKE_MATCH_1}")
+string(REGEX MATCHALL "\n[a-z0-9]+\\)\n" cases "${text}")
+string(REGEX REPLACE "[^a-z0-9;]" "" cases "${cases}")
+string(REPLACE ";" " " cases "${cases}")
+if(usage STREQUAL "" OR NOT usage STREQUAL run OR NOT run STREQUAL cases)
+    fail("static-analysis.sh: usage '${usage}', default '${run}', cases '${cases}'")
+endif()
 
 if(failures)
     message(FATAL_ERROR "${failures} things the documents say are not so")

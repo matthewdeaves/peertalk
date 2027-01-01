@@ -131,6 +131,22 @@ failed Open Transport accept have only been tested against the fake transport.
 Nothing changed since 1.14.1 has run on a real Mac. The Carbon build has never run on a real
 Mac; its example has run on emulated Mac OS 9.2.2.
 
+### Mac OS X on real Macs
+
+The Mac OS X builds passed `test_lifecycle` against a Linux peer on four Macs,
+both sides connecting and disconnecting twice. Which version that was is not
+known: it was not written down. The note is of 5 July 2026, between 1.11.2 and
+1.12.0.
+
+| Mac | OS / CPU | Build | Result |
+|-----|----------|-------|--------|
+| Intel Mac mini | 10.7.5 / i386 | fat (min 10.4) | PASS |
+| iMac G5 | 10.5.8 / ppc970 | fat ppc slice | PASS |
+| Power Mac G4 | 10.4.11 / ppc7450 | fat ppc slice | PASS |
+| Power Mac G3 | 10.3.9 / ppc750 | **ppc-only, 10.3.9** | PASS |
+
+### Emulated
+
 Emulated Macs with 2.0, each talking to a Linux peer:
 
 - **Mac SE** (System 6.0.8, MacTCP): test_lifecycle PASS. The example program,

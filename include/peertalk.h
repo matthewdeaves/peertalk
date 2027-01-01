@@ -268,9 +268,10 @@ int       PT_ShouldInitiate(const PT_Context *ctx, const PT_Peer *peer);
 
 /* Automatic full-mesh maintenance. When enabled, PeerTalk keeps a TCP
    connection open to every peer it has discovered, without the app calling
-   PT_Connect at all: each poll it dials any discovered-but-unconnected peer
-   for which this node is the designated initiator (PT_ShouldInitiate), and
-   re-dials after a drop. So a pair does not race, and the mesh self-heals.
+   PT_Connect at all: every 2 s, in PT_Poll, it dials each discovered peer it
+   is not connected to and for which this node is the designated initiator
+   (PT_ShouldInitiate), and so re-dials after a drop. A pair does not race,
+   and the mesh self-heals.
    If no link has come after 10 s the higher IP dials as well, in case the
    lower one cannot reach it (a firewall that refuses inbound TCP).
 
