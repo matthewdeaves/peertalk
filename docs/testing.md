@@ -71,6 +71,11 @@ loop over slots that are all free, a time limit off by a tick or only handed
 to the driver, a `free` or `freeifaddrs` (a leak is the sanitizers' to find),
 and calls the POSIX test replaces with a stand-in, which the mutation tool
 cannot see into.
+The server keeps some of its own: "no descriptor" written as another
+negative number, what a socket call does not look at (an `errno` kept across
+`close`, the length of a name or an address), a second or third socket
+numbered 0, a round of more calls than the listener can queue, and which of
+two callers silent equally long is forgotten.
 
 ### What PeerTalk's code costs on a 68000
 
