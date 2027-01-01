@@ -168,8 +168,18 @@ still pull the clog file ("<appname> Log") directly.
 6200 (PPC MacTCP) and Power Macintosh 6400 (Open Transport), all three in one
 match with the same result on each. The Open Transport build for 68k and a
 failed Open Transport accept have only been tested against the fake transport.
-Nothing changed since 1.14.1 has run on a real Mac. The Carbon build has never run on a real
-Mac; its example has run on emulated Mac OS 9.2.2.
+The Carbon build has never run on a real Mac; its example has run on emulated
+Mac OS 9.2.2.
+
+2.0.0 has run its own tests on the same three Macs, but no whole game yet:
+
+- `test_lifecycle` passed between the SE and the 6400, `test_reliable` between
+  the 6200 and the 6400, and all three heard each other in one mesh. This was
+  shortly before the last changes to quitting and starting.
+- With those changes, the SE heard 10 of 10 quits of the 6400 and 10 of 10 of
+  the 6200 as "left". On the 6400 a program that had disconnected and quit was
+  started again at once 3 times and after 1 second 3 times, and had a link each
+  time.
 
 ### Mac OS X on real Macs
 
