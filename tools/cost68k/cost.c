@@ -451,6 +451,8 @@ void Sim_Main(int which, int steps)
     held("bytes of the peers' block, eight links: ",
          (long)(g_used - sizeof(PT_Context_Internal)), 122000);
     comings_and_goings(joining);
-    timed("`PT_Shutdown`", once(shut_down), 1722);
+    /* 2442 us: a leave to each linked peer as well as the broadcast (6 here);
+       1695 us and a limit of 1722 before. */
+    timed("`PT_Shutdown`", once(shut_down), 2482);
     Ask(0, 0);
 }
