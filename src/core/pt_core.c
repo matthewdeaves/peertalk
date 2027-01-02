@@ -1024,46 +1024,42 @@ static unsigned long pt_keepalive_due(const PT_Context_Internal *ctx,
 void pt_check_peer_timeouts(PT_Context_Internal *ctx)
 {
     int i;
+    PT_Peer_Internal *p = ctx->peers;   /* walked, as in discovery's sweep */
 
-    for (i = 0; i < ctx->peer_top; i++) {
-        if (!ctx->peers[i].in_use) continue;
+    for (i = 0; i < ctx->peer_top; i++, p++) {
+        if (!p->in_use) continue;
 
         /* A dial made since this poll began is ahead of current_time, and
            rightly; only one ahead of the clock itself is stale. */
-        if (ctx->peers[i].connect_start > ctx->current_time &&   /* mull-ignore: cxx_gt_to_ge, clamping now gives now */
-            ctx->peers[i].connect_start > pt_platform_time()) {
-            ctx->peers[i].connect_start =
-                pt_clamp_stamp(ctx->peers[i].connect_start, ctx->current_time);
+        if (p->connect_start > ctx->current_time &&   /* mull-ignore: cxx_gt_to_ge, clamping now gives now */
+            p->connect_start > pt_platform_time()) {
+            p->connect_start =
+                pt_clamp_stamp(p->connect_start, ctx->current_time);
         }
-        ctx->peers[i].last_tcp_send =
-            pt_clamp_stamp(ctx->peers[i].last_tcp_send, ctx->current_time);
-        ctx->peers[i].last_tcp_activity =
-            pt_clamp_stamp(ctx->peers[i].last_tcp_activity, ctx->current_time);
-        ctx->peers[i].last_udp =
-            pt_clamp_stamp(ctx->peers[i].last_udp, ctx->current_time);
+        p->last_tcp_send = pt_clamp_stamp(p->last_tcp_send, ctx->current_time);
+        p->last_tcp_activity = pt_clamp_stamp(p->last_tcp_activity, ctx->current_time);
+        p->last_udp = pt_clamp_stamp(p->last_udp, ctx->current_time);
 
         /* TCP connect timeout */
-        if (ctx->peers[i].dial > PT_DIAL_IDLE &&
-            PT_ELAPSED(ctx->current_time, ctx->peers[i].connect_start) >=
+        if (p->dial > PT_DIAL_IDLE &&
+            PT_ELAPSED(ctx->current_time, p->connect_start) >=
                 PT_CONNECT_TIMEOUT) {
-            CLOG_WARN("Connect timeout for %s", pt_who(&ctx->peers[i]));
-            ctx->peers[i].dial_why = PT_WHY_TIMEOUT;
-            pt_fail_dial(ctx, &ctx->peers[i], PT_ERR_DIAL_FAILED);
+            CLOG_WARN("Connect timeout for %s", pt_who(p));
+            p->dial_why = PT_WHY_TIMEOUT;
+            pt_fail_dial(ctx, p, PT_ERR_DIAL_FAILED);
         }
 
         /* TCP keepalive — send if no TCP data sent recently */
-        if (ctx->peers[i].state == PT_PEER_CONNECTED &&
-            PT_ELAPSED(ctx->current_time, ctx->peers[i].last_tcp_send) >=
-                pt_keepalive_due(ctx, &ctx->peers[i])) {
-            pt_messaging_send_keepalive(ctx, &ctx->peers[i]);
+        if (p->state == PT_PEER_CONNECTED &&
+            PT_ELAPSED(ctx->current_time, p->last_tcp_send) >=
+                pt_keepalive_due(ctx, p)) {
+            pt_messaging_send_keepalive(ctx, p);
         }
 
         /* TCP inactivity timeout */
-        if (ctx->peers[i].state == PT_PEER_CONNECTED &&
-            pt_link_dead(ctx, &ctx->peers[i])) {
-            CLOG_WARN("TCP timeout for %s", pt_who(&ctx->peers[i]));
-            pt_handle_peer_disconnect(ctx, &ctx->peers[i],
-                                      PT_TIMEOUT);
+        if (p->state == PT_PEER_CONNECTED && pt_link_dead(ctx, p)) {
+            CLOG_WARN("TCP timeout for %s", pt_who(p));
+            pt_handle_peer_disconnect(ctx, p, PT_TIMEOUT);
         }
     }
 }

@@ -387,24 +387,25 @@ void pt_discovery_receive(PT_Context_Internal *ctx,
 void pt_discovery_check_timeouts(PT_Context_Internal *ctx)
 {
     int i;
+    PT_Peer_Internal *p = ctx->peers;   /* walked: a slot's index costs a
+                                           multiplication on a 68000 */
 
     if (!ctx->discovery_listening) return;
 
-    for (i = 0; i < ctx->peer_top; i++) {
-        if (!ctx->peers[i].in_use) continue;
+    for (i = 0; i < ctx->peer_top; i++, p++) {
+        if (!p->in_use) continue;
         /* a connection not heard from is no link: it does not hold him */
-        if (PT_LINK_UP(&ctx->peers[i])) continue;
+        if (PT_LINK_UP(p)) continue;
 
-        ctx->peers[i].last_seen =
-            pt_clamp_stamp(ctx->peers[i].last_seen, ctx->current_time);
+        p->last_seen = pt_clamp_stamp(p->last_seen, ctx->current_time);
 
         /* Check if peer has timed out (no discovery for 15s) */
-        if (ctx->peers[i].last_seen > 0 &&
-            PT_ELAPSED(ctx->current_time, ctx->peers[i].last_seen) >=
+        if (p->last_seen > 0 &&
+            PT_ELAPSED(ctx->current_time, p->last_seen) >=
                 PT_DISCOVERY_TIMEOUT) {
 
-            CLOG_INFO("Peer lost (timeout): %s", pt_who(&ctx->peers[i]));
-            pt_remove_peer(ctx, &ctx->peers[i]);
+            CLOG_INFO("Peer lost (timeout): %s", pt_who(p));
+            pt_remove_peer(ctx, p);
         }
     }
 }
