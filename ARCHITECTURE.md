@@ -424,6 +424,9 @@ will be busy: a program can send either as a message once linked.
 A call that sends to everybody (2.0.0 had `PT_Broadcast`): none of the programs
 built on PeerTalk called it. Each keeps, for each peer, what was refused and
 sends it later, and that is a loop of `PT_Send` with each answer used.
+The loop builds the same datagram once for each peer, about 1.5 ms more for a
+round of eight on an SE: if a game of eight ever shows that in its picture rate,
+here is the place.
 
 Auto-mesh for one peer (`PT_WantPeer`) and the round trip time to a peer
 (`PT_PeerDelay`): no program calls either yet. The keep-alive keeps six zero

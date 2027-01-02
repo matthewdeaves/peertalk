@@ -366,7 +366,9 @@ static void game(void)
     say("  us a poll with three messages in: ", us(take));
     say("  us an empty poll, three peers: ", us(rest));
     say("  us a poll with keep-alives due: ", us(alive));
-    timed("a second of a game: PeerTalk's share of it", second, 28460);
+    /* bound: this second with its loop of PT_Send, at 2.0.0 (32,022 at
+       a4e2748); the one before belonged to PT_Broadcast and fell with it */
+    timed("a second of a game: PeerTalk's share of it", second, 32020);
     timed("its longest poll", worst, 3317);
     timed("a fast message out, 40 bytes, to one", cost(NULL, send_fast), 325);
     timed("a reliable one out", cost(NULL, send_reliable), 628);
@@ -437,8 +439,10 @@ void Sim_Main(int which, int steps)
     row("`PT_Poll` with one keep-alive in", cost(a_frame_arrives, poll_once), 4190);
     row("`PT_Send`, fast, 32 bytes", cost(NULL, send_fast), 2540);
     row("`PT_Send`, reliable, 32 bytes", cost(NULL, send_reliable), 4925);
+    /* a new row: its bound is this same loop run at a4e2748 and at 2.0.0.
+       PT_Broadcast's row, and its bound, fell with the call */
     row("`PT_Send`, fast, 32 bytes to each of eight",
-        cost(NULL, broadcast_fast), 12125);
+        cost(NULL, broadcast_fast), 23606);
     send_fast();
     arrive();
     row("a fast message in, 32 bytes, to the end of its callback",
