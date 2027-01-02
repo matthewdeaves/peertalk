@@ -33,6 +33,10 @@
    time, so one read would bring one datagram a poll however many wait. */
 #define UDP_READS           16
 #define MAX_TCP_STREAMS     (PT_MAC_MAX_PEERS + 1)
+/* A passive open takes one call and a second caller is refused, so this
+   many streams wait, where there are free ones: as many callers can come in
+   one instant, as with Open Transport. */
+#define MAX_LISTENERS       4
 #define SEND_PBS            2       /* sends in flight per stream */
 /* The core drops a silent peer sooner; a send only has to outlast a lossy
    patch.  A close is given up sooner. */
@@ -394,14 +398,23 @@ static void issue_passive_open(int idx, short driverRef,
     g_mactcp.listener_count++;
 }
 
+/* Only the first listener cuts a close short for its stream. */
 static void re_listen(void)
 {
-    int idx;
+    int i;
     if (!g_mactcp.listen_active) return;
 
-    idx = pt_link_take(&g_streams);
-    if (idx >= 0) {
-        issue_passive_open(idx, g_mactcp.driver_ref, PT_TCP_PORT);
+    if (g_mactcp.listener_count == 0) {
+        i = pt_link_take(&g_streams);
+        if (i < 0) return;
+        issue_passive_open(i, g_mactcp.driver_ref, PT_TCP_PORT);
+    }
+    for (i = 0; i < MAX_TCP_STREAMS &&
+         g_mactcp.listener_count < MAX_LISTENERS; i++) {
+        const TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
+        if (ts->stream && ts->link.state == PT_LINK_FREE) {
+            issue_passive_open(i, g_mactcp.driver_ref, PT_TCP_PORT);
+        }
     }
 }
 
@@ -990,21 +1003,55 @@ static PT_Status mactcp_udp_listen(PT_Context_Internal *ctx,
 
 static PT_Status mactcp_tcp_listen(PT_Context_Internal *ctx)
 {
-    int idx;
     (void)ctx;
 
     g_mactcp.listen_active = 1;
     if (g_mactcp.listener_count > 0) return PT_OK;
 
-    idx = pt_link_take(&g_streams);
-    if (idx < 0) {
+    re_listen();
+    if (g_mactcp.listener_count == 0) {
         CLOG_WARN("No free TCP streams for listener");
         return PT_ERR_NO_ROOM;
     }
 
-    issue_passive_open(idx, g_mactcp.driver_ref, PT_TCP_PORT);
-    CLOG_INFO("Listening on TCP port %d (stream %d)", PT_TCP_PORT, idx);
+    CLOG_INFO("Listening on TCP port %d (%d streams)", PT_TCP_PORT,
+              g_mactcp.listener_count);
     return PT_OK;
+}
+
+/* The first stream that listens, or -1.  With waiting set, only one that no
+   call has reached yet. */
+static int a_listener(int waiting)
+{
+    int i;
+    for (i = 0; i < MAX_TCP_STREAMS; i++) {   /* mull-ignore: cxx_lt_to_le */
+        const TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
+        if (ts->stream && ts->link.state == PT_LINK_LISTENING &&
+            (!waiting || ts->open_pb.ioResult == inProgress)) return i;
+    }
+    return -1;
+}
+
+/* A stream for a dial: a free one, then a listener that can be spared,
+   then one whose close is cut short, and last the only listener. */
+static int stream_for_dial(void)
+{
+    int i = -1;
+
+    if (g_mactcp.listener_count > 1) {
+        for (i = 0; i < MAX_TCP_STREAMS; i++) {
+            if (g_mactcp.tcp_streams[i].stream &&
+                g_mactcp.tcp_streams[i].link.state == PT_LINK_FREE) return i;
+        }
+        i = a_listener(1);
+        if (i >= 0) abort_stream(i);
+    }
+    if (i < 0) i = pt_link_take(&g_streams);
+    if (i < 0) {
+        i = a_listener(0);
+        if (i >= 0) abort_stream(i);
+    }
+    return i;
 }
 
 static PT_Status mactcp_tcp_connect(PT_Context_Internal *ctx,
@@ -1015,19 +1062,7 @@ static PT_Status mactcp_tcp_connect(PT_Context_Internal *ctx,
 
     (void)ctx;
 
-    /* Find a free stream; reclaim listener if necessary */
-    idx = pt_link_take(&g_streams);
-    if (idx < 0) {
-        int i;
-        for (i = 0; i < MAX_TCP_STREAMS; i++) {   /* mull-ignore: cxx_lt_to_le */
-            if (g_mactcp.tcp_streams[i].stream &&
-                g_mactcp.tcp_streams[i].link.state == PT_LINK_LISTENING) {
-                abort_stream(i);
-                idx = i;
-                break;
-            }
-        }
-    }
+    idx = stream_for_dial();
     if (idx < 0) return PT_ERR_NO_ROOM;
 
     ts = &g_mactcp.tcp_streams[idx];
@@ -1533,10 +1568,10 @@ static int mactcp_next_event(PT_Context_Internal *ctx, PT_Event *out)
         const TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
         if (ts->link.state == PT_LINK_FREE || !ts->stream) continue;
 
-        if (ts->link.state == PT_LINK_LISTENING &&
-            ts->open_pb.ioResult != inProgress) {
-            finish_listen(ctx, i);
-            continue; /* accept is handled inline; keep scanning */
+        if (ts->link.state == PT_LINK_LISTENING) {
+            /* a call is taken inline; keep scanning */
+            if (ts->open_pb.ioResult != inProgress) finish_listen(ctx, i);
+            continue;
         }
 
         if (ts->link.state == PT_LINK_DIALING &&
@@ -1560,8 +1595,8 @@ static int mactcp_next_event(PT_Context_Internal *ctx, PT_Event *out)
         /* nothing for this stream this round: keep scanning */
     }
 
-    /* Round drained: re-arm the listener if needed, reset for next round. */
-    if (g_mactcp.listen_active && g_mactcp.listener_count <= 0) {
+    /* Round drained: fill up the listeners, reset for next round. */
+    if (g_mactcp.listen_active && g_mactcp.listener_count < MAX_LISTENERS) {
         re_listen();
     }
     g_mactcp.ev_cursor = 0;

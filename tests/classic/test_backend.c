@@ -589,6 +589,78 @@ static void t_no_endpoint(void)
     CHECK(g_errs == 1, "and reported once a minute");
 }
 #else
+/* Callers of one instant are all taken, and as many streams listen again. */
+static void t_callers_at_once(void)
+{
+    int i;
+    start();
+    CHECK(fake_listening() == 4, "four listen");
+    for (i = 0; i < 4; i++) {
+        CHECK(fake_incoming(OTHER_IP + (unsigned long)i) >= 0, "none refused");
+    }
+    poll_n(2);
+    CHECK(g_conn == 4, "all four connected");
+    CHECK(fake_listening() == 4, "and four listen again");
+}
+
+/* Of three streams: one is connected, two listen.  A dial takes one of the
+   two, a second dial the last. */
+static void t_dials_take_listeners(void)
+{
+    PT_Peer *p[2];
+    int i, n = 0, c;
+
+    fake_fail_create = 4;           /* three streams */
+    start();
+    accept_one(PEER_IP);
+    disc_pkt(OTHER_IP);
+    disc_pkt(OTHER_IP + 1UL);
+    poll_n(2);
+    for (i = 0; i < PT_GetPeerCount(ctx) && n < 2; i++) {
+        if (PT_GetPeer(ctx, i) != g_peer) p[n++] = PT_GetPeer(ctx, i);
+    }
+    CHECK(n == 2 && fake_listening() == 2, "two listen");
+    TAKEN(PT_Connect(ctx, p[0]));
+    CHECK(fake_listening() == 1, "one is spared");
+    TAKEN(PT_Connect(ctx, p[1]));
+    CHECK(fake_listening() == 0, "the last one too");
+    c = fake_dialed(OTHER_IP);
+    CHECK(c >= 0, "dialled");
+    fake_dial_result(c, 0);
+    poll_n(3);
+    CHECK(fake_listening() == 1, "and there is a listener again");
+}
+
+/* A dial takes a listener that can be spared before it cuts a close short. */
+static void t_dial_spares_a_close(void)
+{
+    PT_Peer *p = NULL;
+    int i;
+
+    fake_fail_create = 4;           /* three streams */
+    start();
+    accept_one(PEER_IP);
+    disc_pkt(OTHER_IP);
+    poll_n(2);
+    for (i = 0; i < PT_GetPeerCount(ctx); i++) {
+        if (PT_GetPeer(ctx, i) != g_peer) p = PT_GetPeer(ctx, i);
+    }
+    PT_Disconnect(ctx, g_peer);
+    CHECK(PT_IsClosing(ctx) && fake_listening() == 2, "closing, two listen");
+    CHECK(p && PT_Connect(ctx, p) == PT_OK, "the dial starts");
+    CHECK(PT_IsClosing(ctx), "the close goes on");
+    CHECK(fake_listening() == 1, "on a listener's stream");
+}
+
+/* PT_Shutdown releases every stream that listens. */
+static void t_shutdown_ends_listeners(void)
+{
+    start();
+    CHECK(fake_listening() == 4, "four listen");
+    PT_Shutdown(ctx);
+    CHECK(fake_listening() == 0 && fake_open_handles() == 0, "none is left");
+}
+
 /* With every stream in use a dial takes the listener's. */
 static void t_dial_takes_listener(void)
 {
@@ -611,24 +683,24 @@ static void t_dial_takes_listener(void)
     CHECK(fake_listening() == 1, "and there is a listener again");
 }
 
-/* One listener, from PT_StartDiscovery on, whatever else happens. */
-static void t_one_listener(void)
+/* Four listeners, from PT_StartDiscovery on, whatever else happens. */
+static void t_listeners(void)
 {
     setup();
     poll_n(2);
     CHECK(fake_listening() == 0, "none before discovery starts");
     TAKEN(PT_StartDiscovery(ctx));
-    CHECK(fake_listening() == 1, "one before the first poll");
+    CHECK(fake_listening() == 4, "four before the first poll");
     accept_one(PEER_IP);
-    CHECK(fake_listening() == 1, "one after a call");
+    CHECK(fake_listening() == 4, "four after a call");
     PT_StopAnnouncing(ctx);
     TAKEN(PT_StartDiscovery(ctx));
     poll_n(2);
-    CHECK(fake_listening() == 1, "one after a restart");
+    CHECK(fake_listening() == 4, "four after a restart");
     disc_pkt(OTHER_IP);
     poll_n(2);
     TAKEN(PT_Connect(ctx, PT_GetPeer(ctx, 1)));
-    CHECK(fake_dialed(OTHER_IP) >= 0 && fake_listening() == 1,
+    CHECK(fake_dialed(OTHER_IP) >= 0 && fake_listening() == 4,
           "a dial with streams to spare leaves it");
 }
 
@@ -3225,14 +3297,14 @@ static void t_stream_heals(void)
     clog_shutdown();
 }
 
-/* Streams made anew take callers, one listen at a time. */
-static void t_restart_one_listener(void)
+/* Streams made anew listen again, as many as before. */
+static void t_restart_listeners(void)
 {
     start();
     PT_StopAnnouncing(ctx);
     TAKEN(PT_StartDiscovery(ctx));
     poll_n(3);
-    CHECK(fake_listening() == 1, "one");
+    CHECK(fake_listening() == 4, "four");
 }
 
 /* A UDP port that cannot be reopened is reported, and had later. */
@@ -3342,7 +3414,7 @@ static void t_listen_fails_once(void)
     start();
     fake_fail_listen();
     poll_n(10);
-    CHECK(fake_listening() == 1, "one");
+    CHECK(fake_listening() == 4, "four");
 }
 
 /* With a free stream the listener is left alone; with none it is taken. */
@@ -3357,7 +3429,7 @@ static void t_dial_and_listener(void)
     disc_pkt(OTHER_IP);
     poll_n(2);
     TAKEN(PT_Connect(ctx, PT_GetPeer(ctx, 1)));
-    CHECK(fake_dialed(OTHER_IP) >= 0 && fake_listening() == 1, "still listens");
+    CHECK(fake_dialed(OTHER_IP) >= 0 && fake_listening() == 4, "still listens");
 }
 
 static void t_dial_takes_the_only(void)
@@ -3918,7 +3990,7 @@ static const Test tests[] = {
     {"stream_closes_twice", t_stream_closes_twice},
     {"close_waits_for_ack", t_close_waits_for_ack},
     {"stream_heals", t_stream_heals},
-    {"restart_one_listener", t_restart_one_listener},
+    {"restart_listeners", t_restart_listeners},
     {"udp_reopen", t_udp_reopen},
 #ifndef PT_PLATFORM_OT
     {"udp_retry", t_udp_retry},
@@ -3927,6 +3999,10 @@ static const Test tests[] = {
     {"udp_restart_waits", t_udp_restart_waits},
     {"listen_fails_once", t_listen_fails_once},
     {"dial_and_listener", t_dial_and_listener},
+    {"callers_at_once", t_callers_at_once},
+    {"dials_take_listeners", t_dials_take_listeners},
+    {"dial_spares_a_close", t_dial_spares_a_close},
+    {"shutdown_ends_listeners", t_shutdown_ends_listeners},
     {"dial_takes_listener", t_dial_takes_listener},
 #endif
     {"is_closing", t_is_closing},
@@ -4077,7 +4153,7 @@ static const Test tests[] = {
     {"udp_never_blocks", t_udp_never_blocks},
     {"udp_release", t_udp_release},
     {"udp_restart", t_udp_restart},
-    {"one_listener", t_one_listener},
+    {"listeners", t_listeners},
     {"streams_start_clean", t_streams_start_clean},
     {"udp_quit_stalled", t_udp_quit_stalled},
     {"udp_quit_no_answer", t_udp_quit_no_answer},

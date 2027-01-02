@@ -346,6 +346,15 @@ static OSErr tcp_create(TCPiopb *pb)
     return pb->ioResult = -1;
 }
 
+/* Nothing of the link before is left.  A stream that only listens keeps it,
+   for the tests to ask, until a call comes. */
+static void forget_link(Stream *s)
+{
+    s->rxlen = s->txlen = s->seen = 0;
+    s->closed = s->aborts = s->peer_closed = s->fin = s->fin_lost = 0;
+    s->window = -1;
+}
+
 static void tcp_open(Stream *s, TCPiopb *pb, int code)
 {
     require(!s->connected && !s->open_pb, "open on a stream in use");
@@ -361,9 +370,7 @@ static void tcp_open(Stream *s, TCPiopb *pb, int code)
     }
     s->open_pb = pb;
     s->connected = s->dead = 0;
-    s->rxlen = s->txlen = s->seen = 0;
-    s->closed = s->aborts = s->peer_closed = s->fin = s->fin_lost = 0;
-    s->window = -1;
+    if (code == TCPActiveOpen) forget_link(s);
     s->remote = pb->csParam.open.remoteHost;
     pb->ioResult = inProgress;
 }
@@ -677,6 +684,7 @@ int fake_incoming(unsigned long ip)
     for (i = 0; i < NSTREAM; i++) {
         Stream *s = &s_tcp[i];
         if (s->used && s->open_pb && s->open_pb->csCode == TCPPassiveOpen) {
+            forget_link(s);
             s->open_pb->csParam.open.remoteHost = ip;
             s->open_pb->ioResult = noErr;
             s->open_pb = NULL;
