@@ -158,22 +158,27 @@ What a game should do with this:
   `PT_EnableAutoMesh` off everywhere and call `PT_Connect` for the host alone.
   Seven idle links may take about 90 ms of each second; one takes a seventh.
 
-## Upgrading to 2.1.0
+## Upgrading to 3.0.0
 
-What to change in a program written for 2.0.0:
+Who has to change what, in a program written for 2.0.0:
 
-- **Rebuild every program on the network.** The wire version is 3: 2.0.0 and
-  2.1.0 do not see each other, and each logs the other's version.
-- **A message that is too long** is `PT_ERR_TOO_LONG`. Code that looked for
-  `PT_ERR_NO_ROOM` there must look for this instead.
-- **`PT_OnPeerDiscovered` runs once** for a machine, until `PT_OnPeerLost`. It no
-  longer runs again when a link ends or a dial fails. A program that dialled
-  from there must call `PT_EnableAutoMesh(ctx, 1)`, which brings back a link
-  that was cut, or call `PT_Connect` again itself after a pause.
-- **Old spellings are gone.** `PT_PeerName`, `PT_PeerAddress` and
-  `PT_LocalAddress` are `PT_GetPeerName`, `PT_GetPeerAddress` and
-  `PT_GetLocalAddress`; `PT_EnableDebugBroadcast` and `PT_DisableDebugBroadcast`
-  are `PT_StartDebugBroadcast` and `PT_StopDebugBroadcast`.
+- **A program that uses an old spelling** must use the new one. `PT_PeerName`,
+  `PT_PeerAddress` and `PT_LocalAddress` are now `PT_GetPeerName`,
+  `PT_GetPeerAddress` and `PT_GetLocalAddress`; `PT_EnableDebugBroadcast` and
+  `PT_DisableDebugBroadcast` are now `PT_StartDebugBroadcast` and
+  `PT_StopDebugBroadcast`.
+- **A program that dials from `PT_OnPeerDiscovered`:** it now runs once for a
+  machine, until `PT_OnPeerLost`, and no longer again when a link ends or a dial
+  fails. A program that dialled only from there must call
+  `PT_EnableAutoMesh(ctx, 1)`, which brings back a link that was cut, or call
+  `PT_Connect` again itself after a pause.
+- **A program that looks for `PT_ERR_NO_ROOM` after a long message** must look
+  for `PT_ERR_TOO_LONG`.
+- **Everybody: rebuild every program on the network.** The wire version is 3:
+  2.0.0 and 3.0.0 do not see each other, and each logs the other's version.
+
+Also changed:
+
 - **A dropped answer is named.** GCC and clang warn where the status of
   `PT_Init`, `PT_SetAppID`, `PT_StartDiscovery`, `PT_Connect`, `PT_Send`,
   `PT_Broadcast` or `PT_ServerOpen` is not used. Test it; a `(void)` cast does

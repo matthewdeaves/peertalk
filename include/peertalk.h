@@ -161,7 +161,7 @@ typedef void (*PT_ErrorCallback)(
 
 /* The release is in the linked name, so that a program built from objects of
    two releases does not link (and does not jump into nothing when run). */
-#define PT_Init PT_Init_2_0
+#define PT_Init PT_Init_3_0
 PT_MUST_CHECK PT_Status PT_Init(PT_Context **ctx, const char *name);
 
 /* PT_Shutdown tells the other machines this one is leaving, fires no
