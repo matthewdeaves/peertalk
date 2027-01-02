@@ -134,17 +134,6 @@ static int txq_room(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
     return wire <= peer->txq_size - peer->txq_len;
 }
 
-/* The same for a message of the application's, which always leaves room
-   behind it for a goodbye (a frame with nothing in it). */
-static int room_for(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
-                    size_t len)
-{
-    size_t chunks;
-
-    return txq_room(ctx, peer,
-                    wire_size(peer, len, &chunks) + PT_TCP_HEADER_SIZE);
-}
-
 /* Queue one whole reliable message (chunked if it needs to be), then push
    as much as the transport will take.  A message is queued completely or
    not at all; a queue with no room for it says so and costs nothing. */
@@ -162,7 +151,8 @@ static PT_Status send_reliable(PT_Context_Internal *ctx,
     if (len > PT_MAX_MESSAGE_SIZE) return PT_ERR_TOO_LONG;
     if (peer->tx_failed) return PT_ERR_SEND_FAILED;
     wire = wire_size(peer, len, &chunks);
-    /* a goodbye may take the room room_for() leaves behind a message */
+    /* only a goodbye (a frame with nothing in it) may take the last room:
+       a message of the application's always leaves it */
     room = txq_room(ctx, peer, type == PT_MSG_TYPE_GOODBYE
                                    ? wire : wire + PT_TCP_HEADER_SIZE);
     if (peer->tx_failed) return PT_ERR_SEND_FAILED;
