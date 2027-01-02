@@ -63,9 +63,11 @@ of it inside MacTCP. The size (14 or 60 bytes) and the checksum make no
 difference. At 20 datagrams a second that is a third of the machine, so put
 several things in one datagram and send slow peers fewer of them. Up to 16 can
 wait between two calls of `PT_Poll`; beyond that, or beyond 8 KB, they are lost.
-Only three fast datagrams can be on their way out at once: one more is dropped
-(`PT_ERR_QUEUE_FULL`), so a fast `PT_Broadcast` to more than three peers may
-miss some of them.
+On MacTCP few fast datagrams can be on their way out at once: see
+`PT_ERR_QUEUE_FULL` at `PT_Send` in [peertalk.h](../include/peertalk.h).
+
+With `PT_Poll` called every 6.5 s on an emulated Mac SE, and every 7 s on Linux,
+the links held; at 7.5 s they broke.
 
 ### Keep only the newest
 
@@ -106,15 +108,16 @@ Send bytes, not a struct: a struct of three characters is 4 bytes on a 68k
 Mac and 3 on PowerPC, and a test of its size would drop every message from
 the other.
 
-The message itself still costs what it did: about 15 ms of an SE to receive,
-of which PeerTalk's own code is 0.27 ms. To spend less than that, send fewer.
+The message itself still costs an SE what it did, nearly all of it in MacTCP.
+To spend less than that, send fewer.
 A fast message may arrive after a later one: where that matters, number them
 and let the callback drop an older one. `examples/classic/main.c` keeps the
 text it is sent and draws it after the poll in the same way.
 
 ## What PeerTalk's own code costs on a 68000
 
-PeerTalk's share only, on a 7.83 MHz 68000: MacTCP's work comes on top and is
+Counted on a simulated 68000 without wait states; a real SE takes up to a
+quarter more. PeerTalk's share only, at 7.83 MHz: MacTCP's work comes on top and is
 the larger part of a game's traffic. [testing.md](testing.md#what-peertalks-code-costs-on-a-68000)
 says how these were counted.
 
@@ -149,11 +152,14 @@ times a second and polling every tick, takes this long in PeerTalk:
 
 What a game should do with this:
 
-- `PT_Init` holds an emulated Mac SE about 1.1 s and `PT_Shutdown` 0.18 s: call them
-  behind a still screen. Nothing else takes 60 ms.
-- MacTCP takes far longer than PeerTalk: about 10 ms of a real SE to send a
-  datagram and 15 ms to receive one. Send fewer messages.
-- An empty poll takes about 1.1 ms on a real SE, nearly all of it MacTCP's.
+- `PT_Init` holds an emulated Mac SE about 1 s (MacTCP's own loading, 0.25 s
+  more, comes before it for the first program to use it), `PT_StartDiscovery`
+  one tick or two (33 or 50 ms) and `PT_Shutdown` 0.18 s: call `PT_Init` and
+  `PT_Shutdown` behind a still screen. Nothing else takes 60 ms.
+- MacTCP takes far longer than PeerTalk
+  ([Message rate](#message-rate-on-a-slow-mac)). Send fewer messages.
+- An empty poll takes 0.72 ms on an emulated SE with nobody there, 0.8 ms with
+  discovery on and about 1.1 ms on a real one, nearly all of it MacTCP's.
 - If the machines need not all be linked (each talks only to a host), leave
   `PT_EnableAutoMesh` off everywhere and call `PT_Connect` for the host alone.
   Seven idle links may take about 90 ms of each second; one takes a seventh.
@@ -172,6 +178,9 @@ Who has to change what, in a program written for 2.0.0:
   fails. A program that dialled only from there must call
   `PT_EnableAutoMesh(ctx, 1)`, which brings back a link that was cut, or call
   `PT_Connect` again itself after a pause.
+- **A program that calls `PT_Broadcast`:** it is gone. Call `PT_Send` for each
+  connected peer and use each answer; the loop is in `include/peertalk.h`, after
+  `PT_Send`.
 - **A program that looks for `PT_ERR_NO_ROOM` after a long message** must look
   for `PT_ERR_TOO_LONG`.
 - **Everybody: rebuild every program on the network.** The wire version is 3:
@@ -180,27 +189,21 @@ Who has to change what, in a program written for 2.0.0:
 Also changed:
 
 - **A dropped answer is named.** GCC and clang warn where the status of
-  `PT_Init`, `PT_SetAppID`, `PT_StartDiscovery`, `PT_Connect`, `PT_Send`,
-  `PT_Broadcast` or `PT_ServerOpen` is not used. Test it; a `(void)` cast does
+  `PT_Init`, `PT_SetAppID`, `PT_StartDiscovery`, `PT_Connect`, `PT_Send`
+  or `PT_ServerOpen` is not used. Test it; a `(void)` cast does
   not quiet GCC.
 - **`PT_OnPeerDiscovered` comes before `PT_OnConnected`**, also for a caller that
   nobody had heard announce.
 
 New:
 
-- `PT_IsClosing` says whether a link you closed is still sending. Poll until it
-  says 0 before `PT_Shutdown`, in place of a pause of a guessed length.
+- `while (PT_Leave(ctx)) PT_Poll(ctx);` before `PT_Shutdown` sends what is
+  queued and a goodbye to everybody, in place of a pause of a guessed length.
+  `PT_IsClosing` says whether a link you closed is still sending.
 - A muted peer of a Linux server (`peertalk_server.h`) is no longer muted once
   its link has ended.
 - [`examples/hello/`](../examples/hello) is a small complete program with its own
   build file.
-
-## Upgrading from 3.0.0
-
-- **`PT_Broadcast` takes a fifth argument**, `PT_Missed *`, or `NULL`. It now
-  gives the message to everyone who has room and lists the rest, where before a
-  reliable one went to nobody if any queue was full. `PT_Send` it to those
-  listed; do not broadcast it again.
 - **A loop that sleeps in `select`** can call `PT_Wait` instead (Linux and
   Mac OS X). It ends as soon as the network wants a `PT_Poll`.
 - **On a classic Mac with System 7 or later** a `WaitNextEvent` sleep now ends

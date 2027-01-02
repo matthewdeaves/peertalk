@@ -520,11 +520,20 @@ static void peer_out(PT_Peer_Internal *p)
 /* Starting and stopping                                               */
 /* ------------------------------------------------------------------ */
 
+/* A close under way, as posix_tcp_disconnect leaves one. */
+static void closing_at_slot(int i, int fd, PT_Peer_Internal *peer)
+{
+    g_posix.closing[i].fd = fd;
+    g_posix.closing[i].link.state = PT_LINK_PARTING;
+    g_posix.closing[i].link.parting.peer = peer;
+    g_posix.closing[i].link.parting.left = 0;
+}
+
 static int no_socket_left(void)
 {
     int i;
     for (i = 0; i < PT_MAX_PEERS; i++) {
-        if (g_posix.closing[i].fd != -1) return 0;
+        if (g_posix.closing[i].link.state != PT_LINK_FREE) return 0;
     }
     return g_posix.discovery_fd == -1 && g_posix.tcp_listen_fd == -1 &&
            g_posix.udp_msg_fd == -1;
@@ -667,10 +676,8 @@ static void test_shutdown_closes_all(void)
     tcp_pair(sc);
     peer_in(0, so[0], PT_PEER_CONNECTED);   /* the first slots too */
     peer_in(1, sv[0], PT_PEER_CONNECTED);
-    g_posix.closing[0].fd = sc[0];
-    g_posix.closing[0].out.peer = &g_ctx->peers[2];
-    g_posix.closing[PT_MAX_PEERS - 1].fd = sw[0];
-    g_posix.closing[PT_MAX_PEERS - 1].out.peer = &g_ctx->peers[2];
+    closing_at_slot(0, sc[0], &g_ctx->peers[2]);
+    closing_at_slot(PT_MAX_PEERS - 1, sw[0], &g_ctx->peers[2]);
     t_reset();
     posix_shutdown(g_ctx);
     CHECK(!is_open(fds[0]) && !is_open(fds[1]) && !is_open(fds[2]),
@@ -1140,9 +1147,9 @@ static void test_fd_held(void)
 {
     start();
     CHECK(!fd_held_by_peer(g_ctx, 77), "nobody's");
-    g_posix.closing[PT_MAX_PEERS - 1].fd = 77;
+    closing_at_slot(PT_MAX_PEERS - 1, 77, &g_ctx->peers[2]);
     CHECK(fd_held_by_peer(g_ctx, 77), "the background close's");
-    g_posix.closing[PT_MAX_PEERS - 1].fd = -1;
+    g_posix.closing[PT_MAX_PEERS - 1].link.state = PT_LINK_FREE;
     peer_in(g_ctx->max_peers - 1, 77, PT_PEER_CONNECTED);
     CHECK(fd_held_by_peer(g_ctx, 77), "the last peer's");
     CHECK(!fd_held_by_peer(g_ctx, 78), "not another number");
@@ -1214,16 +1221,14 @@ static void test_wait(void)
     peer_out(p);
 
     tcp_pair(keys);
-    g_posix.closing[1].fd = keys[0];
-    g_posix.closing[1].out.left = 0;
+    closing_at_slot(1, keys[0], p);
     CHECK(slept(-1, 50, &can) >= 45, "a close with all sent waits");
     if (send(keys[1], "x", 1, 0) != 1) exit(2);
     CHECK(slept(-1, 1000, &can) < 500, "until the far end says something");
     if (recv(keys[0], full, 1, 0) != 1) exit(2);
-    g_posix.closing[1].out.left = 1;
+    g_posix.closing[1].link.parting.left = 1;
     CHECK(slept(-1, 1000, &can) < 500, "or there is room for the rest");
-    g_posix.closing[1].fd = -1;
-    g_posix.closing[1].out.left = 0;
+    g_posix.closing[1].link.state = PT_LINK_FREE;
     stop();
 }
 
@@ -1310,7 +1315,7 @@ static void test_disconnect(void)
     p->platform_peer.tcp_fd = dead[0];
     p->tx_failed = 1;
     posix_tcp_disconnect(g_ctx, p);
-    CHECK(!is_open(dead[0]) && g_posix.closing[3].fd == -1,
+    CHECK(!is_open(dead[0]) && g_posix.closing[0].link.state == PT_LINK_FREE,
           "a broken link is dropped");
 
     p->tx_failed = 0;
@@ -1318,7 +1323,7 @@ static void test_disconnect(void)
     FD_SET(sv[0], &g_posix.ev_readfds);
     FD_SET(sv[0], &g_posix.ev_writefds);
     posix_tcp_disconnect(g_ctx, p);
-    CHECK(g_posix.closing[3].fd == sv[0] && g_posix.closing[3].shut == 0 &&
+    CHECK(g_posix.closing[0].fd == sv[0] && g_posix.closing[0].shut == 1 &&
           is_open(sv[0]) && p->platform_peer.tcp_fd == -1,
           "a good one closes in the background");
     CHECK(!FD_ISSET(sv[0], &g_posix.ev_readfds) &&
@@ -1327,10 +1332,10 @@ static void test_disconnect(void)
 
     p->platform_peer.tcp_fd = sw[0];
     posix_tcp_disconnect(g_ctx, p);
-    CHECK(!is_open(sv[0]) && g_posix.closing[3].fd == sw[0],
-          "one close a slot: the older one ends");
-    closing_abort(&g_posix.closing[3]);
-    CHECK(!is_open(sw[0]) && g_posix.closing[3].fd == -1 &&
+    CHECK(!is_open(sv[0]) && g_posix.closing[0].link.state == PT_LINK_FREE &&
+          g_posix.closing[1].fd == sw[0], "one close a peer: the older ends");
+    closing_abort(1);
+    CHECK(!is_open(sw[0]) && g_posix.closing[1].fd == -1 &&
           p->txq_holder == NULL, "abort closes and lets the queue go");
     close(sv[1]);
     close(sw[1]);
@@ -1350,9 +1355,10 @@ static PosixClosing *closing_of(int fd, size_t n)
     memset(p->txq, 'q', n);
     c->fd = fd;
     c->shut = 0;
-    pt_parting_begin(&c->out, p);
+    pt_parting_begin(&c->link.parting, p);
+    c->link.state = PT_LINK_PARTING;
     p->txq_len = 0;
-    g_ctx->current_time = c->out.since;
+    g_ctx->current_time = c->link.parting.since;
     return c;
 }
 
@@ -1361,7 +1367,7 @@ static void send_leaves_it(PosixClosing *c, int err, int want)
     t_reset();
     t_fail(S_SEND, err, 1);
     CHECK(closing_send(c) == want, "a passing fault is not a broken link");
-    CHECK(c->out.left == 4 && !c->shut, "nothing gone, not shut");
+    CHECK(c->link.parting.left == 4 && !c->shut, "nothing gone, not shut");
 }
 
 static void test_closing_send(void)
@@ -1380,12 +1386,12 @@ static void test_closing_send(void)
     t_reset();
     t.send_returns = 0;         /* nothing taken: later, not for ever */
     alarm(5);
-    CHECK(closing_send(c) == 1 && c->out.left == 4, "took nothing: later");
+    CHECK(closing_send(c) == 1 && c->link.parting.left == 4, "took nothing: later");
     alarm(0);
     t_reset();
-    CHECK(closing_send(c) == 1 && c->out.left == 0, "all taken");
+    CHECK(closing_send(c) == 1 && c->link.parting.left == 0, "all taken");
     CHECK(c->shut == 1 && t.calls[S_SHUTDOWN] == 1, "then our end");
-    CHECK(c->out.peer->txq_holder == NULL, "the queue is free");
+    CHECK(c->link.parting.peer->txq_holder == NULL, "the queue is free");
     CHECK(readable(sv[1]) && read(sv[1], buf, 8) == 4, "bytes arrive");
     CHECK(closing_send(c) == 1 && t.calls[S_SHUTDOWN] == 1, "shut once");
     peer_out(&g_ctx->peers[0]);

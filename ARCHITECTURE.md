@@ -415,11 +415,15 @@ far as the name and ignores what follows.
 
 Small messages put into one datagram: PeerTalk would have to hold every message
 back until the next `PT_Poll`, and a program can put them into one message
-itself. One broadcast datagram for `PT_Broadcast`: it reaches machines that are
+itself. One broadcast datagram for a message to everybody: it reaches machines that are
 not linked, and each pays to throw it away. Only the newest of a type: PeerTalk
 would need room for one of each type from each peer, and a number in the
 message does it for the program. A lasting name of a machine, or a word that it
 will be busy: a program can send either as a message once linked.
+
+A call that sends to everybody (2.0.0 had `PT_Broadcast`): none of the programs
+built on PeerTalk called it. Each keeps, for each peer, what was refused and
+sends it later, and that is a loop of `PT_Send` with each answer used.
 
 Auto-mesh for one peer (`PT_WantPeer`) and the round trip time to a peer
 (`PT_PeerDelay`): no program calls either yet. The keep-alive keeps six zero

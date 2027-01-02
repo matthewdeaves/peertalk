@@ -166,7 +166,7 @@ static void join(int i)
     PT_OnPeerLost(ctx, on_lost, me);
     PT_RegisterMessage(ctx, FAST_MSG, PT_FAST);
     PT_EnableAutoMesh(ctx, 1);
-    PT_StartDiscovery(ctx);
+    if (PT_StartDiscovery(ctx) != PT_OK) fail("discovery did not start", i, i);
     memset(g.found[i], 0, sizeof(g.found[i]));
     for (j = 0; j < SIM_NODES; j++) link_broke(i, j);
     g.awake[i] = 0;
@@ -197,7 +197,11 @@ static void send_something(int i)
     if (sim_rand(3) == 0) {
         len = 5 + sim_rand(PT_MAX_FAST_SIZE - 5);
         fill(m, len, i, sim_rand(1000));
-        PT_Send((PT_Context *)ctx, (PT_Peer *)p, FAST_MSG, m, len);
+        /* a fast message may be lost, but a link that is up takes it */
+        if (PT_Send((PT_Context *)ctx, (PT_Peer *)p, FAST_MSG, m, len) ==
+            PT_ERR_NOT_CONNECTED) {
+            fail("a connected peer refused a message", i, to);
+        }
         return;
     }
     len = 5 + sim_rand(sim_rand(8) ? 100 : PT_MAX_MESSAGE_SIZE - 4);
@@ -354,8 +358,10 @@ static void settle(void)
             continue;
         }
         fill(m, sizeof(m), a, ++g.sent[a][b]);
-        PT_Send((PT_Context *)sim_node(a), (PT_Peer *)peer_for(a, b),
-                RELIABLE_MSG, m, sizeof(m));
+        if (PT_Send((PT_Context *)sim_node(a), (PT_Peer *)peer_for(a, b),
+                    RELIABLE_MSG, m, sizeof(m)) != PT_OK) {
+            fail("the last message was not taken", a, b);
+        }
     }
     run(5, 0);
     for (i = 0; i < SIM_NODES; i++) {

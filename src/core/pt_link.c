@@ -11,7 +11,8 @@
 /* The moves allowed from each state, besides a reset. */
 static const unsigned char MOVES[] = {
     /* FREE      */ TO(PT_LINK_LISTENING) | TO(PT_LINK_DIALING) |
-                    TO(PT_LINK_ACCEPTING),
+                    TO(PT_LINK_ACCEPTING) |
+                    TO(PT_LINK_OPEN),   /* a socket handed over to close */
     /* LISTENING */ TO(PT_LINK_OPEN),
     /* DIALING   */ TO(PT_LINK_OPEN),
     /* ACCEPTING */ TO(PT_LINK_OPEN),
@@ -99,4 +100,22 @@ void pt_link_service(const PT_LinkPool *pool, int i,
 {
     if (pt_parting_over(&pool->at(i)->parting, ctx)) pool->abort(i);
     else pool->step(i);
+}
+
+int PT_IsClosing(const PT_Context *pub_ctx)
+{
+    const PT_Context_Internal *ctx = (const PT_Context_Internal *)pub_ctx;
+    const PT_LinkPool *pool;
+    int i;
+
+    if (!ctx || !(pool = ctx->platform_ops->links)) return 0;
+    for (i = 0; i < pool->count; i++) {
+        const PT_Link *link = pool->at(i);
+
+        /* a server's pool holds those of its other contexts too */
+        if (link && link->state == PT_LINK_PARTING &&
+            link->parting.peer >= ctx->peers &&
+            link->parting.peer < ctx->peers + ctx->max_peers) return 1;
+    }
+    return 0;
 }

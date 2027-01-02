@@ -39,7 +39,8 @@ void PT_ServerClose(void);
 const char *PT_ServerClosed(void);
 
 /* Fill fds with what should wake the loop and return how many; max is at
-   least 3.  *timeout_ms is lowered while something waits to be written. */
+   least 3.  *timeout_ms, which may be -1, is lowered while something waits to
+   be written or a connection is closing. */
 int PT_ServerWatch(struct pollfd *fds, int max, int *timeout_ms);
 
 /* Hand every waiting datagram and connection to the context it belongs to.

@@ -119,15 +119,11 @@ int main(void)
 `PT_Poll` never waits, so a loop with nothing else to do needs a pause, or it
 takes a whole processor. On a classic Mac `WaitNextEvent` is the pause.
 
-On Linux and Mac OS X, `PT_Wait(ctx, -1, 1000)` is a better pause than a timed
-one: it ends as soon as the network has something for `PT_Poll`, and it can
-watch the keyboard too. On a classic Mac with System 7 or later, PeerTalk ends a
-`WaitNextEvent` sleep early when bytes arrive.
+On Linux and Mac OS X, `PT_Wait` pauses until the network wants a `PT_Poll`.
 
 **How long may the pause be?** At most 5 s, also while a menu is held down or a
-file loads. Links still held with 6.5 s between calls on an emulated Mac SE and
-7 s on Linux, and broke at 7.5 s: a machine silent for 8 s is dropped. A message
-that arrives during a pause waits for its end, so a game wants a few
+file loads: a machine silent for 8 s is dropped. A message that arrives during
+a pause waits for its end, so a game wants a few
 milliseconds and a chat window is fine with a tenth of a second.
 
 Three complete programs. [`examples/hello/`](examples/hello) is two machines
@@ -154,7 +150,7 @@ Every function and every rule for calling it is in one header,
   Call `PT_Connect`, and call it again after a pause if the link ends.
 - **Sending.** Register each message type as `PT_RELIABLE` (TCP, in order, up to
   4096 bytes) or `PT_FAST` (UDP, may be lost, up to 1400 bytes). Then `PT_Send`
-  to one peer or `PT_Broadcast` to all.
+  to one peer; to everybody, to each in turn.
 - **Who is player one?** Peers are ranked by IP address, so every machine works
   out the same order without asking.
 

@@ -197,6 +197,8 @@ typedef struct PT_PlatformOps {
        core drains it each PT_Poll round. */
     int       (*next_event)(struct PT_Context_Internal *ctx,
                             struct PT_Event *out);
+    /* the backend's pool, where the closes under way are: PT_IsClosing */
+    const struct PT_LinkPool *links;
 } PT_PlatformOps;
 
 /* ------------------------------------------------------------------ */
@@ -503,7 +505,7 @@ typedef struct {
 } PT_Link;
 
 /* What a backend lends so that core can apply the rules to its pool. */
-typedef struct {
+typedef struct PT_LinkPool {
     int      count;
     PT_Link *(*at)(int i);      /* NULL if slot i holds no stream */
     void     (*abort)(int i);   /* reset it: PT_LINK_FREE or _BROKEN */

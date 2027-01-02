@@ -11,7 +11,7 @@
 | test_multi | Multi-peer | N-way discovery, connect all, broadcast to all, verify receipt |
 | test_mesh | Mesh stability | Lower address connects; heartbeats flag a link that carries nothing; reconnects after a drop |
 | test_init_only | Init/shutdown | Memory allocation, error path validation |
-| test_seam | Core logic (white-box) | Event-seam transitions, framing/reassembly, discovery v2 parse, ranking, timeout sweeps, send-error paths, POSIX close and accept over loopback |
+| test_seam | Core logic (white-box) | Event-seam transitions, framing/reassembly, discovery parse, ranking, timeout sweeps, send-error paths, POSIX close and accept over loopback |
 | test_posix | POSIX backend (white-box) | One system call at a time: failures, full buffers, signals, interface lists |
 | test_server | `peertalk_server.h` (Linux) | Several programs on one interface over the loopback: who hears what, muting, calls a second, the interface made anew |
 | test_soak | Simulated time | Eight peers for hours on a pretend network: loss, delay, doubled and late datagrams, leavers, silent peers, the clock wrapping |
@@ -122,10 +122,8 @@ SE_ROM=... SE_SYSTEM=... CLOG_DIR=... MAC_IMAGE=... tools/sebench/run.sh
 builds a 68k program that times an empty `PT_Poll` and the calls that open and
 close PeerTalk, runs it on an emulated Mac SE and fails when a poll takes
 more than 900 us, starting or stopping discovery more than 60 ms, or `PT_Init`
-or `PT_Shutdown` more than 1.4 s. Measured on the emulated SE: an empty poll
-0.69 ms with nobody there and 0.8 ms with discovery on (about 1.1 ms on a real
-one), `PT_Init` 1.1 s (MacTCP's own loading, 0.25 s more, comes before it for
-the first program to use it), `PT_StartDiscovery` 33 ms, `PT_Shutdown` 0.18 s.
+or `PT_Shutdown` more than 1.4 s. What it gave last is in
+[details.md](details.md#what-peertalks-own-code-costs-on-a-68000).
 The ROM and the system disk are Apple's and
 are not in this repository.
 

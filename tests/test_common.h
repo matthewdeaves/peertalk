@@ -90,6 +90,24 @@ static void test_emit_log(int is_warn, const char *fmt, ...)
 #define TEST_WARN(fmt, ...) test_emit_log(1, fmt, ##__VA_ARGS__)
 
 /* A call that says it did not work is written down. */
+static inline PT_Status test_send_all(PT_Context *ctx, unsigned char type,
+                                      const void *data, size_t len)
+{
+    PT_Status failed = PT_OK;
+    int i;
+
+    /* to everybody, as include/peertalk.h says: PT_OK, or why not for one */
+    for (i = 0; i < PT_GetPeerCount(ctx); i++) {
+        PT_Peer *peer = PT_GetPeer(ctx, i);
+        PT_Status st;
+
+        if (PT_GetPeerState(peer) != PT_PEER_CONNECTED) continue;
+        st = PT_Send(ctx, peer, type, data, len);
+        if (st != PT_OK) failed = st;
+    }
+    return failed;
+}
+
 static inline void test_said(const char *what, PT_Status st)
 {
     if (st != PT_OK) TEST_WARN("%s: %s", what, PT_ErrorString(st));

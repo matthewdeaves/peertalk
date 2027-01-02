@@ -223,8 +223,8 @@ int main(int argc, char **argv)
            after moves are done, then wait for receipt or timeout */
         if (g_moves_done && g_connected) {
             if (g_initiated && !g_broadcast_sent) {
-                PT_Status st = PT_Broadcast(g_ctx, MSG_GAME_OVER,
-                                            "GAME_OVER", 9, NULL);
+                PT_Status st = test_send_all(g_ctx, MSG_GAME_OVER,
+                                             "GAME_OVER", 9);
                 if (st == PT_OK) {
                     TEST_LOG("[BCAST] Sent GAME_OVER");
                     g_broadcast_sent = 1;

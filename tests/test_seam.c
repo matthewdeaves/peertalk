@@ -60,6 +60,16 @@ static int g_failures = 0;
         }                                                           \
     } while (0)
 
+/* a call that must succeed; not one of the counted checks */
+#define TAKEN(call) do {                                            \
+        PT_Status taken_ = (call);                                  \
+        if (taken_ != PT_OK) {                                      \
+            g_failures++;                                           \
+            printf("  FAIL: %s answered %d  (%s:%d)\n", #call,      \
+                   (int)taken_, __FILE__, __LINE__);                \
+        }                                                           \
+    } while (0)
+
 /* ------------------------------------------------------------------ */
 /* Callback recorders                                                  */
 /* ------------------------------------------------------------------ */
@@ -838,7 +848,7 @@ static void on_conn_reentrant(PT_Peer *peer, void *ud)
 {
     (void)peer; (void)ud;
     PT_Disconnect((PT_Context *)g_ctx, (PT_Peer *)g_reent_a);
-    PT_Connect((PT_Context *)g_ctx, (PT_Peer *)g_reent_b);
+    TAKEN(PT_Connect((PT_Context *)g_ctx, (PT_Peer *)g_reent_b));
 }
 
 static void test_incoming_reentrant_dial(void)
@@ -1127,7 +1137,7 @@ static void test_mesh_sweep_skips(void)
     p->state = PT_PEER_DISCOVERED;
     dial_at(p, 0);
     p->auto_dial = 0;
-    PT_Connect(pub, (PT_Peer *)p);
+    TAKEN(PT_Connect(pub, (PT_Peer *)p));
     mesh_dials();
     CHECK(!p->auto_dial, "the app's dial stays the app's");
 
@@ -1184,7 +1194,7 @@ static void test_disconnect_holds_mesh(void)
     p = meshed_peer();
     PT_DisconnectAll(pub);
     CHECK(mesh_dials() == 0, "after PT_DisconnectAll too");
-    PT_Connect(pub, (PT_Peer *)p);
+    TAKEN(PT_Connect(pub, (PT_Peer *)p));
     dial_at(p, 0);
     CHECK(mesh_dials() == 1, "until the app calls PT_Connect");
 
@@ -1693,8 +1703,8 @@ static void test_empty_queue_starts_at_front(void)
     for (i = 0; i < n; i++) {
         int before = g_tcp_sends;
 
-        PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, body,
-                sizeof(body));
+        TAKEN(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, body,
+                   sizeof(body)));
         if (g_tcp_sends != before + 1 ||
             g_tcp_last_frame_len != sizeof(body) + PT_TCP_HEADER_SIZE) {
             whole = 0;
@@ -1717,7 +1727,7 @@ static void test_poll_sends_what_is_queued(void)
     p->txq_head = p->txq_len = 0;
     p->last_seen = p->last_tcp_activity = p->last_tcp_send = pt_platform_time();
     g_tcp_window = 0;
-    PT_Send(pub, (PT_Peer *)p, MSG_TYPE, "x", 1);
+    TAKEN(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, "x", 1));
     PT_Poll(pub);
     CHECK(p->txq_len == 1 + PT_TCP_HEADER_SIZE, "a full link: still queued");
     g_tcp_window = -1;
@@ -2109,108 +2119,52 @@ static void test_fast_size_limit(void)
     reset_all_peers();
 }
 
-/* What PT_Broadcast returns: nobody, somebody, nobody who could take it,
-   and a message no peer could ever take. */
-static void test_broadcast_results(void)
+/* To everybody is a PT_Send to each: a peer who cannot take it is told, and
+   holds up nobody */
+static void test_send_to_each(void)
 {
-    static unsigned char big[PT_MAX_MESSAGE_SIZE + 1];
     PT_Context *pub = (PT_Context *)g_ctx;
     PT_Peer_Internal *p, *q;
-    PT_PlatformOps *saved;
-    PT_Missed missed;
+    PT_PlatformOps *saved = install_mock_ops();
 
-    printf("[broadcast_results]\n");
-    saved = install_mock_ops();
+    printf("[send_to_each]\n");
     reset_all_peers();
-    g_ctx->message_types[MSG_TYPE] = PT_RELIABLE;
     reset_recorders();
-
-    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2, NULL) == PT_OK,
-          "nobody connected: PT_OK");
-    g_ctx->message_types[MSG_TYPE] = PT_FAST;
-    CHECK(PT_Broadcast(pub, MSG_TYPE, big, PT_MAX_FAST_SIZE + 1, NULL) ==
-          PT_ERR_TOO_LONG, "oversize fast, nobody connected: PT_ERR_TOO_LONG");
     g_ctx->message_types[MSG_TYPE] = PT_RELIABLE;
-    CHECK(PT_Broadcast(pub, MSG_TYPE, big, sizeof(big), NULL) == PT_ERR_TOO_LONG,
-          "oversize, nobody connected: PT_ERR_TOO_LONG");
-
-    p = fresh_peer(PT_PEER_CONNECTED);
-    CHECK(PT_Broadcast(pub, MSG_TYPE, big, sizeof(big), NULL) == PT_ERR_TOO_LONG &&
-          g_tcp_sends == 0, "oversize: PT_ERR_TOO_LONG, nothing sent");
-    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2, NULL) == PT_OK,
-          "a peer took it: PT_OK");
-    g_tcp_send_fail = 1;
-    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2, NULL) == PT_ERR_SEND_FAILED,
-          "no peer took it: PT_ERR_SEND_FAILED");
-    CHECK(p->in_use, "the peer is still listed");
-    g_tcp_send_fail = 0;
-
-    /* one queue full: the others are given it, and he is named */
-    reset_all_peers();
     p = fresh_peer(PT_PEER_CONNECTED);
     q = &g_ctx->peers[1];
+    q->in_use = 1;
+    q->state = PT_PEER_CONNECTED;
+    q->linked = 1;
+    g_ctx->peer_top = 2;
+    g_tcp_send_fail = 1;
+    CHECK(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, "hi", 2) == PT_ERR_SEND_FAILED &&
+          p->in_use, "a send that fails is said, and the peer still listed");
+    g_tcp_send_fail = 0;
+
+    reset_all_peers();
+    p = fresh_peer(PT_PEER_CONNECTED);
     q->in_use = 1;
     q->state = PT_PEER_CONNECTED;
     q->linked = 1;
     g_ctx->peer_top = 2;
     q->txq_len = q->txq_size;
     g_tcp_window = 0;
-    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2, &missed) == PT_ERR_QUEUE_FULL &&
-          p->txq_len > 0 && !q->tx_failed, "one full: the other is given it");
-    CHECK(missed.count == 1 && missed.peer[0] == (PT_Peer *)q,
-          "and he is named");
-    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2, NULL) == PT_ERR_QUEUE_FULL,
-          "no list wanted: the same answer");
-    q->txq_len = 0;
-    p->txq_len = p->txq_size;       /* and the first one full */
-    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2, &missed) == PT_ERR_QUEUE_FULL &&
-          q->txq_len > 0 && missed.count == 1 &&
-          missed.peer[0] == (PT_Peer *)p, "the first is named too");
-    p->txq_len = q->txq_len = 0;
-    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2, &missed) == PT_OK &&
-          missed.count == 0, "nobody missed: the list is empty");
-    missed.count = 1;
-    CHECK(PT_Broadcast(pub, MSG_TYPE, big, sizeof(big), &missed) ==
-          PT_ERR_TOO_LONG && missed.count == 0, "refused: nobody is listed");
+    CHECK(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, "hi", 2) == PT_OK &&
+          PT_Send(pub, (PT_Peer *)q, MSG_TYPE, "hi", 2) ==
+          PT_ERR_QUEUE_FULL && p->txq_len > 0 && !q->tx_failed,
+          "one full: the other is given it, and he is told");
     g_tcp_window = -1;
     p->txq_len = q->txq_len = 0;
 
-    g_ctx->platform_ops = saved;
-    reset_all_peers();
-}
-
-/* A fast broadcast is one datagram, made once, to every peer with a link */
-static void test_broadcast_fast(void)
-{
-    PT_Context *pub = (PT_Context *)g_ctx;
-    PT_Peer_Internal *p, *q;
-    PT_PlatformOps *saved = install_mock_ops();
-
-    printf("[broadcast_fast]\n");
-    reset_all_peers();
     g_ctx->message_types[MSG_TYPE] = PT_FAST;
-    p = fresh_peer(PT_PEER_CONNECTED);
-    q = &g_ctx->peers[1];
-    q->in_use = 1;
-    q->state = PT_PEER_CONNECTED;
-    q->linked = 0;
-    g_ctx->peer_top = 2;
-    reset_recorders();
     g_ctx->current_time = 1000;
     p->last_fast = q->last_fast = 0;
-
-    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2, NULL) == PT_OK &&
+    CHECK(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, "hi", 2) == PT_OK &&
           g_udp_last_len == PT_UDP_HEADER_SIZE + 2 &&
           memcmp(g_udp_last + PT_UDP_HEADER_SIZE, "hi", 2) == 0,
           "the datagram is what was given");
-    CHECK(p->last_fast == 1000 && q->last_fast == 0,
-          "sent to the linked one, and not to the other");
-    q->linked = 1;
-    CHECK(PT_Broadcast(pub, MSG_TYPE, "yo", 2, NULL) == PT_OK &&
-          p->last_fast == 1000 && q->last_fast == 1000, "and to both");
-    g_ctx->current_time = 2000;
-    CHECK(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, "hi", 2) == PT_OK &&
-          p->last_fast == 2000 && q->last_fast == 1000, "PT_Send: to one");
+    CHECK(p->last_fast == 1000 && q->last_fast == 0, "sent to the one named");
 
     g_ctx->message_types[MSG_TYPE] = PT_RELIABLE;
     g_ctx->platform_ops = saved;
@@ -2288,12 +2242,8 @@ static void test_send_refused(void)
           "nothing is sent without a link");
     CHECK(PT_Send(pub, NULL, MSG_TYPE, "x", 1) == PT_ERR_INVALID_ARG &&
           PT_Send(NULL, (PT_Peer *)p, MSG_TYPE, "x", 1) ==
-          PT_ERR_INVALID_ARG &&
-          PT_Broadcast(NULL, MSG_TYPE, "x", 1, NULL) == PT_ERR_INVALID_ARG &&
-          PT_Broadcast((PT_Context *)g_ctx, MSG_TYPE, NULL, 1, NULL) ==
-              PT_ERR_INVALID_ARG &&
-          PT_Broadcast(pub, PT_MSG_TYPE_GOODBYE, "x", 1, NULL) ==
-          PT_ERR_INVALID_ARG, "no context, no peer, a reserved type");
+          PT_ERR_INVALID_ARG,
+          "no context, no peer");
 
     p = fresh_peer(PT_PEER_CONNECTED);
     g_tcp_window = 0;               /* the peer reads nothing */
@@ -2546,7 +2496,7 @@ static void dial_event(PT_Peer_Internal *p, int event, unsigned long *r)
     PT_PlatformPeer incoming;
 
     switch (event) {
-    case EV_CONNECT:    PT_Connect(pub, (PT_Peer *)p); break;
+    case EV_CONNECT:    TAKEN(PT_Connect(pub, (PT_Peer *)p)); break;
     case EV_DISCONNECT: PT_Disconnect(pub, (PT_Peer *)p); break;
     case EV_CALLED:
         memset(&incoming, 0, sizeof(incoming));
@@ -3077,14 +3027,14 @@ static int g_reconnect_on_lost;
 static void on_disc_reconnect(PT_Peer *peer, PT_DisconnectReason reason, void *ud)
 {
     (void)reason; (void)ud;
-    if (g_reconnect_on_disc) PT_Connect((PT_Context *)g_ctx, peer);
+    if (g_reconnect_on_disc) TAKEN(PT_Connect((PT_Context *)g_ctx, peer));
 }
 
 static void on_lost_reconnect(PT_Peer *peer, void *ud)
 {
     (void)ud;
     g_lost++;
-    if (g_reconnect_on_lost) PT_Connect((PT_Context *)g_ctx, peer);
+    if (g_reconnect_on_lost) TAKEN(PT_Connect((PT_Context *)g_ctx, peer));
 }
 
 static void test_removal_callback_reconnect(void)
@@ -3765,11 +3715,11 @@ static void test_keepalive_sparse(void)
           "a peer silent by both has restarted");
 
     p = kept_peer();
-    PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, "hi", 2);
+    TAKEN(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, "hi", 2));
     CHECK(p->last_tcp_send == g_ctx->current_time,
           "what went out on the stream counts as sent now");
     PT_RegisterMessage((PT_Context *)g_ctx, MSG_TYPE, PT_FAST);
-    PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, "hi", 2);
+    TAKEN(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, "hi", 2));
     CHECK(p->last_fast == g_ctx->current_time, "and so does a fast one");
     PT_RegisterMessage((PT_Context *)g_ctx, MSG_TYPE, PT_RELIABLE);
 
@@ -4879,12 +4829,12 @@ static size_t announcement(unsigned char *buf, const char *app,
     strcpy(saved, g_ctx->name);
     strcpy(mine, g_ctx->app_id);
     g_ctx->discovery_listening = 0;
-    PT_SetAppID(pub, app);
+    TAKEN(PT_SetAppID(pub, app));
     PT_SetName(pub, name);
     len = g_ctx->discovery_pkt_len;
     memcpy(buf, g_ctx->discovery_pkt, len);
     buf[5] = flags;
-    PT_SetAppID(pub, mine);
+    TAKEN(PT_SetAppID(pub, mine));
     PT_SetName(pub, saved);
     g_ctx->discovery_listening = listening;
     return len;
@@ -4964,7 +4914,7 @@ static void test_app_id_logged(void)
     reset_all_peers();
     memset(g_ctx->other_app, 0, sizeof(g_ctx->other_app));
     g_ctx->discovery_listening = 0;
-    PT_SetAppID(pub, "g1");
+    TAKEN(PT_SetAppID(pub, "g1"));
     g_ctx->discovery_listening = 1;
     g_ctx->current_time = 1000;
     g_ctx->app_warned = 0;
@@ -4995,7 +4945,7 @@ static void test_app_id_logged(void)
     clog_set_network_sink(NULL, NULL);
     clog_set_level(CLOG_LVL_WARN);
     g_ctx->discovery_listening = 0;
-    PT_SetAppID(pub, NULL);
+    TAKEN(PT_SetAppID(pub, NULL));
     memset(g_ctx->other_app, 0, sizeof(g_ctx->other_app));
     g_ctx->current_time = now;
 }
@@ -5050,7 +5000,7 @@ static void test_app_id_peers(void)
     reset_all_peers();
     reset_recorders();
     g_ctx->discovery_listening = 0;
-    PT_SetAppID(pub, "");
+    TAKEN(PT_SetAppID(pub, ""));
     g_ctx->discovery_listening = 1;
     hear("g1", PT_DISCOVERY_FLAG_ANNOUNCE, b);
     CHECK(g_discovered == 0 && g_ctx->peer_count == 0, "not reported");
@@ -5059,7 +5009,7 @@ static void test_app_id_peers(void)
           "a caller not yet heard is taken, as before");
 
     g_ctx->discovery_listening = 0;
-    PT_SetAppID(pub, NULL);
+    TAKEN(PT_SetAppID(pub, NULL));
     reset_all_peers();
 }
 
@@ -5332,7 +5282,7 @@ static void test_posix_parting_queue_reused(void)
     p->ip_addr = inet_addr("127.0.0.1");
     memset(old, 'O', sizeof(old));
     memset(fresh, 'N', sizeof(fresh));
-    PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, old, sizeof(old));
+    TAKEN(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, old, sizeof(old)));
     bye(p);
 
     /* the peer dials in again; its link fails at once */
@@ -5340,7 +5290,7 @@ static void test_posix_parting_queue_reused(void)
     memset(&incoming, 0, sizeof(incoming));
     incoming.tcp_fd = sw[0];
     incoming_from(p->ip_addr, &incoming);
-    PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, fresh, sizeof(fresh));
+    TAKEN(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, fresh, sizeof(fresh)));
     p->tx_failed = 1;
     bye(p);
 
@@ -5408,6 +5358,75 @@ static void test_posix_parting_gives_up(void)
     printf("[posix_parting_gives_up]\n");
     parting_gives_up(1);
     parting_gives_up(0);
+}
+
+/* PT_Leave: one loop that ends a program. */
+static void leave_mesh(void)
+{
+    PT_Context *pub = (PT_Context *)g_ctx;
+    PT_PlatformOps *saved = install_mock_ops();
+    unsigned long now = g_ctx->current_time;
+    unsigned long local = g_ctx->local_ip;
+    PT_Peer_Internal *p, *other;
+
+    PT_EnableAutoMesh(pub, 1);
+    p = meshed_peer();
+    other = &g_ctx->peers[1];                   /* found, never connected */
+    other->in_use = 1;
+    other->state = PT_PEER_DISCOVERED;
+    other->ip_addr = 0x0A000004UL;
+    if (g_ctx->peer_top < 2) g_ctx->peer_top = 2;
+    CHECK(PT_Leave(pub) == 0 && p->state == PT_PEER_DISCONNECTED,
+          "leaves at once when nothing is queued");
+    CHECK(mesh_dials() == 0, "and auto-mesh dials nobody from then on");
+    CHECK(PT_Leave(pub) == 0, "a second time");
+    reset_all_peers();
+    CHECK(PT_Leave(pub) == 0 && PT_Leave(NULL) == 0, "and with nobody there");
+    g_ctx->current_time = now;
+    g_ctx->local_ip = local;
+    g_ctx->platform_ops = saved;
+}
+
+static void leave_sends(int frozen)
+{
+    int sv[2];
+    FarEnd f;
+    PT_Peer_Internal *p;
+    PT_Context *pub = (PT_Context *)g_ctx;
+    unsigned long end = now_ms() + WAIT_MS;
+
+    if (tcp_pair(sv) != 0) { CHECK(0, "tcp pair"); return; }
+    fill_socket(sv[0]);
+    p = connected_on(sv[0]);
+    CHECK(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, "hi", 2) == PT_OK, "queued");
+    CHECK(PT_Leave(pub) == 1, "not done while it is on its way");
+    CHECK(PT_Leave(pub) == 1, "asked again");
+    memset(&f, 0, sizeof(f));
+    if (frozen) {
+        poll_posix_round();
+        g_ctx->current_time += PT_TCP_TIMEOUT + 1;
+        poll_posix_round();
+        CHECK(PT_Leave(pub) == 0, "a frozen peer holds it 8 s, no longer");
+    } else {
+        while (PT_Leave(pub) && now_ms() < end) {
+            PT_Poll(pub);
+            far_read(sv[1], &f);
+        }
+        pump(sv[1], &f);
+        CHECK(memcmp(f.tail, MSG_HI, 6) == 0 &&
+              memcmp(f.tail + 6, GOODBYE, 4) == 0 && f.end == 1,
+              "the last message arrives, then the goodbye");
+    }
+    close(sv[1]);
+    reset_all_peers();
+}
+
+static void test_posix_leave(void)
+{
+    printf("[posix_leave]\n");
+    leave_mesh();
+    leave_sends(0);
+    leave_sends(1);
 }
 
 static int g_left_fd;
@@ -5523,7 +5542,7 @@ static void on_disc_restart(PT_Peer *peer, PT_DisconnectReason reason,
     (void)peer; (void)reason; (void)ud;
     g_disconnected++;
     PT_StopAnnouncing((PT_Context *)g_ctx);
-    PT_StartDiscovery((PT_Context *)g_ctx);
+    TAKEN(PT_StartDiscovery((PT_Context *)g_ctx));
     g_ctx->local_ip = htonl(0x7F000009UL);
 }
 
@@ -5871,9 +5890,7 @@ static void test_misuse(void)
     CHECK(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p,
                   PT_MSG_TYPE_GOODBYE, "x", 1) == PT_ERR_INVALID_ARG &&
           PT_Send((PT_Context *)g_ctx, (PT_Peer *)p,
-                  PT_MSG_TYPE_KEEPALIVE, "x", 1) == PT_ERR_INVALID_ARG &&
-          PT_Broadcast((PT_Context *)g_ctx, PT_MSG_TYPE_GOODBYE,
-                       "x", 1, NULL) != PT_OK && g_tcp_sends == 0,
+                  PT_MSG_TYPE_KEEPALIVE, "x", 1) == PT_ERR_INVALID_ARG && g_tcp_sends == 0,
           "the library's own message types are not sent for the app");
     g_ctx->platform_ops = saved;
     reset_all_peers();
@@ -6206,7 +6223,8 @@ static void test_app_dial_after_auto_mesh(void)
     pt_mesh_dial_sweep(g_ctx);
     CHECK(g_errors == 1, "auto-mesh's dial is reported");
     reset_recorders();
-    PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p);
+    CHECK(PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p) == PT_ERR_DIAL_FAILED,
+          "the app's dial fails too");
     dial_at(p, g_ctx->current_time);
     pt_complete_connect(g_ctx, p, 0);
     CHECK(g_errors == 1, "and the app's own, within the same minute");
@@ -6300,7 +6318,7 @@ static void test_each_dial_reported(void)
     g_ctx->peer_count = 1;
     g_ctx->current_time = 100;
     for (i = 0; i < 2; i++) {
-        PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p);
+        TAKEN(PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p));
         pt_complete_connect(g_ctx, p, 0);
     }
     CHECK(g_errors == 2, "both of the app's dials are reported");
@@ -6406,10 +6424,9 @@ static void test_exact_limits(void)
           "no data and no length is a message");
 
     g_ctx->message_types[MSG_TYPE] = PT_FAST;
-    CHECK(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, big, PT_MAX_FAST_SIZE) == PT_OK
-          && PT_Broadcast(pub, MSG_TYPE, big, PT_MAX_FAST_SIZE, NULL) == PT_OK,
+    CHECK(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, big, PT_MAX_FAST_SIZE) == PT_OK,
           "the largest fast message goes");
-    CHECK(PT_Broadcast(pub, MSG_TYPE, big, PT_MAX_FAST_SIZE + 1, NULL) ==
+    CHECK(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, big, PT_MAX_FAST_SIZE + 1) ==
           PT_ERR_TOO_LONG, "one byte more does not");
     g_ctx->message_types[MSG_TYPE] = PT_RELIABLE;
 
@@ -7084,8 +7101,6 @@ static void test_nothing_past_the_last_slot(void)
     CHECK(pt_find_peer_by_ip(g_ctx, away) == NULL, "not found by address");
     CHECK(PT_GetPeer(pub, 0) == NULL, "not listed");
     CHECK(PT_GetPeerRank(pub, NULL) == 0, "not ranked");
-    PT_Broadcast(pub, MSG_TYPE, "hi", 2, NULL);
-    CHECK(g_tcp_sends == 0, "not broadcast to");
     PT_DisconnectAll(pub);
     PT_EnableAutoMesh(pub, 1);
     CHECK(ghost->held == 1, "auto-mesh leaves it held");
@@ -7114,7 +7129,7 @@ static void test_nothing_past_the_last_slot(void)
     ghost->ip_addr = away;
     g_ctx->discovery_listening = 1;
     g_ghost_cleanups = 0;
-    PT_StartDiscovery(pub);
+    TAKEN(PT_StartDiscovery(pub));
     CHECK(g_ghost_cleanups == 1, "not a link that keeps the streams");
     g_ctx->discovery_listening = 0;
     g_ctx->discovery_active = 0;
@@ -7538,7 +7553,7 @@ static void test_queue_wraps(void)
         p->txq_len = 0;
         g_wire_len = 0;
         g_tcp_window = 0;
-        PT_Send(pub, (PT_Peer *)p, MSG_TYPE, counted(8), 8);
+        TAKEN(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, counted(8), 8));
         CHECK(p->txq_len == 12 && g_wire_len == 0, "queued");
         g_tcp_window = 3;
         pt_txq_flush(g_ctx, p);
@@ -7565,7 +7580,7 @@ static void test_queue_wraps_full(void)
     printf("[queue_wraps_full]\n");
     p->txq_size = 24;
     g_tcp_window = 0;
-    PT_Send(pub, (PT_Peer *)p, MSG_TYPE, counted(9), 9);    /* [0, 13) */
+    TAKEN(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, counted(9), 9));    /* [0, 13) */
     g_tcp_window = 10;
     pt_txq_flush(g_ctx, p);                     /* 3 left, at [10, 13) */
     g_tcp_window = 0;
@@ -7666,7 +7681,7 @@ static void test_many_small_chunks(void)
 
     printf("[many_small_chunks]\n");
     p->tcp_send_size = PT_TCP_CHUNK_HEADER + 1;
-    PT_Send(pub, (PT_Peer *)p, MSG_TYPE, counted(300), 300);
+    TAKEN(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, counted(300), 300));
     p->tcp_send_size = was;
     CHECK(g_wire_len == 300 * 9, "a chunk for each byte");
     CHECK(g_wire[9 * 299 + 4] == 1 && g_wire[9 * 299 + 5] == 43 &&
@@ -7694,7 +7709,7 @@ static void test_exact_fits(void)
 
     printf("[exact_fits]\n");
     p->tcp_send_size = 12;
-    PT_Send(pub, to, MSG_TYPE, counted(8), 8);
+    TAKEN(PT_Send(pub, to, MSG_TYPE, counted(8), 8));
     CHECK(g_wire_len == 12 && g_wire[3] == 0, "not chunked at the limit");
 
     p->tcp_send_size = was_send;
@@ -7711,8 +7726,8 @@ static void test_exact_fits(void)
     CHECK(PT_Send(pub, to, MSG_TYPE, counted(16), 16) == PT_OK,
           "a full queue the transport then takes");
     g_tcp_window = 0;
-    PT_Send(pub, to, MSG_TYPE, counted(8), 8);
-    PT_Send(pub, to, MSG_TYPE, counted(8), 8);
+    TAKEN(PT_Send(pub, to, MSG_TYPE, counted(8), 8));
+    TAKEN(PT_Send(pub, to, MSG_TYPE, counted(8), 8));
     CHECK(PT_Send(pub, to, MSG_TYPE, counted(1), 1) == PT_ERR_QUEUE_FULL &&
           !p->tx_failed && p->txq_len == 24, "one byte too many");
     pt_messaging_send_goodbye(g_ctx, p);
@@ -7738,7 +7753,7 @@ static void test_fast_header(void)
 
     printf("[fast_header]\n");
     PT_RegisterMessage(pub, MSG_TYPE, PT_FAST);
-    PT_Send(pub, (PT_Peer *)p, MSG_TYPE, counted(515), 515);
+    TAKEN(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, counted(515), 515));
     CHECK(g_udp_last_len == 518 && g_udp_last[0] == 2 && g_udp_last[1] == 3 &&
           g_udp_last[2] == MSG_TYPE, "length, big end first, and type");
     PT_RegisterMessage(pub, MSG_TYPE, PT_RELIABLE);
@@ -7815,8 +7830,7 @@ static void test_no_peer_past_the_last(void)
     CHECK(strcmp(PT_GetLocalAddress(pub), "10.9.9.9") == 0,
           "not asked for our own address");
     CHECK(PT_GetPeerRank(pub, NULL) == 0, "not ranked");
-    CHECK(PT_Broadcast(pub, MSG_TYPE, "x", 1, NULL) == PT_OK && g_tcp_sends == 0,
-          "not sent to, and nobody to send to is no failure");
+    CHECK(PT_GetPeerCount(pub) == 0, "not counted");
 
     forge_peer_past_the_last(ip_from_bytes(10, 9, 9, 200),
                              PT_PEER_DISCOVERED);
@@ -7861,7 +7875,7 @@ static void test_second_context(void)
     ops.udp_broadcast = mock_udp_broadcast;
     ops.tcp_disconnect = counting_disconnect;
     c->platform_ops = &ops;
-    PT_SetAppID(pub, "g2");
+    TAKEN(PT_SetAppID(pub, "g2"));
     pt_discovery_broadcast(c);
     CHECK(memcmp(g_udp_last + PT_DISCOVERY_HEADER, "\0g2", 4) == 0,
           "a new identity is announced");
@@ -7891,14 +7905,14 @@ static void test_queue_edges(void)
     printf("[queue_edges]\n");
     p->txq_size = 24;
     g_tcp_window = 0;
-    PT_Send(pub, to, MSG_TYPE, counted(9), 9);      /* 13 held, 11 free */
+    TAKEN(PT_Send(pub, to, MSG_TYPE, counted(9), 9));      /* 13 held, 11 free */
     CHECK(PT_Send(pub, to, MSG_TYPE, counted(8), 8) == PT_ERR_QUEUE_FULL &&
           p->txq_len == 13, "no room for the header");
 
     p = connected_mock();
     p->txq_size = 28;
     g_tcp_window = 0;
-    PT_Send(pub, to, MSG_TYPE, counted(8), 8);      /* 12 held, 12 free */
+    TAKEN(PT_Send(pub, to, MSG_TYPE, counted(8), 8));      /* 12 held, 12 free */
     sends = g_tcp_sends;
     CHECK(PT_Send(pub, to, MSG_TYPE, counted(8), 8) == PT_OK &&
           g_tcp_sends == sends + 1, "what fits is queued, then pushed once");
@@ -7960,7 +7974,7 @@ static void test_link_table(void)
         pt_link_to(&link, DROPS[i]);
         CHECK(link.owner == NULL, "owner let go");
     }
-    CHECK(g_log_hits == 2, "two of those moves are not in the table");
+    CHECK(g_log_hits == 1, "one of those moves is not in the table");
     clog_set_network_sink(NULL, NULL);
 
     g_links[0].state = PT_LINK_OPEN;
@@ -8256,6 +8270,43 @@ static void test_unanswered_redials_do_not_hold_a_peer(void)
     reset_all_peers();
 }
 
+/* A slow machine that polls only every 5 s is heard only that often, and
+   after a broken link its program answers the redial 5 s late. */
+static void test_slow_poller_is_not_given_up(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Peer_Internal *p;
+    unsigned long t = 1000;
+    int k;
+
+    printf("[slow_poller_is_not_given_up]\n");
+    reset_all_peers();
+    reset_recorders();
+    g_ctx->local_ip = 0x0A000001UL;
+    g_ctx->discovery_listening = 1;
+    g_ctx->current_time = t;
+    p = dialled();
+    p->ip_addr = 0x0A0000C8UL;
+    p->last_seen = t;               /* his announcement */
+    g_ctx->peer_count = 1;
+    he_speaks(p);
+    for (k = 1; k <= 12; k++) {
+        g_ctx->current_time = t += 5;
+        pt_discovery_check_timeouts(g_ctx);     /* before he is read */
+        if (k == 4) {
+            pt_handle_peer_disconnect(g_ctx, p, PT_TIMEOUT);
+            pt_complete_connect(g_ctx, p, 1);
+        } else if (k != 5) {    /* one poll goes by without his answer */
+            he_speaks(p);
+        }
+    }
+    CHECK(g_lost == 0 && p->in_use && p->state == PT_PEER_CONNECTED,
+          "not given up in a minute");
+    g_ctx->discovery_listening = 0;
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
 /* A link goes, the peer announces again, the redial is refused: it stays
    DISCOVERED, not DISCONNECTED and back every 2 s. */
 static void test_state_holds_after_refused_redial(void)
@@ -8279,7 +8330,7 @@ static void test_state_holds_after_refused_redial(void)
                         "mock");
     heard(pkt, n, p->ip_addr);
     CHECK(PT_GetPeerState(pub) == PT_PEER_DISCOVERED, "heard again");
-    PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p);
+    TAKEN(PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p));
     pt_complete_connect(g_ctx, p, 0);
     CHECK(PT_GetPeerState(pub) == PT_PEER_DISCOVERED, "refused: the same");
     g_ctx->platform_ops = saved;
@@ -8349,7 +8400,7 @@ static void test_room_for_the_goodbye(void)
     p->txq_size = PT_TCP_HEADER_SIZE;
     pt_messaging_send_goodbye(g_ctx, p);
     CHECK(p->txq_len == PT_TCP_HEADER_SIZE, "and the goodbye takes it");
-    CHECK(PT_Broadcast(pub, MSG_TYPE, NULL, 0, NULL) != PT_ERR_INVALID_ARG,
+    CHECK(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, NULL, 0) != PT_ERR_INVALID_ARG,
           "nothing may be sent from nowhere");
     p->txq_size = was;
     g_tcp_window = -1;
@@ -8422,7 +8473,7 @@ static void test_full_is_said(void)
     CHECK(g_errors == 1 && g_last_error == PT_ERR_NO_ROOM, "no room there");
 
     g_errors = 0;
-    PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p);
+    TAKEN(PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p));
     pt_complete_connect(g_ctx, p, 1);
     pt_handle_peer_disconnect(g_ctx, p, PT_DISCONNECT_ERROR);
     CHECK(g_errors == 1 && g_last_error == PT_ERR_DIAL_FAILED,
@@ -8486,6 +8537,7 @@ static void (*const g_tests[])(void) = {
     test_dialler_waits_to_be_heard,
     test_silent_links_back_off,
     test_unanswered_redials_do_not_hold_a_peer,
+    test_slow_poller_is_not_given_up,
     test_full_is_said,
     test_nameless_caller_forgotten,
     test_queue_wraps_full,
@@ -8560,8 +8612,7 @@ static void (*const g_tests[])(void) = {
     test_full_message_round_trip,
     test_incoming_size_limit,
     test_fast_size_limit,
-    test_broadcast_results,
-    test_broadcast_fast,
+    test_send_to_each,
     test_chunk_forged_total,
     test_chunk_duplicate,
     test_chunk_out_of_order,
@@ -8635,6 +8686,7 @@ static void (*const g_tests[])(void) = {
     test_posix_parting_unread_input,
     test_posix_send_out_of_buffers,
     test_posix_parting_gives_up,
+    test_posix_leave,
     test_posix_interrupted_recv,
     test_unannounced_times_out,
     test_empty_name,

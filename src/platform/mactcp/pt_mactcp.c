@@ -1558,16 +1558,6 @@ static int mactcp_next_event(PT_Context_Internal *ctx, PT_Event *out)
     return 0;
 }
 
-int PT_IsClosing(const PT_Context *ctx)
-{
-    int i;
-
-    for (i = 0; ctx && i < MAX_TCP_STREAMS; i++) {
-        if (g_mactcp.tcp_streams[i].link.state == PT_LINK_PARTING) return 1;
-    }
-    return 0;
-}
-
 /* ------------------------------------------------------------------ */
 /* Ops table                                                           */
 /* ------------------------------------------------------------------ */
@@ -1584,7 +1574,8 @@ static PT_PlatformOps mactcp_ops = {
     mactcp_tcp_disconnect,
     mactcp_tcp_read,
     mactcp_cleanup_streams,
-    mactcp_next_event
+    mactcp_next_event,
+    &g_streams
 };
 
 PT_PlatformOps *mactcp_get_ops(void)

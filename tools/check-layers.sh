@@ -35,7 +35,7 @@ hits=$(grep -n -E '#[[:space:]]*include[[:space:]]*[<"](stdlib|time|unistd|Memor
        src/core/*.[ch])
 [ -z "$hits" ] || bad "system header in the core" "$hits"
 
-hits=$(grep -n -E '\b(PT_Send|PT_Broadcast|PT_Connect|PT_Disconnect|PT_MSG_TYPE_[A-Z]+|PT_DISCOVERY_FLAG_[A-Z]+|pt_discovery_build_packet)\b' \
+hits=$(grep -n -E '\b(PT_Send|PT_Connect|PT_Disconnect|PT_MSG_TYPE_[A-Z]+|PT_DISCOVERY_FLAG_[A-Z]+|pt_discovery_build_packet)\b' \
        src/platform/*/*.c)
 [ -z "$hits" ] || bad "discovery or message policy in a backend" "$hits"
 

@@ -285,7 +285,7 @@ if(PT_PLATFORM STREQUAL "POSIX")
     target_include_directories(test_seam PRIVATE include src/core tests)
     target_compile_definitions(test_seam PRIVATE ${PLATFORM_DEFINE})
     set_target_properties(test_seam PROPERTIES C_STANDARD 11)
-    target_compile_options(test_seam PRIVATE -Wall -Wextra -Wno-unused-result
+    target_compile_options(test_seam PRIVATE -Wall -Wextra
         -include ${CMAKE_CURRENT_SOURCE_DIR}/tests/seam_ports.h)
     target_link_libraries(test_seam PRIVATE clog ${CMAKE_DL_LIBS})
 
@@ -294,7 +294,7 @@ if(PT_PLATFORM STREQUAL "POSIX")
     target_include_directories(test_posix PRIVATE include src/core)
     target_compile_definitions(test_posix PRIVATE ${PLATFORM_DEFINE})
     set_target_properties(test_posix PROPERTIES C_STANDARD 11)
-    target_compile_options(test_posix PRIVATE -Wall -Wextra -Wno-unused-result
+    target_compile_options(test_posix PRIVATE -Wall -Wextra
         -include ${CMAKE_CURRENT_SOURCE_DIR}/tests/seam_ports.h)
     target_link_libraries(test_posix PRIVATE clog)
 
@@ -304,7 +304,7 @@ if(PT_PLATFORM STREQUAL "POSIX")
         target_include_directories(test_server PRIVATE include src/core)
         target_compile_definitions(test_server PRIVATE ${PLATFORM_DEFINE})
         set_target_properties(test_server PROPERTIES C_STANDARD 11)
-        target_compile_options(test_server PRIVATE -Wall -Wextra -Wno-unused-result
+        target_compile_options(test_server PRIVATE -Wall -Wextra
             -include ${CMAKE_CURRENT_SOURCE_DIR}/tests/seam_ports.h)
         target_link_libraries(test_server PRIVATE clog)
     endif()
@@ -317,7 +317,7 @@ if(PT_PLATFORM STREQUAL "POSIX")
         target_include_directories(test_${SIM} PRIVATE include src/core)
         target_compile_definitions(test_${SIM} PRIVATE ${PLATFORM_DEFINE})
         set_target_properties(test_${SIM} PROPERTIES C_STANDARD 11)
-        target_compile_options(test_${SIM} PRIVATE -Wall -Wextra -Wno-unused-result)
+        target_compile_options(test_${SIM} PRIVATE -Wall -Wextra)
         target_link_libraries(test_${SIM} PRIVATE clog)
     endforeach()
     if(PT_FUZZ)

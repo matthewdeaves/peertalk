@@ -30,6 +30,10 @@
 static int g_fail;
 #define CHECK(c, m) do { if (c) printf("  ok    %s\n", m); \
     else { printf("  FAIL  %s\n", m); g_fail++; } } while (0)
+/* a call that must succeed */
+#define TAKEN(call) do { PT_Status taken_ = (call); \
+    if (taken_ != PT_OK) { printf("  FAIL  %s answered %d (line %d)\n", \
+        #call, (int)taken_, __LINE__); g_fail++; } } while (0)
 
 static PT_Context *ctx;
 static PT_Peer *g_peer;
@@ -95,7 +99,7 @@ static void setup(void)
 static void start(void)
 {
     setup();
-    PT_StartDiscovery(ctx);
+    TAKEN(PT_StartDiscovery(ctx));
     poll_n(1);
 }
 
@@ -215,8 +219,6 @@ static void t_overflow(void)
     for (i = 0; i < 400 && st == PT_OK; i++, taken++)
         st = PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg));
     CHECK(st == PT_ERR_QUEUE_FULL, "a full queue: try later");
-    CHECK(PT_Broadcast(ctx, MSG_R, msg, sizeof(msg), NULL) == PT_ERR_QUEUE_FULL,
-          "said by a broadcast too");
     poll_n(3);
     CHECK(g_disc == 0, "the link is kept");
     fake_set_window(c, -1);
@@ -238,7 +240,7 @@ static void t_before_start(void)
     accept_one(PEER_IP);
     poll_n(3);
     CHECK(PT_GetPeerCount(ctx) == 0 && g_conn == 0, "nothing before the start");
-    PT_StartDiscovery(ctx);
+    TAKEN(PT_StartDiscovery(ctx));
     poll_n(2);
     disc_pkt(OTHER_IP);
     poll_n(3);
@@ -262,7 +264,7 @@ static void t_many_closes(void)
     for (i = 0; i < 2; i++) {
         c = accept_one(PEER_IP + 2 * (unsigned long)i);  /* not ours */
         fake_set_window(c, 0);
-        PT_Send(ctx, g_peer, MSG_R, "x", 1);
+        TAKEN(PT_Send(ctx, g_peer, MSG_R, "x", 1));
         PT_Disconnect(ctx, g_peer);
         poll_n(2);
     }
@@ -383,7 +385,7 @@ static void t_taken_with_events(void)
     poll_n(2);
     other = PT_GetPeer(ctx, 1);
     fake_set_window(c, 0);
-    PT_Send(ctx, g_peer, MSG_R, "x", 1);
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, "x", 1));
     PT_Disconnect(ctx, g_peer);
     fake_feed(c, junk, sizeof(junk));
     fake_close(c, 1);
@@ -489,7 +491,7 @@ static void t_restart_clears_listener(void)
     start();
     fake_listener_abort(0);
     PT_StopAnnouncing(ctx);
-    PT_StartDiscovery(ctx);
+    TAKEN(PT_StartDiscovery(ctx));
     CHECK(!fake_listener_pending(), "taken");
 }
 
@@ -513,7 +515,7 @@ static void t_bad_confirm(void)
     start();
     disc_pkt(OTHER_IP);
     poll_n(2);
-    PT_Connect(ctx, PT_GetPeer(ctx, 0));
+    TAKEN(PT_Connect(ctx, PT_GetPeer(ctx, 0)));
     c = fake_dialed(OTHER_IP);
     fake_bad_confirm(c);
     poll_n(2);
@@ -530,7 +532,7 @@ static void t_send_in_pieces(void)
     c = accept_one(PEER_IP);
     fake_set_chunk(c, 100);
     fill(msg, sizeof(msg), 3);
-    PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg));
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg)));
     poll_n(3);
     CHECK(wire_payload(c, got, &frames) == 600 && !memcmp(got, msg, 600),
           "once and whole");
@@ -615,17 +617,17 @@ static void t_one_listener(void)
     setup();
     poll_n(2);
     CHECK(fake_listening() == 0, "none before discovery starts");
-    PT_StartDiscovery(ctx);
+    TAKEN(PT_StartDiscovery(ctx));
     CHECK(fake_listening() == 1, "one before the first poll");
     accept_one(PEER_IP);
     CHECK(fake_listening() == 1, "one after a call");
     PT_StopAnnouncing(ctx);
-    PT_StartDiscovery(ctx);
+    TAKEN(PT_StartDiscovery(ctx));
     poll_n(2);
     CHECK(fake_listening() == 1, "one after a restart");
     disc_pkt(OTHER_IP);
     poll_n(2);
-    PT_Connect(ctx, PT_GetPeer(ctx, 1));
+    TAKEN(PT_Connect(ctx, PT_GetPeer(ctx, 1)));
     CHECK(fake_dialed(OTHER_IP) >= 0 && fake_listening() == 1,
           "a dial with streams to spare leaves it");
 }
@@ -722,7 +724,7 @@ static void t_closing_drains_bounded(void)
     start();
     c = accept_one(PEER_IP);
     fake_set_window(c, 0);
-    PT_Send(ctx, g_peer, MSG_R, "x", 1);
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, "x", 1));
     PT_Disconnect(ctx, g_peer);
     fake_feed(c, junk, sizeof(junk));
     poll_n(1);
@@ -738,7 +740,7 @@ static void t_data_outlives_their_close(void)
     start();
     c = accept_one(PEER_IP);
     fake_set_window(c, 0);
-    PT_Send(ctx, g_peer, MSG_R, "late", 4);
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, "late", 4));
     fake_close(c, 1);
     poll_n(2);
     fake_set_window(c, -1);
@@ -921,7 +923,7 @@ static void t_state_after_link(void)
     disc_pkt(OTHER_IP);
     poll_n(2);
     p = PT_GetPeer(ctx, 0);
-    PT_Connect(ctx, p);
+    TAKEN(PT_Connect(ctx, p));
     c = fake_dialed(OTHER_IP);
     fake_dial_result(c, 1);
     poll_n(3);
@@ -1005,7 +1007,7 @@ static void t_listen_across_restart(void)
     start();
     PT_StopAnnouncing(ctx);
     CHECK(fake_incoming(PEER_IP) >= 0, "a caller arrives");
-    PT_StartDiscovery(ctx);
+    TAKEN(PT_StartDiscovery(ctx));
     poll_n(3);
     CHECK(g_conn == 1, "and is accepted");
 }
@@ -1062,7 +1064,7 @@ static void t_godata_race(void)
     c = accept_one(PEER_IP);
     fake_set_window(c, 0);
     fake_godata_during_flow_err(c);
-    PT_Send(ctx, g_peer, MSG_R, "one", 3);
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, "one", 3));
     poll_n(3);
     CHECK(PT_Send(ctx, g_peer, MSG_R, "two", 3) == PT_OK, "sends not wedged");
     poll_n(3);
@@ -1089,8 +1091,8 @@ static void t_dead_send(void)
     start();
     c = accept_one(PEER_IP);
     fake_set_peer_dead(c);
-    PT_Send(ctx, g_peer, MSG_R, "x", 1);
-    PT_Send(ctx, g_peer, MSG_R, "y", 1);
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, "x", 1));
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, "y", 1));
     CHECK(fake_blocked == 0, "PT_Send did not block");
 }
 
@@ -1138,7 +1140,7 @@ static void restart_on_peer(PT_Peer *p, void *u)
     g_found++;
     if (!g_restarts++) {
         PT_StopAnnouncing(ctx);
-        PT_StartDiscovery(ctx);
+        TAKEN(PT_StartDiscovery(ctx));
     }
 }
 
@@ -1181,12 +1183,12 @@ static void t_send_block_reused(void)
 
     start();
     c = accept_one(PEER_IP);
-    PT_Send(ctx, g_peer, MSG_R, "one", 3);
-    PT_Send(ctx, g_peer, MSG_F, "one", 3);
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, "one", 3));
+    TAKEN(PT_Send(ctx, g_peer, MSG_F, "one", 3));
     poll_n(3);
     CHECK(fake_junk_send_blocks() >= 2, "the blocks of both are free again");
-    PT_Send(ctx, g_peer, MSG_R, "two", 3);
-    PT_Send(ctx, g_peer, MSG_F, "two", 3);
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, "two", 3));
+    TAKEN(PT_Send(ctx, g_peer, MSG_F, "two", 3));
     poll_n(3);
     CHECK(g_disc == 0 && fake_sends_pending(c) == 0, "sent, the link kept");
 }
@@ -1231,7 +1233,7 @@ static void t_send_then_disconnect(void)
     size_t n;
     start();
     c = accept_one(PEER_IP);
-    PT_Send(ctx, g_peer, MSG_R, "bye", 3);
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, "bye", 3));
     PT_Disconnect(ctx, g_peer);
 #ifndef PT_PLATFORM_OT
     fake_advance();     /* PT_Disconnect started it: no poll is needed */
@@ -1260,7 +1262,7 @@ static void t_disconnect_backlog(void)
     c = accept_one(PEER_IP);
     fill(msg, sizeof(msg), 3);
     fake_set_window(c, 100);
-    PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg));
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg)));
     PT_Disconnect(ctx, g_peer);
     poll_n(3);
     fake_set_window(c, -1);
@@ -1323,7 +1325,7 @@ static void dial_on_found(PT_Peer *p, void *u)
 {
     (void)u;
     fake_ticks += 16 * 60;      /* a dialog before the answer */
-    PT_Connect(ctx, p);
+    TAKEN(PT_Connect(ctx, p));
 }
 
 /* The same for a dial made by a callback that had held the poll up. */
@@ -1350,10 +1352,10 @@ static void t_redial_while_closing(void)
     c = accept_one(PEER_IP);
     fill(msg, sizeof(msg), 5);
     fake_set_window(c, 100);
-    PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg));
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg)));
     PT_Disconnect(ctx, g_peer);
     c2 = accept_one(PEER_IP);
-    PT_Send(ctx, g_peer, MSG_R, "new", 3);
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, "new", 3));
     poll_n(5);
     CHECK(c2 >= 0 && g_conn == 2 && wire_payload(c2, got, &frames) == 3 &&
           memcmp(got, "new", 3) == 0, "new connection carries only new data");
@@ -1372,7 +1374,7 @@ static void t_connect_while_closing(void)
     c = accept_one(PEER_IP);
     fill(msg, sizeof(msg), 5);
     fake_set_window(c, 100);
-    PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg));
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg)));
     PT_Disconnect(ctx, g_peer);
     CHECK(PT_Connect(ctx, g_peer) == PT_OK, "redial accepted");
     fake_set_window(c, -1);
@@ -1386,7 +1388,7 @@ static void t_connect_while_closing(void)
     if (c2 < 0) return;
     fake_dial_result(c2, 1);
     poll_n(2);
-    PT_Send(ctx, g_peer, MSG_R, "new", 3);
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, "new", 3));
     poll_n(5);
     CHECK(g_conn == 2 && wire_payload(c2, got, &frames) == 3 &&
           memcmp(got, "new", 3) == 0, "new connection carries only new data");
@@ -1409,7 +1411,7 @@ static void t_cancel_redial(void)
         disc_pkt(PEER_IP);
         poll_n(1);
         c = accept_one(PEER_IP);
-        PT_Send(ctx, g_peer, MSG_R, "last", 4);
+        TAKEN(PT_Send(ctx, g_peer, MSG_R, "last", 4));
         PT_Disconnect(ctx, g_peer);
         CHECK(PT_Connect(ctx, g_peer) == PT_OK, "redial accepted");
         poll_n(3);
@@ -1443,7 +1445,7 @@ static int held_dial(void)
     c = accept_one(PEER_IP);
     fill(msg, sizeof(msg), 5);
     fake_set_window(c, 0);
-    PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg));
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg)));
     PT_Disconnect(ctx, g_peer);
     CHECK(PT_Connect(ctx, g_peer) == PT_OK, "redial accepted");
     poll_n(3);
@@ -1464,7 +1466,7 @@ static void t_leave_frees_slot(void)
     c = accept_one(PEER_IP);
     fill(msg, sizeof(msg), 5);
     fake_set_window(c, 0);
-    PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg));
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg)));
     fake_udp(7353, leave, sizeof(leave), PEER_IP);
     poll_n(2);
     disc_pkt(OTHER_IP);
@@ -1543,9 +1545,9 @@ static void t_disconnect_then_rediscover(void)
     int c, frames;
     start();
     c = accept_one(PEER_IP);
-    PT_Send(ctx, g_peer, MSG_R, "bye", 3);
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, "bye", 3));
     PT_DisconnectAll(ctx);
-    PT_StartDiscovery(ctx);
+    TAKEN(PT_StartDiscovery(ctx));
     poll_n(3);
     CHECK(wire_payload(c, got, &frames) == 3 && !fake_aborted(c),
           "last message survives the restart");
@@ -1578,7 +1580,7 @@ static void t_refused_dial(void)
     disc_pkt(OTHER_IP);
     poll_n(2);
     p = PT_GetPeer(ctx, 0);
-    PT_Connect(ctx, p);
+    TAKEN(PT_Connect(ctx, p));
     c = fake_dialed(OTHER_IP);
     fake_dial_result(c, 0);
     poll_n(3);
@@ -1594,9 +1596,9 @@ static void t_discovery_restart(void)
     start();
     c = accept_one(PEER_IP);
     PT_StopAnnouncing(ctx);
-    PT_StartDiscovery(ctx);
+    TAKEN(PT_StartDiscovery(ctx));
     poll_n(2);
-    PT_Send(ctx, g_peer, MSG_R, "hi", 2);
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, "hi", 2));
     fake_feed(c, one, frame(one, MSG_R, "yo", 2));
     poll_n(3);
     CHECK(g_disc == 0, "still connected");
@@ -1614,9 +1616,9 @@ static void t_double_connect(void)
     disc_pkt(OTHER_IP);
     poll_n(2);
     p = PT_GetPeer(ctx, 0);
-    PT_Connect(ctx, p);
+    TAKEN(PT_Connect(ctx, p));
     a = fake_dialed(OTHER_IP);
-    PT_Connect(ctx, p);
+    TAKEN(PT_Connect(ctx, p));
     fake_dial_result(a, 1);
     poll_n(3);
     CHECK(g_conn == 1, "first dial still the one that connects");
@@ -1731,8 +1733,8 @@ static void t_shutdown(void)
     b = accept_one(OTHER_IP);
     fake_set_window(a, 0);
     fake_set_window(b, 0);
-    PT_Send(ctx, first, MSG_R, msg, sizeof(msg));
-    PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg));
+    TAKEN(PT_Send(ctx, first, MSG_R, msg, sizeof(msg)));
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg)));
     PT_Disconnect(ctx, first); /* leaves a close lingering on MacTCP */
     PT_Shutdown(ctx);
     CHECK(fake_blocked == 0, "did not wait on the network");
@@ -1989,7 +1991,7 @@ static void on_conn_send(PT_Peer *p, void *u)
     (void)u;
     g_conn++;
     g_peer = p;
-    PT_Send(ctx, p, MSG_R, "hello", 5);
+    TAKEN(PT_Send(ctx, p, MSG_R, "hello", 5));
 }
 
 /* A message sent from on_connected, for a connection we accepted. */
@@ -2023,7 +2025,7 @@ static void t_send_on_redial(void)
     g_old_conn = accept_one(PEER_IP);
     fill(msg, sizeof(msg), 5);
     fake_set_window(g_old_conn, 100);
-    PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg));
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg)));
     PT_Disconnect(ctx, g_peer);
     PT_OnConnected(ctx, on_conn_redial, NULL);
     accept_one(PEER_IP);
@@ -2054,7 +2056,7 @@ static int lend_while_sending(void)
         poll_n(1);                              /* is taken */
     }
     fake_set_window(c, 0);
-    PT_Send(ctx, first, MSG_R, "old", 3);
+    TAKEN(PT_Send(ctx, first, MSG_R, "old", 3));
     PT_Disconnect(ctx, first);
     poll_n(2);
     CHECK(fake_sends_pending(c) > 0 && g_conn == 3, "a send under way");
@@ -2075,7 +2077,7 @@ static int lend_while_sending(void)
 static void t_lent_while_sending(void)
 {
     int c = lend_while_sending();
-    PT_Send(ctx, g_peer, MSG_R, "new", 3);
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, "new", 3));
     CHECK(fake_sends_pending(c) == 0, "stopped before its buffer is written");
 }
 
@@ -2086,7 +2088,7 @@ static void t_lent_after_sending(void)
     fake_set_window(c, -1);
     fake_advance();
     CHECK(fake_sends_pending(c) == 0, "the old send is done");
-    PT_Send(ctx, g_peer, MSG_R, "new", 3);
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, "new", 3));
     CHECK(!fake_aborted(c), "not reset");
 }
 #endif
@@ -2222,7 +2224,7 @@ static void t_data_before_confirm(void)
     start();
     disc_pkt(OTHER_IP);
     poll_n(2);
-    PT_Connect(ctx, PT_GetPeer(ctx, 0));
+    TAKEN(PT_Connect(ctx, PT_GetPeer(ctx, 0)));
     c = fake_dialed(OTHER_IP);
     fake_feed(c, one, frame(one, MSG_R, "early", 5));
     g_errs = 0;
@@ -2268,7 +2270,7 @@ static void t_shutdown_resets(void)
     start();
     c = accept_one(PEER_IP);
     fake_set_window(c, 0);
-    PT_Send(ctx, g_peer, MSG_R, "x", 1);
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, "x", 1));
     PT_Disconnect(ctx, g_peer);
     PT_Shutdown(ctx);
     CHECK(fake_aborted(c) == 1, "reset");
@@ -2354,19 +2356,20 @@ static void t_send_fails(void)
         c = accept_one(PEER_IP);
         g_disc = 0;
         fake_fail_send(c);
-        PT_Send(ctx, g_peer, MSG_R, "x", 1);
+        CHECK(PT_Send(ctx, g_peer, MSG_R, "x", 1) == PT_ERR_SEND_FAILED,
+              "told so");
         poll_n(3);
         CHECK(g_disc == 1 && g_reason == PT_DISCONNECT_ERROR,
               "a failed send drops the link");
     }
     c = accept_one(PEER_IP);
     g_disc = 0;
-    PT_Send(ctx, g_peer, MSG_R, "y", 1);
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, "y", 1));
     poll_n(5);
     CHECK(g_disc == 0 && wire_payload(c, got, &frames) == 1,
           "the next link stays up");
     fake_set_window(c, 0);
-    PT_Send(ctx, g_peer, MSG_R, "z", 1);
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, "z", 1));
     PT_Disconnect(ctx, g_peer);
     fake_fail_send(c);
     fake_set_window(c, -1);
@@ -2382,7 +2385,7 @@ static void t_send_fails_later(void)
         int c = accept_one(PEER_IP);
         g_disc = 0;
         fake_set_window(c, 0);
-        PT_Send(ctx, g_peer, MSG_R, "x", 1);
+        TAKEN(PT_Send(ctx, g_peer, MSG_R, "x", 1));
         fake_fail_send(c);
         fake_set_window(c, -1);
         fake_advance();
@@ -2399,7 +2402,7 @@ static void t_restart_announces(void)
     start();
     poll_n(2);
     PT_StopAnnouncing(ctx);
-    PT_StartDiscovery(ctx);
+    TAKEN(PT_StartDiscovery(ctx));
     sent = fake_udp_writes(1);
     poll_n(2);
     CHECK(fake_udp_writes(1) > sent, "announced at the first poll");
@@ -2465,7 +2468,7 @@ static void t_send_after_their_close(void)
     c = accept_one(PEER_IP);
     fake_feed(c, bye, sizeof(bye));
     fake_close(c, 1);
-    PT_Send(ctx, g_peer, MSG_R, "late", 4);
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, "late", 4));
     poll_n(3);
     CHECK(g_disc == 1 && g_reason == PT_QUIT, "they quit, no error");
 }
@@ -3040,7 +3043,7 @@ static void t_quit_waits_for_a_message(void)
     PT_StopAnnouncing(ctx);
     poll_n(3);
     fake_udp_stall(1);
-    PT_Send(ctx, g_peer, MSG_F, "x", 1);
+    TAKEN(PT_Send(ctx, g_peer, MSG_F, "x", 1));
     before = fake_ticks;
     PT_Shutdown(ctx);
     CHECK(fake_ticks - before >= 180, "waited");
@@ -3080,7 +3083,7 @@ static void t_two_sends(void)
     fake_set_window(c, -1);
     fake_advance();
     before = fake_sent(c, got, sizeof(got));
-    PT_Send(ctx, g_peer, MSG_R, "x", 1);
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, "x", 1));
     CHECK(fake_sent(c, got, sizeof(got)) > before, "goes out at once");
     poll_n(5);
     CHECK(wire_payload(c, got, &frames) == sizeof(msg) + 1 && g_disc == 0,
@@ -3105,7 +3108,7 @@ static void t_stream_reused_clean(void)
     start();
     c = accept_one(PEER_IP);
     fake_set_peer_dead(c);
-    PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg));
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg)));
     fake_close(c, 0);
     poll_n(2);
     accept_one(OTHER_IP);
@@ -3177,12 +3180,12 @@ static void t_udp_restart_no_write(void)
     accept_one(PEER_IP);
     poll_n(2);
     fake_udp_stall(1);
-    PT_Send(ctx, g_peer, MSG_F, "x", 1);
+    TAKEN(PT_Send(ctx, g_peer, MSG_F, "x", 1));
     PT_Disconnect(ctx, g_peer);
     poll_n(3);
     PT_StopAnnouncing(ctx);
     writes = fake_udp_writes(1);
-    PT_StartDiscovery(ctx);
+    TAKEN(PT_StartDiscovery(ctx));
     fake_ticks += 3 * 60;
     poll_n(2);
     fake_udp_stall(0);
@@ -3203,7 +3206,7 @@ static void t_stream_heals(void)
     open = fake_open_handles();
     PT_StopAnnouncing(ctx);
     fake_fail_create = 1;
-    PT_StartDiscovery(ctx);
+    TAKEN(PT_StartDiscovery(ctx));
     fake_fail_create = 1;
     poll_n(1);
     CHECK(fake_fail_create == 0 && log_lines_with("Cannot reopen") == 1,
@@ -3227,7 +3230,7 @@ static void t_restart_one_listener(void)
 {
     start();
     PT_StopAnnouncing(ctx);
-    PT_StartDiscovery(ctx);
+    TAKEN(PT_StartDiscovery(ctx));
     poll_n(3);
     CHECK(fake_listening() == 1, "one");
 }
@@ -3317,11 +3320,11 @@ static void t_udp_restart_waits(void)
     accept_one(PEER_IP);
     poll_n(2);
     fake_udp_stall(1);
-    PT_Send(ctx, g_peer, MSG_F, "x", 1);
+    TAKEN(PT_Send(ctx, g_peer, MSG_F, "x", 1));
     PT_Disconnect(ctx, g_peer);
     poll_n(3);
     PT_StopAnnouncing(ctx);
-    PT_StartDiscovery(ctx);
+    TAKEN(PT_StartDiscovery(ctx));
     fake_udp_stall(0);
     poll_n(3);
     accept_one(PEER_IP);
@@ -3353,7 +3356,7 @@ static void t_dial_and_listener(void)
     poll_n(3);
     disc_pkt(OTHER_IP);
     poll_n(2);
-    PT_Connect(ctx, PT_GetPeer(ctx, 1));
+    TAKEN(PT_Connect(ctx, PT_GetPeer(ctx, 1)));
     CHECK(fake_dialed(OTHER_IP) >= 0 && fake_listening() == 1, "still listens");
 }
 
@@ -3401,7 +3404,7 @@ static void t_udp_release(void)
 {
     start();
     accept_one(PEER_IP);
-    PT_Send(ctx, g_peer, MSG_F, "x", 1);
+    TAKEN(PT_Send(ctx, g_peer, MSG_F, "x", 1));
     PT_Shutdown(ctx);
     CHECK(fake_udp_misuse == 0, "no write pending at UDPRelease");
     CHECK(fake_sys_allocated == 0 && fake_open_handles() == 0, "all released");
@@ -3411,7 +3414,7 @@ static void t_udp_restart(void)
 {
     start();
     PT_StopAnnouncing(ctx);
-    PT_StartDiscovery(ctx);
+    TAKEN(PT_StartDiscovery(ctx));
     CHECK(fake_udp_releases() == 2, "both sockets are reopened at once");
 }
 
@@ -3425,7 +3428,7 @@ static void t_udp_quit_stalled(void)
     start();
     accept_one(PEER_IP);
     fake_udp_stall(1);
-    PT_Send(ctx, g_peer, MSG_F, "x", 1);
+    TAKEN(PT_Send(ctx, g_peer, MSG_F, "x", 1));
     before = fake_ticks;
     PT_Shutdown(ctx);
     CHECK(fake_ticks - before <= 4 * 60, "quit is not held long");
@@ -3484,7 +3487,7 @@ static void t_udp_retry_quiet(void)
     PT_StopAnnouncing(ctx);
     fake_fail_udp = 1;
     keep_log_at(CLOG_LVL_INFO);
-    PT_StartDiscovery(ctx);
+    CHECK(PT_StartDiscovery(ctx) == PT_ERR_INIT, "told so");
     CHECK(log_lines_with("; will retry") == 1, "said");
     CHECK(log_lines_with("error -1;") == 1, "with the error");
     keep_log_at(CLOG_LVL_INFO);
@@ -3538,7 +3541,7 @@ static void t_udp_tight_sys_heap(void)
           "about 10 KB of the system heap");
     CHECK(g_errs == 0, "nothing to warn of");
     fake_udp_stall(1);
-    PT_Send(ctx, g_peer, MSG_F, "x", 1);
+    TAKEN(PT_Send(ctx, g_peer, MSG_F, "x", 1));
     before = fake_ticks;
     PT_Shutdown(ctx);
     CHECK(fake_ticks - before <= 4 * 60, "quit is not held long");
@@ -3593,7 +3596,7 @@ static void t_udp_no_sys_heap(void)
     accept_one(PEER_IP);
     CHECK(g_errs == 1, "once");
     fake_udp_stall_for(60 * 60);
-    PT_Send(ctx, g_peer, MSG_F, "x", 1);
+    TAKEN(PT_Send(ctx, g_peer, MSG_F, "x", 1));
     before = fake_ticks;
     PT_Shutdown(ctx);
     CHECK(fake_ticks - before >= 60 * 60, "waited until the write ended");
@@ -3673,7 +3676,7 @@ static void t_leave_mid_round(void)
     g_mid_orderly = 0;
     fake_set_window(g_mid, 0);
     fill(msg, sizeof(msg), 3);
-    PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg));
+    TAKEN(PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg)));
     fake_at_round_window(leave_and_close);
     poll_n(4);
     CHECK(g_disc == 1 && g_reason == PT_QUIT, "quit with a send pending");
@@ -3727,13 +3730,13 @@ static void act(int where, PT_Peer *p)
     if (where != g_where || g_fired) return;
     g_fired = 1;
     if (g_what == DO_RESTART) PT_StopAnnouncing(ctx);
-    if (g_what == DO_RESTART || g_what == DO_START) PT_StartDiscovery(ctx);
+    if (g_what == DO_RESTART || g_what == DO_START) TAKEN(PT_StartDiscovery(ctx));
     if (g_what == DO_STOP) PT_StopAnnouncing(ctx);
     if (g_what == DO_DISCONNECT) {
         if (p) PT_Disconnect(ctx, p);
         else PT_DisconnectAll(ctx);
     }
-    if (g_what == DO_CONNECT && p) PT_Connect(ctx, p);
+    if (g_what == DO_CONNECT && p) TAKEN(PT_Connect(ctx, p));
     if (g_what == DO_SHUTDOWN) {
         g_gone = 1;
         PT_Shutdown(ctx);

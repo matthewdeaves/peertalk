@@ -89,9 +89,11 @@ int pt_ip_may_be_peer(const PT_Context_Internal *ctx, unsigned long ip)
            !pt_is_subnet_broadcast(ctx, ip);
 }
 
-/* The backend refreshes this host's addresses as it broadcasts (the network
-   may have come up, or changed, since PT_Init), and sends nothing while it
-   has none: that would come back from 0.0.0.0, not known as ours. */
+/* POSIX and Open Transport look this host's addresses up again as they
+   broadcast (the network may have come up, or changed, since PT_Init) and
+   send nothing while there is none: that would come back from 0.0.0.0, not
+   known as ours.  MacTCP has its address from PT_Init, which fails without
+   one. */
 void pt_discovery_broadcast(PT_Context_Internal *ctx)
 {
     int i;

@@ -53,10 +53,14 @@
    its own end.  Closing with unread input would reset the link and lose the
    goodbye. */
 typedef struct {
-    int        fd;      /* -1 = none */
-    int        shut;    /* all sent, our side shut */
-    PT_Parting out;
+    PT_Link link;       /* PT_LINK_PARTING while it holds a socket */
+    int     fd;         /* -1 = none */
+    int     shut;       /* all sent, our side shut */
 } PosixClosing;
+
+#ifndef CLOSING_MAX     /* pt_server.c has more: its contexts share them */
+#define CLOSING_MAX PT_MAX_PEERS
+#endif
 
 #define CLOSING_READS 8 /* per connection per poll */
 
@@ -78,7 +82,7 @@ typedef struct {
     const PT_Context_Internal *ev_round; /* whose select() the sets hold */
     int    ev_cursor;       /* next peer index to examine */
 
-    PosixClosing closing[PT_MAX_PEERS]; /* by peer slot */
+    PosixClosing closing[CLOSING_MAX];
     int             open;       /* between PT_Init and PT_Shutdown */
 } PosixState;
 
@@ -385,10 +389,6 @@ static PT_Status posix_init(PT_Context_Internal *ctx)
     g_posix.tcp_listen_fd = -1;
     g_posix.udp_msg_fd = -1;
     g_posix.listening = 0;
-    {
-        int i;
-        for (i = 0; i < PT_MAX_PEERS; i++) g_posix.closing[i].fd = -1;
-    }
 
     /* Discovery UDP socket (port 7353) */
     g_posix.discovery_fd = create_udp_socket(PT_DISCOVERY_PORT, 1);
@@ -435,19 +435,17 @@ static PT_Status posix_init(PT_Context_Internal *ctx)
     return PT_OK;
 }
 
-int PT_IsClosing(const PT_Context *ctx)
+static PT_Link *closing_at(int i)
 {
-    int i;
-
-    for (i = 0; ctx && i < PT_MAX_PEERS; i++) {
-        if (g_posix.closing[i].fd >= 0) return 1;
-    }
-    return 0;
+    return &g_posix.closing[i].link;
 }
 
-static void closing_abort(PosixClosing *c)
+static void closing_abort(int i)
 {
-    if (c->fd >= 0) pt_parting_release(&c->out);
+    PosixClosing *c = &g_posix.closing[i];
+
+    if (c->link.state == PT_LINK_FREE) return;
+    pt_link_to(&c->link, PT_LINK_FREE);     /* lets the queue go */
     close_fd(&c->fd);
 }
 
@@ -457,17 +455,17 @@ static int closing_send(PosixClosing *c)
     const unsigned char *buf;
     size_t n;
 
-    while ((n = pt_parting_next(&c->out, &buf)) > 0) {
+    while ((n = pt_parting_next(&c->link.parting, &buf)) > 0) {
         ssize_t sent = send(c->fd, buf, n, MSG_NOSIGNAL);
         if (sent < 0) {
             return errno == EAGAIN || errno == EWOULDBLOCK ||
                    errno == ENOBUFS || errno == EINTR;
         }
         if (sent == 0) return 1;    /* nothing taken: the next poll */
-        pt_parting_took(&c->out, (size_t)sent);
+        pt_parting_took(&c->link.parting, (size_t)sent);
     }
     if (!c->shut) {
-        pt_parting_release(&c->out);    /* all of it is in the kernel */
+        pt_parting_release(&c->link.parting);  /* all of it is in the kernel */
         shutdown(c->fd, SHUT_WR);
         c->shut = 1;
     }
@@ -491,16 +489,40 @@ static int closing_read(PosixClosing *c)
     return 1;
 }
 
+static void closing_step(int i)
+{
+    PosixClosing *c = &g_posix.closing[i];
+
+    if (!closing_send(c) || !closing_read(c)) closing_abort(i);
+}
+
+static const PT_LinkPool g_closing = {
+    CLOSING_MAX, closing_at, closing_abort, closing_step
+};
+
 static void service_closing(const PT_Context_Internal *ctx)
 {
     int i;
 
-    for (i = 0; i < ctx->max_peers && i < PT_MAX_PEERS; i++) {
-        PosixClosing *c = &g_posix.closing[i];
-        if (c->fd < 0) continue;
-        if (pt_parting_over(&c->out, ctx) || !closing_send(c) ||
-            !closing_read(c)) {
-            closing_abort(c);
+    for (i = 0; i < CLOSING_MAX; i++) {
+        if (g_posix.closing[i].link.state == PT_LINK_PARTING) {
+            pt_link_service(&g_closing, i, ctx);
+        }
+    }
+}
+
+/* This context is going, and with it the memory its closes send from. */
+static void drop_closing(const PT_Context_Internal *ctx)
+{
+    int i;
+
+    for (i = 0; i < CLOSING_MAX; i++) {
+        const PT_Link *link = &g_posix.closing[i].link;
+
+        if (link->state == PT_LINK_PARTING &&
+            link->parting.peer >= ctx->peers &&
+            link->parting.peer < ctx->peers + ctx->max_peers) {
+            closing_abort(i);
         }
     }
 }
@@ -509,9 +531,7 @@ static void posix_shutdown(PT_Context_Internal *ctx)
 {
     int i;
 
-    for (i = 0; i < PT_MAX_PEERS; i++) {
-        closing_abort(&g_posix.closing[i]);
-    }
+    drop_closing(ctx);
 
     /* Close per-peer TCP connections */
     for (i = 0; i < ctx->max_peers; i++) {
@@ -685,8 +705,9 @@ static void posix_tcp_disconnect(PT_Context_Internal *ctx,
                                  PT_Peer_Internal *peer)
 {
     int fd = peer->platform_peer.tcp_fd;
-    int slot = (int)(peer - ctx->peers);
+    int i = -1;
 
+    (void)ctx;
     if (fd < 0) return;
     /* what select() saw for this number is not true of its next user */
     FD_CLR(fd, &g_posix.ev_readfds);
@@ -694,17 +715,17 @@ static void posix_tcp_disconnect(PT_Context_Internal *ctx,
     peer->platform_peer.tcp_fd = -1;
     /* A healthy link is closed in the background; a dial or a broken link
        is dropped. */
-    if (!pt_close_parts(peer, peer->state == PT_PEER_CONNECTED) ||
-        slot >= PT_MAX_PEERS) {
+    if (pt_close_parts(peer, peer->state == PT_PEER_CONNECTED)) {
+        i = pt_link_take(&g_closing);
+    }
+    if (i < 0) {
         close(fd);
         return;
     }
-    /* A slot has at most one close under way.  An older one is left to
-       finish until a new close needs its place: dropping a dial does not. */
-    closing_abort(&g_posix.closing[slot]);
-    g_posix.closing[slot].fd = fd;
-    g_posix.closing[slot].shut = 0;
-    pt_parting_begin(&g_posix.closing[slot].out, peer);
+    g_posix.closing[i].fd = fd;
+    g_posix.closing[i].shut = 0;
+    pt_link_to(&g_posix.closing[i].link, PT_LINK_OPEN);
+    pt_link_close(&g_closing, i, peer, 1);
 }
 
 /* True if any peer slot holds fd.  A re-entrant on_connected can release the
@@ -714,8 +735,9 @@ static int fd_held_by_peer(const PT_Context_Internal *ctx, int fd)
 {
     int i;
     /* or by the background close, if on_connected already disconnected */
-    for (i = 0; i < PT_MAX_PEERS; i++) {
-        if (g_posix.closing[i].fd == fd) return 1;
+    for (i = 0; i < CLOSING_MAX; i++) {
+        if (g_posix.closing[i].link.state != PT_LINK_FREE &&
+            g_posix.closing[i].fd == fd) return 1;
     }
     for (i = 0; i < ctx->max_peers; i++) {
         if (ctx->peers[i].in_use && ctx->peers[i].platform_peer.tcp_fd == fd)
@@ -871,11 +893,11 @@ static int watch_unsent(const PT_Context_Internal *ctx, fd_set *rd,
             watch_fd(fd, wr, &maxfd);
         }
     }
-    for (i = 0; i < PT_MAX_PEERS; i++) {
+    for (i = 0; i < CLOSING_MAX; i++) {
         const PosixClosing *c = &g_posix.closing[i];
-        if (c->fd < 0) continue;
+        if (c->link.state == PT_LINK_FREE) continue;
         watch_fd(c->fd, rd, &maxfd);
-        if (c->out.left > 0) watch_fd(c->fd, wr, &maxfd);
+        if (c->link.parting.left > 0) watch_fd(c->fd, wr, &maxfd);
     }
     return maxfd;
 }
@@ -993,7 +1015,8 @@ static PT_PlatformOps posix_ops = {
     posix_tcp_disconnect,
     posix_tcp_read,
     NULL,   /* cleanup_streams: POSIX sockets don't need explicit cleanup */
-    posix_next_event
+    posix_next_event,
+    &g_closing
 };
 
 PT_PlatformOps *posix_get_ops(void)

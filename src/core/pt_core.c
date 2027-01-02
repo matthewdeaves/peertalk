@@ -937,6 +937,14 @@ void PT_DisconnectAll(PT_Context *pub_ctx)
     pt_api_leave(ctx);
 }
 
+int PT_Leave(PT_Context *pub_ctx)
+{
+    if (!pub_ctx) return 0;
+    PT_EnableAutoMesh(pub_ctx, 0);
+    PT_DisconnectAll(pub_ctx);
+    return PT_IsClosing(pub_ctx);
+}
+
 /* ------------------------------------------------------------------ */
 /* Public API: Messaging                                               */
 /* ------------------------------------------------------------------ */
@@ -953,7 +961,7 @@ void PT_RegisterMessage(PT_Context *pub_ctx, unsigned char type,
     ctx->message_types[type] = transport;
 }
 
-/* PT_Send and PT_Broadcast are defined in pt_messaging.c */
+/* PT_Send is defined in pt_messaging.c */
 
 /* ------------------------------------------------------------------ */
 /* Public API: Event Loop                                              */

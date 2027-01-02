@@ -1,7 +1,7 @@
 /*
  * pt_messaging.c -- PeerTalk message framing, chunking, reassembly
  *
- * Implements PT_Send, PT_Broadcast, TCP frame parsing, chunked
+ * Implements PT_Send, TCP frame parsing, chunked
  * message reassembly, and UDP fast message handling.
  */
 
@@ -208,16 +208,6 @@ void pt_messaging_send_goodbye(PT_Context_Internal *ctx,
     send_reliable(ctx, peer, PT_MSG_TYPE_GOODBYE, NULL, 0);
 }
 
-/* The datagram send_fast() left in ctx->udp_send_buf, to one more peer */
-static PT_Status send_built(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
-                            size_t len)
-{
-    peer->last_fast = ctx->current_time;
-    return ctx->platform_ops->udp_send(ctx, peer, PT_UDP_MSG_PORT,
-                                       ctx->udp_send_buf + 1,
-                                       PT_UDP_HEADER_SIZE + len);
-}
-
 /* A PT_FAST message: one datagram.  It is built in ctx->udp_send_buf, not on
    the stack: a Mac SE application has about 8 KB of stack. */
 static PT_Status send_fast(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
@@ -234,7 +224,9 @@ static PT_Status send_fast(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
     /* data may be NULL with nothing to copy; copying nothing changes nothing */
     if (len > 0) memcpy(buf + PT_UDP_HEADER_SIZE, data, len);   /* mull-ignore: cxx_gt_to_ge */
 
-    return send_built(ctx, peer, len);
+    peer->last_fast = ctx->current_time;
+    return ctx->platform_ops->udp_send(ctx, peer, PT_UDP_MSG_PORT, buf,
+                                       PT_UDP_HEADER_SIZE + len);
 }
 
 /* ------------------------------------------------------------------ */
@@ -261,58 +253,6 @@ PT_Status PT_Send(PT_Context *pub_ctx, PT_Peer *pub_peer,
         return send_reliable(ctx, peer, type, data, len);
     }
     return send_fast(ctx, peer, type, data, len);
-}
-
-/* ------------------------------------------------------------------ */
-/* Public API: PT_Broadcast                                            */
-/* ------------------------------------------------------------------ */
-
-/* What PT_Broadcast answers before it sends to anyone; PT_OK to go on.  Said
-   here too, or it is PT_OK with nobody connected. */
-static PT_Status broadcast_refused(unsigned char type, const void *data,
-                                   size_t len, int reliable)
-{
-    if (type == PT_MSG_TYPE_GOODBYE || type == PT_MSG_TYPE_KEEPALIVE) {
-        return PT_ERR_INVALID_ARG;
-    }
-    if (!data && len > 0) return PT_ERR_INVALID_ARG;
-    if (len > (size_t)(reliable ? PT_MAX_MESSAGE_SIZE : PT_MAX_FAST_SIZE)) {
-        return PT_ERR_TOO_LONG;
-    }
-    return PT_OK;
-}
-
-PT_Status PT_Broadcast(PT_Context *pub_ctx, unsigned char type,
-                       const void *data, size_t len, PT_Missed *missed)
-{
-    PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
-    int reliable;
-    int i;
-    int built = 0;
-    PT_Status failed;
-
-    if (missed) missed->count = 0;
-    if (!ctx) return PT_ERR_INVALID_ARG;
-    reliable = ctx->message_types[type] == PT_RELIABLE;
-    failed = broadcast_refused(type, data, len, reliable);
-    if (failed != PT_OK) return failed;
-
-    for (i = 0; i < ctx->peer_top; i++) {   /* mull-ignore: cxx_lt_to_le, a slot more is not in use */
-        PT_Peer_Internal *p = &ctx->peers[i];
-        PT_Status st;
-
-        if (!p->in_use || !PT_LINK_UP(p)) continue;
-        /* PT_Send makes a fast datagram for the first, and the rest are sent
-           what it made */
-        st = built ? send_built(ctx, p, len) :
-             PT_Send(pub_ctx, (PT_Peer *)p, type, data, len);
-        built = !reliable;
-        if (st == PT_OK) continue;
-        failed = st;
-        if (missed) missed->peer[missed->count++] = (PT_Peer *)p;
-    }
-
-    return failed;
 }
 
 /* ------------------------------------------------------------------ */

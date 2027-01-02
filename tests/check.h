@@ -27,6 +27,16 @@ static int g_checks, g_failures;
         }                                                           \
     } while (0)
 
+/* A call that must succeed; a check is counted only when it does not. */
+#define TAKEN(call) do {                                            \
+        PT_Status taken_ = (call);                                  \
+        if (taken_ != PT_OK) {                                      \
+            g_failures++;                                           \
+            printf("  FAIL: %s answered %d  (%s:%d)\n", #call,     \
+                   (int)taken_, __FILE__, __LINE__);                \
+        }                                                           \
+    } while (0)
+
 /* Discovery, TCP and message ports the system had free. */
 static void free_ports(void)
 {

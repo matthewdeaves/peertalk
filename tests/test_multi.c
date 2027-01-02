@@ -1,7 +1,7 @@
 /*
  * test_multi.c -- PeerTalk multi-peer test (N-way discovery + broadcast)
  *
- * Proves: Multi-peer discovery, N-way connections, PT_Broadcast to all
+ * Proves: Multi-peer discovery, N-way connections, a message to all
  *
  * All peers auto-connect on discovery. Once connections stabilize,
  * each peer broadcasts "HELLO from <name>" and collects broadcasts
@@ -216,8 +216,7 @@ int main(int argc, char **argv)
         }
 
         TEST_LOG("Broadcasting: \"%s\"", hello_buf);
-        if (PT_Broadcast(g_ctx, MSG_CHAT, hello_buf, hello_len, NULL) ==
-            PT_OK) {
+        if (test_send_all(g_ctx, MSG_CHAT, hello_buf, hello_len) == PT_OK) {
             g_broadcast_sent = 1;
             TEST_LOG("Broadcast sent OK");
         } else {

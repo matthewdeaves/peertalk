@@ -21,12 +21,15 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>     /* socket() declared before it is renamed */
 
+#include "peertalk_server.h"
+
 /* The backend's table of operations is not used: this file has its own.  Its
    sockets are kept to the server's interface by the socket() below. */
 // cppcheck-suppress unusedFunction ; PeerTalk calls it, as socket()
 static int server_socket(int domain, int type, int protocol);
 #define posix_get_ops stock_get_ops
 #define socket        server_socket
+#define CLOSING_MAX   (PT_MAX_PEERS * PT_SERVER_CONTEXTS)
 // NOLINTNEXTLINE(bugprone-suspicious-include): the backend's own functions
 #include "pt_posix.c"
 #undef socket
@@ -209,7 +212,6 @@ PT_Status PT_ServerOpen(const char *interface_name)
     unsigned long ip, mask;
     char text[16];
     PT_Status status;
-    int i;
 
     if (g.ifname[0]) return PT_ERR_ALREADY_RUNNING;
     if (!interface_name || strlen(interface_name) >= sizeof(g.ifname) ||
@@ -219,10 +221,9 @@ PT_Status PT_ServerOpen(const char *interface_name)
         return PT_ERR_INVALID_ARG;
     }
     memcpy(g.ifname, interface_name, strlen(interface_name) + 1);
-    /* the backend has no socket of its own to watch, and no background
-       close: its events are used for the peers only */
+    /* the backend has no socket of its own to watch: its events are used for
+       the peers and the closes only */
     g_posix.discovery_fd = g_posix.tcp_listen_fd = g_posix.udp_msg_fd = -1;
-    for (i = 0; i < PT_MAX_PEERS; i++) g_posix.closing[i].fd = -1;
     if (!iface_address(&ip, &mask)) {
         CLOG_ERR("Interface %s has no IPv4 address; give it one, or name one "
                  "of those with an address:%s", g.ifname, with_address());
@@ -288,6 +289,7 @@ static void server_shutdown(PT_Context_Internal *ctx)
     Served *served = served_of(ctx);
     int i;
 
+    drop_closing(ctx);
     for (i = 0; i < ctx->max_peers; i++) {
         if (ctx->peers[i].in_use) {
             close_fd(&ctx->peers[i].platform_peer.tcp_fd);
@@ -340,20 +342,13 @@ static PT_Status server_tcp_listen(PT_Context_Internal *ctx)
     return PT_OK;
 }
 
-/* A server disconnects only one it will not serve: what is queued
-   for him is dropped, so nothing is owed the backend's background close,
-   whose one list could not serve several contexts.  The number leaves the
-   round's sets: a dial made from a callback may be given it again. */
 static void server_tcp_disconnect(PT_Context_Internal *ctx,
                                   PT_Peer_Internal *peer)
 {
     Served *served = served_of(ctx);
 
     if (served) served->muted[peer - ctx->peers] = 0;  /* a mute ends here */
-    if (peer->platform_peer.tcp_fd < 0) return;
-    FD_CLR(peer->platform_peer.tcp_fd, &g_posix.ev_readfds);
-    FD_CLR(peer->platform_peer.tcp_fd, &g_posix.ev_writefds);
-    close_fd(&peer->platform_peer.tcp_fd);
+    posix_tcp_disconnect(ctx, peer);
 }
 
 /* The backend's next_event, with the links that are not to be read taken out
@@ -365,6 +360,7 @@ static int server_next_event(PT_Context_Internal *ctx, PT_Event *out)
     if (g_posix.ev_round != ctx) {
         int i;
 
+        service_closing(ctx);
         posix_select_round(ctx);
         g_posix.ev_round = ctx;
         for (i = 0; served && i < ctx->max_peers; i++) {
@@ -381,7 +377,8 @@ static int server_next_event(PT_Context_Internal *ctx, PT_Event *out)
 static PT_PlatformOps server_ops = {
     server_init, server_shutdown, server_udp_broadcast, server_udp_send,
     server_udp_listen, server_tcp_listen, posix_tcp_connect, posix_tcp_send,
-    server_tcp_disconnect, posix_tcp_read, NULL, server_next_event
+    server_tcp_disconnect, posix_tcp_read, NULL, server_next_event,
+    &g_closing
 };
 
 /* The core is built as for POSIX and asks for its backend by this name. */
@@ -410,6 +407,32 @@ void PT_ServerMute(PT_Context *ctx, const PT_Peer *peer, int muted)
     }
 }
 
+/* No later than ms from now; a negative timeout is for ever. */
+static void wake_within(int *timeout_ms, int ms)
+{
+    if (*timeout_ms < 0 || *timeout_ms > ms) *timeout_ms = ms;
+}
+
+/* The connections still closing: the bytes still queued go out there. */
+static int watch_closing(struct pollfd *out, int max, int *timeout_ms)
+{
+    int n = 0;
+    int i;
+
+    for (i = 0; i < CLOSING_MAX; i++) {
+        const PosixClosing *c = &g_posix.closing[i];
+
+        if (c->link.state != PT_LINK_PARTING) continue;
+        /* its end, or its time limit, is found by PT_Poll */
+        wake_within(timeout_ms, c->shut ? 100 : 5);
+        if (n >= max) continue;
+        out[n].fd = c->fd;
+        out[n].events = POLLIN;
+        n++;
+    }
+    return n;
+}
+
 /* One of a context's links, if it should wake the loop. */
 static int watch_peer(const Served *served, int slot, struct pollfd *out,
                       int *timeout_ms)
@@ -417,7 +440,7 @@ static int watch_peer(const Served *served, int slot, struct pollfd *out,
     const PT_Peer_Internal *p = &served->ctx->peers[slot];
 
     if (!p->in_use || p->platform_peer.tcp_fd < 0) return 0;
-    if (p->txq_len > 0 && *timeout_ms > 5) *timeout_ms = 5;
+    if (p->txq_len > 0) wake_within(timeout_ms, 5);
     if (served->muted[slot] && p->dial <= PT_DIAL_IDLE) return 0;
     out->fd = p->platform_peer.tcp_fd;
     out->events = p->dial > PT_DIAL_IDLE ? POLLOUT : POLLIN;
@@ -442,7 +465,7 @@ int PT_ServerWatch(struct pollfd *out, int max, int *timeout_ms)
             n += watch_peer(served, j, &out[n], timeout_ms);
         }
     }
-    return n;
+    return n + watch_closing(&out[n], max - n, timeout_ms);
 }
 
 /* The context that has a machine at this address, or NULL. */

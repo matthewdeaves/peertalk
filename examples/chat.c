@@ -73,8 +73,21 @@ static void on_error(PT_Peer *peer, PT_Status error, const char *description,
 
 static void say(PT_Context *ctx, const char *text, size_t len)
 {
-    if (len > 0 && PT_Broadcast(ctx, MSG_CHAT, text, len, NULL) != PT_OK)
-        fprintf(stderr, "* not sent to everyone\n");
+    int i;
+
+    if (len == 0)
+        return;
+    for (i = 0; i < PT_GetPeerCount(ctx); i++) {
+        PT_Peer  *peer = PT_GetPeer(ctx, i);
+        PT_Status st;
+
+        if (PT_GetPeerState(peer) != PT_PEER_CONNECTED)
+            continue;
+        st = PT_Send(ctx, peer, MSG_CHAT, text, len);
+        if (st != PT_OK)
+            fprintf(stderr, "* not sent to %s: %s\n", who(peer),
+                    PT_ErrorString(st));
+    }
 }
 
 /* Sends what has been typed, a line at a time. Returns 0 at end of input. */
@@ -151,9 +164,7 @@ int main(int argc, char **argv)
 
     /* Let the last lines and the goodbye leave, and dial nobody while they
        do. */
-    PT_EnableAutoMesh(ctx, 0);
-    PT_DisconnectAll(ctx);
-    while (PT_IsClosing(ctx))
+    while (PT_Leave(ctx))
         step(ctx, 0);
 
     PT_Shutdown(ctx);

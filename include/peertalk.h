@@ -199,9 +199,13 @@ void      PT_Shutdown(PT_Context *ctx);
    the network does.
 
    PT_ERR_PORT_TAKEN means another program has one of the ports (the log
-   says which), PT_ERR_INIT that one could not be opened for another cause. Announcing has begun all the
-   same, and PT_Poll asks for the port again every 5 s: tell the user, and
-   take it back when PT_IsListening says so, or PT_Shutdown to give up. */
+   says which), PT_ERR_INIT that one could not be opened for another
+   cause. Announcing has begun all the same, and PT_Poll asks for the port
+   again every 5 s. So tell the user; once PT_IsListening returns 1, remove
+   your message. To give up instead, call PT_Shutdown.
+
+   This call finds peers. It does not connect to them: call PT_Connect, or
+   PT_EnableAutoMesh. */
 PT_MUST_CHECK PT_Status PT_StartDiscovery(PT_Context *ctx);
 
 /* 1 once PT_StartDiscovery has all its ports, else 0. */
@@ -234,9 +238,7 @@ PT_MUST_CHECK PT_Status PT_SetAppID(PT_Context *ctx, const char *app_id);
 
 /* PT_Disconnect and PT_DisconnectAll do not block. What is queued, then a
    goodbye, is sent in the background by later PT_Poll calls, for up to 8 s.
-   PT_Shutdown is abortive, so after a disconnect keep calling PT_Poll until
-   PT_IsClosing says 0 before shutting down (at once on a healthy LAN, 8 s at
-   the most).
+   PT_Shutdown is abortive, so before it leave with PT_Leave.
    PT_OnDisconnected fires with PT_QUIT before PT_Disconnect returns. On a
    peer that is not connected PT_Disconnect does nothing, save that a dial
    which has connected and not yet heard the far end is dropped, with no
@@ -247,8 +249,7 @@ PT_MUST_CHECK PT_Status PT_SetAppID(PT_Context *ctx, const char *app_id);
    PT_EnableAutoMesh(ctx, 1), or the peer is lost and found again. (The
    machine with the higher address then dials after 10 s if the other has
    not.) It is not a block: a link the other machine makes is still
-   accepted, and a peer found later is dialled as usual. So when leaving,
-   call PT_EnableAutoMesh(ctx, 0) before PT_DisconnectAll.
+   accepted, and a peer found later is dialled as usual.
 
    PT_Connect only starts the dial: PT_OnConnected reports success,
    PT_OnError failure. It succeeds when the far end has been heard on the
@@ -273,6 +274,16 @@ PT_MUST_CHECK PT_Status PT_SetAppID(PT_Context *ctx, const char *app_id);
 PT_MUST_CHECK PT_Status PT_Connect(PT_Context *ctx, PT_Peer *peer);
 void      PT_Disconnect(PT_Context *ctx, PT_Peer *peer);
 void      PT_DisconnectAll(PT_Context *ctx);
+
+/* To leave: stops auto-mesh, disconnects all and returns 1 while a link is
+   still closing.  So a program ends with
+
+       while (PT_Leave(ctx)) PT_Poll(ctx);
+       PT_Shutdown(ctx);
+
+   At once on a healthy LAN; a machine that is frozen or gone holds the loop
+   8 s at the most.  What PT_Send took is sent first, then the goodbye. */
+int       PT_Leave(PT_Context *ctx);
 
 /* 1 while a link you closed is still sending what was queued on it, or its
    goodbye, or waiting for the far end to close too; else 0. */
@@ -318,8 +329,8 @@ void      PT_EnableAutoMesh(PT_Context *ctx, int enable);
 /* ------------------------------------------------------------------ */
 
 /* The largest reliable message, the same between any two peers: a 4 MB
-   Mac has to be able to receive it. PT_Send and PT_Broadcast refuse a
-   longer one with PT_ERR_TOO_LONG and queue nothing. */
+   Mac has to be able to receive it. PT_Send refuses a longer one with
+   PT_ERR_TOO_LONG and queues nothing. */
 #define PT_MAX_MESSAGE_SIZE 4096
 /* The largest fast message, refused the same way. */
 #define PT_MAX_FAST_SIZE    1400
@@ -348,8 +359,8 @@ void      PT_RegisterMessage(PT_Context *ctx, unsigned char type,
 
    PT_ERR_QUEUE_FULL: nothing was taken and the link is as it was. The peer
    takes data more slowly than it is sent, or on MacTCP the three fast
-   datagrams that can be on their way at once are (so a fast PT_Broadcast
-   to more than three peers may miss some). Try later, after PT_Poll: a
+   datagrams that can be on their way at once are (so one fast message to
+   each of more than three peers may miss some). Try later, after PT_Poll: a
    peer that has stopped altogether is dropped by the time-out.
 
    Reliable messages wait in a queue for each link. One of
@@ -360,22 +371,17 @@ void      PT_RegisterMessage(PT_Context *ctx, unsigned char type,
 PT_MUST_CHECK PT_Status PT_Send(PT_Context *ctx, PT_Peer *peer,
                   unsigned char type, const void *data, size_t len);
 
-/* The peers a PT_Broadcast could not give its message: peer[0] to
-   peer[count - 1]. */
-typedef struct {
-    int count;
-    PT_Peer *peer[PT_MAX_PEERS];
-} PT_Missed;
+/* To everybody, send to each connected peer and use each answer; one full
+   queue then holds up nobody:
 
-/* PT_Send to every connected peer (not to peers only discovered). PT_OK if
-   all took it, or if none is connected; else what PT_Send said for one that
-   did not, and the others have it: one full queue holds up nobody. missed
-   lists those who did not, to PT_Send it to later; NULL if you will not.
-   Do not broadcast it again, or some get it twice. A message that is too
-   long, or a reserved type, goes to nobody and lists nobody. Not the same
-   as PT_DebugSend below. */
-PT_MUST_CHECK PT_Status PT_Broadcast(PT_Context *ctx, unsigned char type,
-                       const void *data, size_t len, PT_Missed *missed);
+       for (i = 0; i < PT_GetPeerCount(ctx); i++) {
+           PT_Peer *peer = PT_GetPeer(ctx, i);
+
+           if (PT_GetPeerState(peer) != PT_PEER_CONNECTED) continue;
+           if (PT_Send(ctx, peer, type, data, len) != PT_OK) {
+               ... keep it for this peer, as said above, or let a fast one go
+           }
+       } */
 
 /* ------------------------------------------------------------------ */
 /* Event loop                                                          */

@@ -121,9 +121,7 @@ static PT_Status start(const char *name)
 /* What is still queued goes out first, then the goodbye. */
 static void part(void)
 {
-    PT_EnableAutoMesh(ctx, 0);
-    PT_DisconnectAll(ctx);
-    while (PT_IsClosing(ctx)) {
+    while (PT_Leave(ctx)) {
         PT_Poll(ctx);
         breathe();
     }

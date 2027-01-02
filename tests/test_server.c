@@ -206,7 +206,7 @@ static void serve(Program *p, const char *app)
 {
     memset(p, 0, sizeof(*p));
     CHECK(PT_Init(&p->pt, "server") == PT_OK, "a context");
-    PT_SetAppID(p->pt, app);
+    TAKEN(PT_SetAppID(p->pt, app));
     PT_OnOtherApp(p->pt, on_other, p);
     PT_OnConnected(p->pt, on_connected, p);
     CHECK(PT_StartDiscovery(p->pt) == PT_OK, "looking");
@@ -889,6 +889,58 @@ static void test_sends(void)
     stop();
 }
 
+/* What PT_Send called PT_OK arrives after PT_Disconnect, then the goodbye,
+   though the machine was not reading when the link was closed. */
+static void test_disconnect_delivers(void)
+{
+    static const unsigned char bye[4] = {0, 0, PT_MSG_TYPE_GOODBYE, 0};
+    static char block[1024];
+    unsigned char buf[4096], tail[4] = {0};
+    long sent = 0, got = 0, turns;
+    ssize_t n = -1;
+    int link;
+    PT_Peer *peer;
+
+    start();
+    announce("127.0.0.2", "alpha");
+    link = dial("127.0.0.2");
+    say(link, "x");
+    peer = PT_GetPeer(g_alpha.pt, 0);
+    while (sent < 100000L &&
+           PT_Send(g_alpha.pt, peer, RELIABLE_T, block, sizeof(block)) ==
+           PT_OK) {
+        sent++;
+    }
+    CHECK(sent > 0 && sent < 100000L, "sent until no more is taken");
+    PT_Disconnect(g_alpha.pt, peer);
+    CHECK(PT_IsClosing(g_alpha.pt) && !PT_IsClosing(g_beta.pt),
+          "that context's link is closing");
+    for (turns = 0; turns < 200000L && n != 0; turns++) {
+        PT_ServerReceive();
+        PT_Poll(g_alpha.pt);
+        n = recv(link, buf, sizeof(buf), MSG_DONTWAIT);
+        if (n > 0) {
+            got += (long)n;
+            if (n >= 4) {
+                memcpy(tail, buf + n - 4, 4);
+            } else {
+                memmove(tail, tail + n, (size_t)(4 - n));
+                memcpy(tail + 4 - n, buf, (size_t)n);
+            }
+        } else if (n < 0) {
+            if (errno != EAGAIN && errno != EWOULDBLOCK) break;
+            pause_ms(1);
+        }
+    }
+    CHECK(n == 0, "closed in order");
+    CHECK(got == sent * (long)(sizeof(block) + 4) + 4 &&
+          memcmp(tail, bye, 4) == 0, "every message, then the goodbye");
+    close(link);
+    pump();
+    CHECK(!PT_IsClosing(g_alpha.pt), "done");
+    stop();
+}
+
 /* ---- what is read at once ---- */
 
 static int left_on(int fd)
@@ -1136,6 +1188,7 @@ static void reused_number(int dialling)
     CHECK(in->platform_ops->next_event(in, &ev) && ev.peer == a,
           "the other link's event first");
     fd = two[0];
+    b->tx_failed = !dialling;   /* dropped at once, not closed in the background */
     in->platform_ops->tcp_disconnect(in, b);
     b->platform_peer.tcp_fd = socket(AF_INET, SOCK_STREAM, 0);
     CHECK(b->platform_peer.tcp_fd == fd, "number given again");
@@ -1208,8 +1261,8 @@ static void test_connected_once(void)
     CHECK(g_alpha.connected == 1, "connected");
     in = (PT_Context_Internal *)g_alpha.pt;
     for (i = 0; i < 2000 && in->peers[0].txq_len == 0; i++) {
-        (void)PT_Send(g_alpha.pt, PT_GetPeer(g_alpha.pt, 0), RELIABLE_T, bulk,
-                      sizeof(bulk));
+        TAKEN(PT_Send(g_alpha.pt, PT_GetPeer(g_alpha.pt, 0), RELIABLE_T, bulk,
+                         sizeof(bulk)));
     }
     CHECK(in->peers[0].txq_len > 0, "some waits");
     while (recv(link, bulk, sizeof(bulk), MSG_DONTWAIT) > 0) { }
@@ -1354,7 +1407,7 @@ int main(void)
         test_descriptor_zero, test_callers_apart, test_connected_once,
         test_silent_machine, test_shutdown_in_receive, test_round_cut_short,
         test_shutdown_while_received, test_round_ends_with_its_context,
-        test_reused_number
+        test_reused_number, test_disconnect_delivers
     };
     size_t i;
 

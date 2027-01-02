@@ -207,8 +207,8 @@ int main(int argc, char **argv)
         if (now - last_hb >= 3) {
             char buf[48];
             sprintf(buf, "HB %s %d", g_name, seq++);
-            test_said("PT_Broadcast",
-                      PT_Broadcast(g_ctx, HB_MSG, buf, strlen(buf), NULL));
+            test_said("heartbeat to all",
+                      test_send_all(g_ctx, HB_MSG, buf, strlen(buf)));
             last_hb = now;
         }
 

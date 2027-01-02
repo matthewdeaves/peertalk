@@ -93,11 +93,8 @@ static int error_paths(PT_Context *ctx)
           PT_Send(ctx, NULL, MSG_CHAT, "test", 4) == PT_ERR_INVALID_ARG);
     check("PT_Connect(NULL peer)",
           PT_Connect(ctx, NULL) == PT_ERR_INVALID_ARG);
-    check("PT_Broadcast(no peers)",
-          PT_Broadcast(ctx, MSG_CHAT, "test", 4, NULL) == PT_OK);
-    check("PT_Broadcast(NULL ctx)",
-          PT_Broadcast(NULL, MSG_CHAT, "test", 4, NULL) ==
-          PT_ERR_INVALID_ARG);
+    check("PT_Send(NULL ctx)",
+          PT_Send(NULL, NULL, MSG_CHAT, "test", 4) == PT_ERR_INVALID_ARG);
     check("PT_GetLocalAddress", here && here[0] != '\0');
     check("PT_GetLocalAddress(NULL)", nowhere && nowhere[0] == '\0');
     CLOG_INFO("Error paths: %d/%d passed", g_passed, g_tried);

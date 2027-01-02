@@ -44,6 +44,12 @@ static void broken(const char *what)
     abort();
 }
 
+/* Any status is an answer to a made-up call, if it is one of PeerTalk's. */
+static void answered(PT_Status status)
+{
+    if (!PT_ErrorString(status)[0]) broken("a status with no name");
+}
+
 static unsigned long stranger(int who)
 {
     return sim_ip(20 + who);
@@ -79,8 +85,8 @@ static void application(PT_Context_Internal *ctx, const unsigned char *d,
     peer = (PT_Peer *)&ctx->peers[(len > 1 ? d[1] : 0) % ctx->max_peers];
     if (!((PT_Peer_Internal *)peer)->in_use) peer = NULL;
     if (what == 0) PT_DisconnectAll(pub);
-    if (what == 1) PT_Broadcast(pub, 1, d, len, NULL);
-    if (what == 2 && peer) PT_Connect(pub, peer);
+    if (what == 1 && peer) answered(PT_Send(pub, peer, 1, d, len));
+    if (what == 2 && peer) answered(PT_Connect(pub, peer));
     if (what == 3 && peer) PT_Disconnect(pub, peer);
     if (what == 4) PT_EnableAutoMesh(pub, len > 1 && (d[1] & 1));
 }
@@ -144,7 +150,7 @@ int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size)
     PT_OnPeerLost(pub, on_peer, NULL);
     PT_OnConnected(pub, on_peer, NULL);
     PT_EnableAutoMesh(pub, 1);
-    PT_StartDiscovery(pub);
+    if (PT_StartDiscovery(pub) != PT_OK) broken("discovery did not start");
     for (i = 0; i < STRANGERS; i++) g_calls[i] = -1;
 
     while (size - at >= STEP_HEAD) {

@@ -279,9 +279,18 @@ static void send_reliable(void)
     PT_Send(g_ctx, PT_GetPeer(g_ctx, 0), 2, g_message, PAYLOAD);
 }
 
+/* one message to each of the eight, as a program sends to everybody */
+static void send_all(size_t len)
+{
+    int i;
+
+    for (i = 0; i < PT_GetPeerCount(g_ctx); i++)
+        (void)PT_Send(g_ctx, PT_GetPeer(g_ctx, i), 1, g_message, len);
+}
+
 static void broadcast_fast(void)
 {
-    PT_Broadcast(g_ctx, 1, g_message, PAYLOAD, NULL);
+    send_all(PAYLOAD);
 }
 
 static void receive_fast(void)
@@ -292,7 +301,7 @@ static void receive_fast(void)
 
 static void game_send(void)
 {
-    PT_Broadcast(g_ctx, 1, g_message, GAME, NULL);
+    send_all(GAME);
 }
 
 /* what was last sent comes in: MacTCP's buffers start even */
@@ -428,7 +437,7 @@ void Sim_Main(int which, int steps)
     row("`PT_Poll` with one keep-alive in", cost(a_frame_arrives, poll_once), 4190);
     row("`PT_Send`, fast, 32 bytes", cost(NULL, send_fast), 2540);
     row("`PT_Send`, reliable, 32 bytes", cost(NULL, send_reliable), 4925);
-    row("`PT_Broadcast`, fast, 32 bytes to eight",
+    row("`PT_Send`, fast, 32 bytes to each of eight",
         cost(NULL, broadcast_fast), 12125);
     send_fast();
     arrive();
