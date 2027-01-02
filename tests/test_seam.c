@@ -8215,6 +8215,44 @@ static void test_silent_links_back_off(void)
     reset_all_peers();
 }
 
+/* A frozen program's system still accepts: dials that connect and are never
+   answered must not put off the loss. */
+static void test_unanswered_redials_do_not_hold_a_peer(void)
+{
+    PT_PlatformOps *saved = install_mock_ops();
+    PT_Peer_Internal *p;
+    unsigned long t = 1000;
+    int told;
+
+    printf("[unanswered_redials_do_not_hold_a_peer]\n");
+    reset_all_peers();
+    reset_recorders();
+    g_ctx->local_ip = 0x0A000001UL;
+    g_ctx->discovery_listening = 1;
+    g_ctx->current_time = t;
+    p = dialled();
+    p->ip_addr = 0x0A0000C8UL;
+    g_ctx->peer_count = 1;
+    he_speaks(p);
+    pt_handle_peer_disconnect(g_ctx, p, PT_TIMEOUT);    /* he froze */
+    pt_complete_connect(g_ctx, p, 1);
+    g_ctx->current_time = t + 8;
+    pt_handle_peer_disconnect(g_ctx, p, PT_TIMEOUT);
+    pt_complete_connect(g_ctx, p, 1);                   /* and again */
+    g_ctx->current_time = t + PT_DISCOVERY_TIMEOUT - 1;
+    pt_discovery_check_timeouts(g_ctx);
+    CHECK(g_lost == 0, "kept for 15 s after the link");
+    told = g_errors;
+    g_ctx->current_time = t + PT_DISCOVERY_TIMEOUT;
+    pt_discovery_check_timeouts(g_ctx);
+    CHECK(g_lost == 1 && p->in_use == 0, "then lost, a dial open or not");
+    CHECK(g_disconnected == 1 && g_errors == told,
+          "the unanswered dial ends without a word");
+    g_ctx->discovery_listening = 0;
+    g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
 /* A link goes, the peer announces again, the redial is refused: it stays
    DISCOVERED, not DISCONNECTED and back every 2 s. */
 static void test_state_holds_after_refused_redial(void)
@@ -8444,6 +8482,7 @@ static void (*const g_tests[])(void) = {
     test_disconnect_before_heard,
     test_dialler_waits_to_be_heard,
     test_silent_links_back_off,
+    test_unanswered_redials_do_not_hold_a_peer,
     test_full_is_said,
     test_nameless_caller_forgotten,
     test_queue_wraps_full,

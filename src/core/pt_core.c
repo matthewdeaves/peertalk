@@ -486,8 +486,9 @@ void pt_handle_peer_disconnect(PT_Context_Internal *ctx,
     peer->state = PT_PEER_DISCONNECTED;
     pt_peer_reset_rx(peer);
     /* discovery may have been stopped for a while: give the peer the full
-       time to be redialled before it counts as lost */
-    peer->last_seen = ctx->current_time;
+       time to be redialled before it counts as lost.  Not after a link that
+       never spoke: a frozen program's system accepts those for ever */
+    if (peer->linked || !peer->last_seen) peer->last_seen = ctx->current_time;
 
     CLOG_INFO("Peer %s disconnected (reason: %d)",
               pt_who(peer), (int)reason);
@@ -508,7 +509,9 @@ static void pt_release_transport(PT_Context_Internal *ctx,
                                  PT_Peer_Internal *peer)
 {
     if (peer->state == PT_PEER_CONNECTED) {
-        pt_handle_peer_disconnect(ctx, peer, PT_DISCONNECT_ERROR);
+        /* one never heard was still a dial: dropped without a word */
+        pt_handle_peer_disconnect(ctx, peer, peer->linked
+                                  ? PT_DISCONNECT_ERROR : PT_QUIT);
     } else if (peer->dial > PT_DIAL_IDLE) {
         pt_abort_dial(ctx, peer);
     }

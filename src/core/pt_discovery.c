@@ -390,7 +390,8 @@ void pt_discovery_check_timeouts(PT_Context_Internal *ctx)
 
     for (i = 0; i < ctx->peer_top; i++) {
         if (!ctx->peers[i].in_use) continue;
-        if (ctx->peers[i].state == PT_PEER_CONNECTED) continue;
+        /* a connection not heard from is no link: it does not hold him */
+        if (PT_LINK_UP(&ctx->peers[i])) continue;
 
         ctx->peers[i].last_seen =
             pt_clamp_stamp(ctx->peers[i].last_seen, ctx->current_time);
