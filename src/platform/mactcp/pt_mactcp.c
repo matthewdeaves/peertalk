@@ -83,7 +83,6 @@ typedef struct {
     volatile unsigned char ev_data;
     volatile unsigned char ev_closing;
     volatile unsigned char ev_terminated;
-    const PT_Wake *wake;        /* the ASR ends the program's sleep */
     unsigned char ending;       /* END_ bits seen before this round's UDP */
     PT_Link     link;
     unsigned char send_busy[SEND_PBS];
@@ -92,6 +91,13 @@ typedef struct {
     unsigned char peer_closed;  /* the peer's FIN has arrived */
     const unsigned char *send_buf;  /* what its sends in flight read */
 } TCPStreamSlot;
+
+/* What a stream's ASR is given: it can reach no globals on a 68k.  Beside the
+   slot and not in it, where a pointer more costs an SE 28 us a poll. */
+typedef struct {
+    TCPStreamSlot *ts;
+    const PT_Wake *wake;        /* to end the program's sleep */
+} AsrArg;
 
 typedef struct {
     StreamPtr   stream;
@@ -174,6 +180,7 @@ typedef struct {
        then one per-stream lifecycle event handed back per call. */
     int           ev_cursor;   /* next TCP stream index to examine */
     int             open;       /* between PT_Init and PT_Shutdown */
+    AsrArg          asr[MAX_TCP_STREAMS];
 } MacTCPState;
 
 static MacTCPState g_mactcp;
@@ -186,7 +193,8 @@ static pascal void tcp_asr(StreamPtr stream, unsigned short event,
                            Ptr userDataPtr, unsigned short terminReason,
                            ICMPReport *icmpMsg)
 {
-    TCPStreamSlot *ts = (TCPStreamSlot *)userDataPtr;
+    const AsrArg *arg = (const AsrArg *)userDataPtr;
+    TCPStreamSlot *ts = arg->ts;
     (void)stream; (void)terminReason; (void)icmpMsg;
 
     switch (event) {
@@ -202,7 +210,7 @@ static pascal void tcp_asr(StreamPtr stream, unsigned short event,
     default:
         return;
     }
-    pt_mac_wake(ts->wake);
+    pt_mac_wake(arg->wake);
 }
 
 /* ------------------------------------------------------------------ */
@@ -506,7 +514,7 @@ static int open_tcp_pool(const PT_Context_Internal *ctx, int *wanted)
         if (!ts->buffer) break;
         ts->stream = create_tcp_stream(g_mactcp.driver_ref, ts->buffer,
                                        g_mactcp.stream_buf, g_mactcp.tcp_upp,
-                                       (Ptr)ts);
+                                       (Ptr)&g_mactcp.asr[i]);
         if (!ts->stream) {
             DisposePtr(ts->buffer);
             ts->buffer = NULL;
@@ -762,7 +770,8 @@ static PT_Status mactcp_init(PT_Context_Internal *ctx)
     /* Create UPPs */
     pt_mac_wake_init(&g_mactcp.wake);
     for (i = 0; i < MAX_TCP_STREAMS; i++) {
-        g_mactcp.tcp_streams[i].wake = &g_mactcp.wake;
+        g_mactcp.asr[i].ts = &g_mactcp.tcp_streams[i];
+        g_mactcp.asr[i].wake = &g_mactcp.wake;
     }
     g_mactcp.tcp_upp = NewTCPNotifyUPP(tcp_asr);
     if (!g_mactcp.tcp_upp || !alloc_udp_memory()) {
@@ -832,7 +841,8 @@ static void mactcp_cleanup_streams(PT_Context_Internal *ctx)
             /* Buffer returned -- reuse for fresh stream */
             ts->stream = create_tcp_stream(g_mactcp.driver_ref,
                                            ts->buffer, g_mactcp.stream_buf,
-                                           g_mactcp.tcp_upp, (Ptr)ts);
+                                           g_mactcp.tcp_upp,
+                                           (Ptr)&g_mactcp.asr[i]);
             if (!ts->stream) g_mactcp.pool_short = 1;
             /* a listener's; its sends and events are clear already */
             pt_link_to(&ts->link, PT_LINK_FREE);
@@ -862,7 +872,7 @@ static void heal_tcp_pool(PT_Context_Internal *ctx)
         if (ts->stream || !ts->buffer) continue;
         ts->stream = create_tcp_stream(g_mactcp.driver_ref, ts->buffer,
                                        g_mactcp.stream_buf, g_mactcp.tcp_upp,
-                                       (Ptr)ts);
+                                       (Ptr)&g_mactcp.asr[i]);
         if (!ts->stream) {
             if (pt_warn_due(ctx, &ctx->pool_warned)) {
                 CLOG_WARN("Cannot reopen a TCP stream, error %d; will retry",
