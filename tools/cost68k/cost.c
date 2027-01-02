@@ -169,6 +169,7 @@ void pt_sys_free(void *p) { (void)p; }
 static PT_Context *g_ctx;
 static PT_Context_Internal *g_in;
 static unsigned char g_message[GAME];
+static volatile PT_Status g_status;  /* PT_Send has to be looked at */
 static long g_heard;
 
 static void on_message(PT_Peer *peer, unsigned char type, const void *data,
@@ -314,7 +315,7 @@ static void batch(int n, int size)
 {
     int i;
 
-    PT_Send(g_ctx, PT_GetPeer(g_ctx, 0), 2, g_message, size);
+    g_status = PT_Send(g_ctx, PT_GetPeer(g_ctx, 0), 2, g_message, size);
     for (i = 1; i < n; i++) {
         memcpy(g_frame + (size_t)i * g_frame_len, g_frame, g_frame_len);
     }
