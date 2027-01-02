@@ -269,7 +269,7 @@ if(PT_PLATFORM STREQUAL "POSIX")
         target_link_libraries(${TEST_APP} PRIVATE peertalk clog)
     endforeach()
 
-    # An object made against 1.x headers must not link with this library.
+    # An object made against older headers must not link with this library.
     add_executable(mixed_versions EXCLUDE_FROM_ALL tests/mixed_versions.c)
     target_link_libraries(mixed_versions PRIVATE peertalk clog)
     add_test(NAME mixed_versions_do_not_link
@@ -345,7 +345,7 @@ if(PT_PLATFORM STREQUAL "POSIX")
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             add_test(NAME test_server COMMAND test_server)
         endif()
-        # A 1.x callback must not compile: passes only on that error.
+        # A callback of the wrong shape must not compile: passes on that error.
         add_library(old_callback OBJECT EXCLUDE_FROM_ALL
                     tests/must_not_compile/old_callback.c)
         target_include_directories(old_callback PRIVATE include)
