@@ -188,6 +188,10 @@ int main(int argc, char **argv)
     if (!test_start(&g_ctx, g_name, "test_mesh")) return 1;
     TEST_LOG("window %lus", secs);
 
+    /* Only other test_mesh programs: anything else on the network would be a
+       link without a heartbeat, and the run would fail for a stranger. */
+    test_said("PT_SetAppID", PT_SetAppID(g_ctx, "test_mesh"));
+
     PT_RegisterMessage(g_ctx, HB_MSG, PT_RELIABLE);
     PT_OnPeerDiscovered(g_ctx, on_discovered, NULL);
     PT_OnConnected(g_ctx, on_connected, NULL);
