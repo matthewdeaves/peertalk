@@ -322,7 +322,7 @@ static void t_backlog_then_close(void)
 static void t_oversize_datagram(void)
 {
     static const unsigned char d[] = {'P','T','L','K',3,0,1,'h','i',0};
-    static unsigned char big[3009];
+    static unsigned char big[3000 + sizeof(d)];
     memset(big, 'x', sizeof(big));
     memcpy(big, d, sizeof(d));
     memcpy(big + 1500, d, sizeof(d));   /* in a middle piece */
@@ -2896,16 +2896,21 @@ static void t_read_into_part_full(void)
 }
 
 #ifdef PT_PLATFORM_OT
-/* The broadcast address of our own subnet is no machine's.  The host may be
-   little-endian, so the mask is the one of a /24 as it lies in memory. */
+/* The broadcast address of our own subnet is no machine's.  The mask is the
+   one of a /24 as it lies in memory, whichever way the host orders bytes. */
 static void t_own_broadcast_is_nobody(void)
 {
-    fake_netmask = 0x00FFFFFFUL;
+    const unsigned long one = 1;
+    const int little = *(const unsigned char *)&one;
+    unsigned long broadcast;
+
+    fake_netmask = little ? 0x00FFFFFFUL : 0xFFFFFF00UL;
+    broadcast = fake_local_ip | (~fake_netmask & 0xFFFFFFFFUL);
     start();
-    disc_pkt(fake_local_ip | 0xFF000000UL);
+    disc_pkt(broadcast);
     poll_n(2);
     CHECK(PT_GetPeerCount(ctx) == 0, "not taken for a peer");
-    disc_pkt(0xFF000102UL);
+    disc_pkt(broadcast ^ (little ? 0x00010000UL : 0x00000100UL));
     poll_n(2);
     CHECK(PT_GetPeerCount(ctx) == 1, "the next subnet's .255 is one");
     fake_netmask = 0xFFFFFF00UL;
