@@ -888,6 +888,14 @@ static unsigned long now_ms(void)
     return (unsigned long)tv.tv_sec * 1000UL + (unsigned long)tv.tv_usec / 1000;
 }
 
+/* As on_conn_reentrant, on a link that has just failed: such a link is closed
+   at once, not in the background, so its number is free for the new dial. */
+static void on_conn_reentrant_failed(PT_Peer *peer, void *ud)
+{
+    g_reent_a->tx_failed = 1;
+    on_conn_reentrant(peer, ud);
+}
+
 /* POSIX accept path with a real socket: a re-entrant on_connected closes
    the accepted fd (PT_Disconnect) and dials another peer, whose socket()
    reuses that fd number.  The accept code must not close that live dial. */
@@ -924,7 +932,7 @@ static void test_posix_accept_fd_reuse(void)
     CHECK(connect(client, (struct sockaddr *)&sa, sizeof(sa)) == 0,
           "client connects to listener");
 
-    PT_OnConnected((PT_Context *)g_ctx, on_conn_reentrant, NULL);
+    PT_OnConnected((PT_Context *)g_ctx, on_conn_reentrant_failed, NULL);
     /* macOS may show the caller a moment after connect() returns */
     end = now_ms() + WAIT_MS;
     while (b->dial != PT_DIAL_PENDING && now_ms() < end)
