@@ -107,6 +107,16 @@ static Stream  s_tcp[NSTREAM];
 static UStream s_udp[4];
 static Dgram   s_q[NUDP];
 static int     s_abort_calls;
+static int     s_slow_abort, s_nlate, s_reused;
+static TCPiopb *s_late[16];          /* opens an abort has not ended yet */
+void fake_slow_abort(void) { s_slow_abort = 1; }
+int  fake_reused_pending(void) { return s_reused; }
+
+void fake_abort_done(void)
+{
+    s_slow_abort = 0;
+    while (s_nlate) s_late[--s_nlate]->ioResult = connectionTerminated;
+}
 static int     s_nq;
 static void  (*s_window_hook)(void);
 
@@ -357,7 +367,10 @@ static void forget_link(Stream *s)
 
 static void tcp_open(Stream *s, TCPiopb *pb, int code)
 {
+    int i;
+
     require(!s->connected && !s->open_pb, "open on a stream in use");
+    for (i = 0; i < s_nlate; i++) if (s_late[i] == pb) s_reused++;
     if (code == TCPActiveOpen) {
         REQUIRE(pb->csParam.open.remotePort == 7354);
         REQUIRE(pb->csParam.open.localPort == 0);
@@ -480,6 +493,10 @@ static OSErr control(void *p, int async)
         if (s->connected && !s->peer_closed) {
             s->aborts++;
             s->txlen = s->seen;
+        }
+        if (s_slow_abort && s->open_pb && s_nlate < 16) {
+            s_late[s_nlate++] = s->open_pb;
+            s->open_pb = NULL;
         }
         fail_pending(s);
         s->connected = 0;

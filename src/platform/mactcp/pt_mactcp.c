@@ -362,6 +362,11 @@ static void abort_stream(int idx)
     pb.tcpStream = ts->stream;
     pb.csCode = TCPAbort;
     PBControlSync((ParmBlkPtr)&pb);
+    /* It ends a pending open too.  Should one still be pending, MacTCP
+       may yet write into its block: stream_link holds the stream back. */
+    if (ts->open_pb.ioResult == inProgress) {
+        CLOG_WARN("TCPAbort left an open pending, stream %d held back", idx);
+    }
 
     /* TCPAbort terminates outstanding sends, so their blocks are ours. */
     reset_send_state(ts);
@@ -373,7 +378,9 @@ static void closing_step(int idx);
 static PT_Link *stream_link(int i)
 {
     TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
-    return ts->stream ? &ts->link : NULL;
+    if (!ts->stream || (ts->link.state == PT_LINK_FREE &&
+                        ts->open_pb.ioResult == inProgress)) return NULL;
+    return &ts->link;
 }
 
 static const PT_LinkPool g_streams = {
@@ -411,8 +418,8 @@ static void re_listen(void)
     }
     for (i = 0; i < MAX_TCP_STREAMS &&
          g_mactcp.listener_count < MAX_LISTENERS; i++) {
-        const TCPStreamSlot *ts = &g_mactcp.tcp_streams[i];
-        if (ts->stream && ts->link.state == PT_LINK_FREE) {
+        const PT_Link *link = stream_link(i);
+        if (link && link->state == PT_LINK_FREE) {
             issue_passive_open(i, g_mactcp.driver_ref, PT_TCP_PORT);
         }
     }
@@ -1040,16 +1047,18 @@ static int stream_for_dial(void)
 
     if (g_mactcp.listener_count > 1) {
         for (i = 0; i < MAX_TCP_STREAMS; i++) {
-            if (g_mactcp.tcp_streams[i].stream &&
-                g_mactcp.tcp_streams[i].link.state == PT_LINK_FREE) return i;
+            if (stream_link(i) &&
+                stream_link(i)->state == PT_LINK_FREE) return i;
         }
         i = a_listener(1);
         if (i >= 0) abort_stream(i);
+        if (i >= 0 && !stream_link(i)) i = -1;
     }
     if (i < 0) i = pt_link_take(&g_streams);
     if (i < 0) {
         i = a_listener(0);
         if (i >= 0) abort_stream(i);
+        if (i >= 0 && !stream_link(i)) i = -1;
     }
     return i;
 }

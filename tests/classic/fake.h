@@ -135,6 +135,9 @@ void   fake_listener_abort(int noticed);
 int    fake_listener_pending(void);
 void   fake_abort_after_listen(void);        /* ... once OTListen has it */
 int    fake_listener_queued(void);           /* calls not yet taken */
+void   fake_slow_abort(void);    /* TCPAbort leaves the open pending */
+void   fake_abort_done(void);    /* and now it ends */
+int    fake_reused_pending(void);   /* opens on a block still pending */
 int    fake_refusals(void);                  /* callers turned away */
 void   fake_godata_during_flow_err(int c);   /* T_GODATA before OTSnd returns */
 void   fake_set_chunk(int c, size_t most);   /* one OTSnd takes no more */
