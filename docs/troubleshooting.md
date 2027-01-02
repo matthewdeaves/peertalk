@@ -65,6 +65,7 @@ a sentence for the user, and the log has the detail:
 | `PT_ERR_NO_NETWORK` | classic Mac: no network driver, or no address | look at the TCP/IP control panel |
 | `PT_ERR_PORT_TAKEN` | another program has one of the ports | quit the other copy |
 | `PT_ERR_ALREADY_RUNNING` | a second `PT_Init` | `PT_Shutdown` the first |
+| `PT_ERR_INVALID_ARG` | the name is over 31 bytes, or the identity over 15 | shorten it (bytes, so fewer letters with accents) |
 | `PT_ERR_INIT` | anything else | read the log |
 
 On Mac OS X and Linux the log gives the port and the system's reason:

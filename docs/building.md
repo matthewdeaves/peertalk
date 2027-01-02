@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- CMake, make and a C compiler. That is all for Mac OS X and Linux.
+- CMake 3.14 or later, make, git and a C compiler. That is all for Mac OS X and Linux.
 - For classic Mac, Retro68 with **Apple's Universal Interfaces**: see below.
 - [clog](https://github.com/matthewdeaves/clog) is fetched automatically, or
   pass `-DCLOG_DIR=path` for a local checkout.

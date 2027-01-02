@@ -14,9 +14,13 @@ add_subdirectory(${PEERTALK_DIR} peertalk)
 
 if(COMMAND add_application)
     # CONSOLE gives printf a window. The SIZE resource asks for the memory
-    # PeerTalk needs.
-    add_application(hello hello.c ${PEERTALK_DIR}/examples/classic/size.r
-                    CONSOLE)
+    # PeerTalk needs; Mac OS 9 opens a Carbon program only with Carbon's own.
+    if(CMAKE_SYSTEM_NAME MATCHES "RetroCarbon")
+        set(HELLO_SIZE ${PEERTALK_DIR}/examples/classic/size-carbon.r)
+    else()
+        set(HELLO_SIZE ${PEERTALK_DIR}/examples/classic/size.r)
+    endif()
+    add_application(hello hello.c ${HELLO_SIZE} CONSOLE)
 else()
     add_executable(hello hello.c)
 endif()

@@ -26,6 +26,10 @@ jobs:
       - name: Build
         run: cmake -B build && cmake --build build
 
+      # the program a newcomer starts from, with its own build file
+      - name: Build hello
+        run: cmake -S examples/hello -B build-hello && cmake --build build-hello
+
       # test_seam, the include layering and, on Linux, the classic backends
       # against fake transports
       - name: Test
