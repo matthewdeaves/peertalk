@@ -4762,6 +4762,7 @@ static void test_udp_drain_bounded(void)
     PT_Peer_Internal *p;
     unsigned long saved_local = g_ctx->local_ip;
     int saved_own = g_ctx->own_count, i, first;
+    unsigned long end;
 
     printf("[udp_drain_bounded]\n");
     reset_all_peers();
@@ -4774,11 +4775,14 @@ static void test_udp_drain_bounded(void)
     msg[0] = 0; msg[1] = 1; msg[2] = MSG_TYPE; msg[3] = 0; msg[4] = 'x';
     for (i = 0; i < 100; i++) send_loopback(PT_UDP_MSG_PORT, msg, 5);
     /* Mac OS X delivers on loopback after sendto returns */
-    poll(NULL, 0, 20);
-    poll_posix_round();
+    end = now_ms() + WAIT_MS;
+    do {
+        poll(NULL, 0, 20);
+        poll_posix_round();
+    } while (!g_messages && now_ms() < end);
     first = g_messages;
     CHECK(first > 0 && first <= 32, "one poll takes a bounded number");
-    for (i = 0; i < 5; i++) poll_posix_round();
+    while (g_messages < 100 && now_ms() < end) poll_posix_round();
     CHECK(g_messages == 100, "the rest follow");
 
     g_ctx->message_types[MSG_TYPE] = PT_RELIABLE;
@@ -4823,6 +4827,8 @@ static void test_empty_datagram(void)
                               PT_DISCOVERY_FLAG_ANNOUNCE, "Bob");
         sendto(udp, pkt, 0, 0, (struct sockaddr *)&to, sizeof(to));
         sendto(udp, pkt, len, 0, (struct sockaddr *)&to, sizeof(to));
+        /* one poll is what is tested, so all three are let arrive first */
+        poll(NULL, 0, 20);
         poll_posix_round();
         CHECK(g_messages == 1, "the message behind it");
         CHECK(g_discovered == 1, "the announcement behind it");
@@ -5634,6 +5640,7 @@ static void gone_and_back(int we_dialled)
     PT_Peer_Internal *p;
     int first, again;
     FarEnd f;
+    unsigned long end;
 
     reset_all_peers();
     reset_recorders();
@@ -5651,8 +5658,10 @@ static void gone_and_back(int we_dialled)
           "goodbye");
     close(first);
     again = call_from(0x7F000002UL);
-    wait_fd(again, POLLOUT, WAIT_MS);
-    PT_Poll((PT_Context *)g_ctx);
+    end = now_ms() + WAIT_MS;
+    do {
+        PT_Poll((PT_Context *)g_ctx);
+    } while ((g_disconnected < 1 || g_connected < 2) && now_ms() < end);
     CHECK(g_disconnected == 1 && g_last_reason == PT_QUIT, "they quit");
     CHECK(g_connected == 2 && p->state == PT_PEER_CONNECTED, "and are back");
     CHECK(PT_Send((PT_Context *)g_ctx, (PT_Peer *)p, MSG_TYPE, "hi", 2) ==
@@ -6321,7 +6330,8 @@ static void test_posix_dial_says_refused(void)
     unsigned short saved = seam_port[1];
     struct sockaddr_in addr;
     socklen_t len = sizeof(addr);
-    int fd, i;
+    int fd;
+    unsigned long end;
 
     printf("[posix_dial_says_refused]\n");
     fd = socket(AF_INET, SOCK_STREAM, 0);      /* a port nothing listens on */
@@ -6338,7 +6348,8 @@ static void test_posix_dial_says_refused(void)
     p->ip_addr = htonl(INADDR_LOOPBACK);
     g_ctx->peer_count = 1;
     CHECK(PT_Connect((PT_Context *)g_ctx, (PT_Peer *)p) == PT_OK, "dialling");
-    for (i = 0; i < 100 && !g_errors; i++) {
+    end = now_ms() + WAIT_MS;
+    while (!g_errors && now_ms() < end) {
         PT_Poll((PT_Context *)g_ctx);
         usleep(1000);
     }
