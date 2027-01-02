@@ -30,6 +30,9 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
+#ifdef __APPLE__
+#include <mach/mach_time.h>
+#endif
 
 #include "check.h"
 
@@ -331,7 +334,22 @@ static void t_free(void *p)
 #define freeifaddrs(l)            t_freeifaddrs(l)
 #define uname(u)                  t_uname(u)
 #define free(p)                   t_free(p)
-#ifndef __APPLE__
+#ifdef __APPLE__
+/* Mac OS X 10.4 has no clock_gettime: there the ticks are whole seconds. */
+static uint64_t t_ticks(void)
+{
+    return t.clock ? (uint64_t)t.clock : mach_absolute_time();
+}
+static kern_return_t t_timebase(mach_timebase_info_data_t *tb)
+{
+    if (!t.clock) return mach_timebase_info(tb);
+    tb->numer = 1000000000;
+    tb->denom = 1;
+    return KERN_SUCCESS;
+}
+#define mach_absolute_time()      t_ticks()
+#define mach_timebase_info(tb)    t_timebase(tb)
+#else
 static int t_clock_gettime(clockid_t id, struct timespec *ts)
 {
     if (failing(S_CLOCK)) return -1;
@@ -691,9 +709,9 @@ static void test_system(void)
     t_reset();
     pt_sys_free(pt_sys_alloc(8));
     CHECK(t.frees == 1, "memory goes back");
-#ifndef __APPLE__
     t.clock = 100;
     CHECK(pt_platform_time() == 101, "seconds, never 0");
+#ifndef __APPLE__
     t_fail(S_CLOCK, EINVAL, 1);
     CHECK(pt_platform_time() == 101, "a failing clock stands still");
 #endif

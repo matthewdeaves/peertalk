@@ -5185,6 +5185,7 @@ static void test_posix_parting_full_socket(void)
     ssize_t n;
     FarEnd f;
     PT_Peer_Internal *p;
+    unsigned long end;
 
     printf("[posix_parting_full_socket]\n");
     if (tcp_pair(sv) != 0) { CHECK(0, "tcp pair"); return; }
@@ -5205,7 +5206,11 @@ static void test_posix_parting_full_socket(void)
           memcmp(f.tail + 6, GOODBYE, 4) == 0, "message, then goodbye");
     CHECK(f.end == 1, "then an orderly end");
     close(sv[1]);
-    PT_Poll((PT_Context *)g_ctx);
+    /* Mac OS X 10.7 brings the other end's close a moment later */
+    end = now_ms() + WAIT_MS;
+    do {
+        PT_Poll((PT_Context *)g_ctx);
+    } while (PT_IsClosing((PT_Context *)g_ctx) && now_ms() < end);
     CHECK(!PT_IsClosing((PT_Context *)g_ctx), "closed at both ends");
     reset_all_peers();
 }

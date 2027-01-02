@@ -4,7 +4,9 @@
  * Proves: Discovery, connection, disconnect reasons, reconnection (US1+US4)
  *
  * Both sides auto-connect on discovery. After connecting, wait 5s,
- * disconnect. After first disconnect, reconnect. After 2nd disconnect, done.
+ * disconnect. After first disconnect, reconnect: a machine is reported found
+ * only once, so the program dials again by itself, once a second.
+ * After 2nd disconnect, done.
  *
  * PASS criteria: connect_count >= 2, disconnect_count >= 2, then the other
  * peer reported lost, and no failed check.
@@ -28,6 +30,7 @@ static int g_disconnect_count = 0;
 static unsigned long g_connect_time = 0;
 static int g_stop_phase_done = 0;
 static unsigned long g_stop_phase_start = 0;
+static unsigned long g_redial_time = 0;
 static int g_peers_lost = 0;
 static int g_waiting_peer_lost = 0;
 static unsigned long g_peer_lost_wait_start = 0;
@@ -36,6 +39,14 @@ static int has_dot(const char *s)
 {
     while (*s) { if (*s == '.') return 1; s++; }
     return 0;
+}
+
+static void connect_to(PT_Peer *peer)
+{
+    if (test_should_connect(peer)) {
+        TEST_LOG("  -> Connecting to %s...", PT_GetPeerName(peer));
+        if (PT_Connect(g_ctx, peer) != PT_OK) TEST_LOG("  -> not now");
+    }
 }
 
 static void on_discovered(PT_Peer *peer, void *data)
@@ -48,10 +59,19 @@ static void on_discovered(PT_Peer *peer, void *data)
         TEST_FAIL("PT_GetPeerAddress empty or invalid for discovered peer");
     }
 
-    if (test_should_connect(peer)) {
-        TEST_LOG("  -> Connecting to %s...", PT_GetPeerName(peer));
-        PT_Connect(g_ctx, peer);
-    }
+    connect_to(peer);
+}
+
+/* After the break and the new name, until the second link stands. */
+static void redial(void)
+{
+    PT_Peer *peer = PT_GetPeer(g_ctx, 0);
+    unsigned long now = test_time_sec();
+
+    if (!g_stop_phase_done || g_connect_count != 1 || now == g_redial_time)
+        return;
+    g_redial_time = now;
+    if (peer) connect_to(peer);
 }
 
 static void on_peer_lost(PT_Peer *peer, void *data)
@@ -165,6 +185,7 @@ int main(int argc, char **argv)
             }
         }
 
+        redial();
         test_sleep_ms(16);
     }
 
