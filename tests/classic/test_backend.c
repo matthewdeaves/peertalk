@@ -631,13 +631,14 @@ static void t_dials_take_listeners(void)
     CHECK(fake_listening() == 1, "and there is a listener again");
 }
 
-/* A dial takes a listener that can be spared before it cuts a close short. */
-static void t_dial_spares_a_close(void)
+/* A peer linked and another only heard of, with `fail` making the count of
+   streams.  Returns the other. */
+static PT_Peer *one_linked_one_heard(int fail)
 {
     PT_Peer *p = NULL;
     int i;
 
-    fake_fail_create = 4;           /* three streams */
+    fake_fail_create = fail;
     start();
     accept_one(PEER_IP);
     disc_pkt(OTHER_IP);
@@ -645,6 +646,14 @@ static void t_dial_spares_a_close(void)
     for (i = 0; i < PT_GetPeerCount(ctx); i++) {
         if (PT_GetPeer(ctx, i) != g_peer) p = PT_GetPeer(ctx, i);
     }
+    return p;
+}
+
+/* A dial takes a listener that can be spared before it cuts a close short. */
+static void t_dial_spares_a_close(void)
+{
+    PT_Peer *p = one_linked_one_heard(4);     /* three streams */
+
     PT_Disconnect(ctx, g_peer);
     CHECK(PT_IsClosing(ctx) && fake_listening() == 2, "closing, two listen");
     CHECK(p && PT_Connect(ctx, p) == PT_OK, "the dial starts");
@@ -652,22 +661,12 @@ static void t_dial_spares_a_close(void)
     CHECK(fake_listening() == 1, "on a listener's stream");
 }
 
-#ifndef PT_PLATFORM_OT
 /* A TCPAbort that has not ended the open: its block is left alone, and the
    stream comes back when it has ended. */
 static void t_slow_abort(void)
 {
-    PT_Peer *p = NULL;
-    int i;
+    PT_Peer *p = one_linked_one_heard(4);     /* three streams */
 
-    fake_fail_create = 4;           /* three streams */
-    start();
-    accept_one(PEER_IP);
-    disc_pkt(OTHER_IP);
-    poll_n(2);
-    for (i = 0; i < PT_GetPeerCount(ctx); i++) {
-        if (PT_GetPeer(ctx, i) != g_peer) p = PT_GetPeer(ctx, i);
-    }
     fake_slow_abort();
     CHECK(p && PT_Connect(ctx, p) != PT_OK, "no stream to dial with");
     poll_n(2);
@@ -677,7 +676,6 @@ static void t_slow_abort(void)
     poll_n(2);
     CHECK(fake_listening() == 2, "both listen again");
 }
-#endif
 
 /* PT_Shutdown releases every stream that listens. */
 static void t_shutdown_ends_listeners(void)
@@ -691,16 +689,9 @@ static void t_shutdown_ends_listeners(void)
 /* With every stream in use a dial takes the listener's. */
 static void t_dial_takes_listener(void)
 {
-    PT_Peer *p = NULL;
+    PT_Peer *p = one_linked_one_heard(3);     /* two streams */
     int i;
-    fake_fail_create = 3;           /* two streams */
-    start();
-    accept_one(PEER_IP);
-    disc_pkt(OTHER_IP);
-    poll_n(2);
-    for (i = 0; i < PT_GetPeerCount(ctx); i++) {
-        if (PT_GetPeer(ctx, i) != g_peer) p = PT_GetPeer(ctx, i);
-    }
+
     CHECK(p && PT_Connect(ctx, p) == PT_OK, "the dial starts");
     i = fake_dialed(OTHER_IP);
     CHECK(i >= 0, "on a stream");
@@ -4031,9 +4022,7 @@ static const Test tests[] = {
     {"dial_spares_a_close", t_dial_spares_a_close},
     {"shutdown_ends_listeners", t_shutdown_ends_listeners},
     {"dial_takes_listener", t_dial_takes_listener},
-#ifndef PT_PLATFORM_OT
     {"slow_abort", t_slow_abort},
-#endif
 #endif
     {"is_closing", t_is_closing},
     {"wakes_the_program", t_wakes_the_program},
