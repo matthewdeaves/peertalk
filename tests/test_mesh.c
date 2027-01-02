@@ -16,11 +16,14 @@
  * dies mid-run (counter freezes while still connected) is visible too.
  *
  * On disconnect it retries connecting, so transient drops that recover are
- * distinguished from permanent dead links.
+ * distinguished from permanent dead links.  A refused call is repeated too,
+ * as auto-mesh does, and counted: refused=N in the report, 0 when every
+ * program took its callers at the first call.
  *
  * PASS: >=1 live link and 0 dead links. FAIL: any dead link.  A link that
  * carried heartbeats until its peer left counts as live: the machine started
- * last ends after the others have quit.
+ * last ends after the others have quit.  With --peers N there must be N
+ * connects and N links live or left, or the mesh was not full.
  */
 
 #include "test_common.h"
@@ -41,6 +44,9 @@ static int  g_conn_threshold = 2;  /* --peers N: defer connects until N discover
                                       (default 2 = a 3-machine mesh; 0 = connect
                                       immediately per discovery). */
 static int  g_burst_done = 0;
+static int  g_full = 0;      /* --peers N: as many connects and links */
+static int  g_refused = 0;
+static unsigned long g_refused_at = 0;  /* a call to repeat, since then */
 static int  g_use_direction = 1;   /* --nodir turns off the lower-IP-dials rule */
 static unsigned long g_first_disc_time = 0;  /* for the barrier fallback timer */
 static const char *g_name = "Unnamed";
@@ -144,12 +150,22 @@ static void on_error(PT_Peer *p, PT_Status e, const char *desc, void *d)
     g_errors++;
     TEST_WARN("[ERR] %s code=%d: %s",
               p ? PT_GetPeerAddress(p) : "(none)", (int)e, desc ? desc : "");
+    if (p && e == PT_ERR_DIAL_FAILED) {
+        g_refused++;
+        g_refused_at = test_time_sec();
+    }
 }
 
-/* A run with no link that ever worked proved nothing, or lost the mesh. */
+/* A run with no link that ever worked proved nothing, or lost the mesh;
+   with --peers, so did one that is short of a connect or a link. */
+static int mesh_short(int live)
+{
+    return g_connects < g_full || live < g_full;
+}
+
 static int mesh_failed(int dead, int live)
 {
-    return dead > 0 || live == 0;
+    return dead > 0 || live == 0 || mesh_short(live);
 }
 
 int main(int argc, char **argv)
@@ -161,7 +177,9 @@ int main(int argc, char **argv)
     secs = 90;
     for (i = 1; i < argc - 1; i++) {
         if (strcmp(argv[i], "--secs") == 0) secs = (unsigned long)atoi(argv[i + 1]);
-        if (strcmp(argv[i], "--peers") == 0) g_conn_threshold = atoi(argv[i + 1]);
+        if (strcmp(argv[i], "--peers") == 0) {
+            g_conn_threshold = g_full = atoi(argv[i + 1]);
+        }
     }
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--nodir") == 0) g_use_direction = 0;
@@ -200,6 +218,11 @@ int main(int argc, char **argv)
             g_burst_done = 1;
             TEST_LOG("Barrier reached (%d discovered): connecting to all at once",
                      g_num_discovered);
+            connect_all_discovered();
+        }
+
+        if (g_refused_at != 0 && g_burst_done && now - g_refused_at >= 2) {
+            g_refused_at = 0;
             connect_all_discovered();
         }
 
@@ -258,14 +281,18 @@ int main(int argc, char **argv)
     }
     TEST_LOG("connects=%d disconnects=%d errors=%d live=%d left=%d dead=%d",
              g_connects, g_disconnects, g_errors, live, g_parted, dead);
+    TEST_LOG("refused=%d", g_refused);
     live += g_parted;
 
     if (dead > 0) {
         TEST_LOG("*** FAIL: %d dead link(s) ***", dead);
-    } else if (live > 0) {
-        TEST_LOG("*** PASS ***");
-    } else {
+    } else if (live == 0) {
         TEST_LOG("*** FAIL: no link worked ***");
+    } else if (mesh_short(live)) {
+        TEST_LOG("*** FAIL: not full: %d connects, %d links of %d ***",
+                 g_connects, live, g_full);
+    } else {
+        TEST_LOG("*** PASS ***");
     }
 
     PT_Shutdown(g_ctx);
