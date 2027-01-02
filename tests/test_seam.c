@@ -5124,6 +5124,9 @@ static PT_Peer_Internal *connected_on(int fd)
 
     reset_all_peers();
     poll_posix_round();
+    /* as PT_Poll keeps it, which poll_posix_round does not: a time from
+       before the clock wrapped makes a fresh close look years old */
+    g_ctx->current_time = pt_platform_time();
     p = fresh_peer(PT_PEER_CONNECTED);
     p->txq_head = p->txq_len = 0;
     p->tx_failed = 0;
