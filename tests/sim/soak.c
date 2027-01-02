@@ -192,7 +192,9 @@ static void send_something(int i)
 
     if (!ctx || g.frozen[i]) return;
     p = &ctx->peers[sim_rand((unsigned)ctx->max_peers)];
-    if (!p->in_use || p->state != PT_PEER_CONNECTED) return;
+    /* connected as the program sees it: a link not yet heard is not */
+    if (!p->in_use ||
+        PT_GetPeerState((const PT_Peer *)p) != PT_PEER_CONNECTED) return;
     to = machine_of((const PT_Peer *)p);
     if (sim_rand(3) == 0) {
         len = 5 + sim_rand(PT_MAX_FAST_SIZE - 5);
