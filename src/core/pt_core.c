@@ -256,19 +256,20 @@ PT_Peer_Internal *pt_alloc_peer(PT_Context_Internal *ctx)
 
 /* A new call from a peer we are connected to.  What it sent on the old link
    first, a goodbye above all, may still be unread: between two polls it can
-   have left and called again. */
+   have left and called again.  One receive buffer of it is read at once; a
+   link with more stays, PT_Poll reads on, and the peer calls again. */
 static void pt_read_old_link(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
 {
-    int guard = 0;
+    size_t got = 0;
 
-    while (peer->state == PT_PEER_CONNECTED &&
-           guard++ < PT_MAX_EVENTS_PER_POLL) {
+    while (peer->state == PT_PEER_CONNECTED && got < peer->tcp_recv_size) {
         long n = ctx->platform_ops->tcp_read(ctx, peer);
         if (n == 0) break;
         if (n < 0) {   /* mull-ignore: cxx_lt_to_le, 0 has just left */
             pt_drain_disconnect(ctx, peer);
             break;
         }
+        got += (size_t)n;
         pt_messaging_process_tcp_data(ctx, peer);
     }
 }

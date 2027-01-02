@@ -7203,14 +7203,16 @@ static void test_alloc_clears_the_transport(void)
 }
 
 static long g_reads[2];   /* what the first reads of an old link give */
+static long g_read_rest = 1;      /* and every one after them */
 static int g_read_calls;
 
 static long scripted_read(PT_Context_Internal *ctx, PT_Peer_Internal *peer)
 {
     int n = g_read_calls++;
 
-    (void)ctx; (void)peer;
-    return n < 2 ? g_reads[n] : 1;
+    (void)ctx;
+    if (n >= 4 * (int)peer->tcp_recv_size) return 0;    /* a reader with no bound */
+    return n < 2 ? g_reads[n] : g_read_rest;
 }
 
 /* The only peer: linked by its own call, heard this second. */
@@ -7229,7 +7231,7 @@ static PT_Peer_Internal *heard_caller(void)
 }
 
 /* Before a new call replaces a link, what the old one still holds is read:
-   to its end, or a bounded number of times. */
+   to its end, or one receive buffer of it. */
 static void test_old_link_is_read(void)
 {
     PT_PlatformOps *saved = install_mock_ops();
@@ -7255,7 +7257,13 @@ static void test_old_link_is_read(void)
     p = heard_caller();
     g_reads[0] = g_reads[1] = 1;
     CHECK(incoming_from(p->ip_addr, &call) == NULL, "a second call refused");
-    CHECK(g_read_calls == PT_MAX_EVENTS_PER_POLL, "reading is bounded");
+    CHECK(g_read_calls == (int)p->tcp_recv_size, "reading is bounded");
+    p = heard_caller();
+    g_read_rest = (long)(p->tcp_recv_size / 2);
+    CHECK(incoming_from(p->ip_addr, &call) == NULL && g_read_calls == 4 &&
+          p->state == PT_PEER_CONNECTED,
+          "by what was read, and the old link stays");
+    g_read_rest = 1;
 
     p = heard_caller();
     g_reads[0] = -1;
