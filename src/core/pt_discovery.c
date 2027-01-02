@@ -235,7 +235,7 @@ PT_NOINLINE void pt_report_found(PT_Context_Internal *ctx,
 }
 
 /* Another announcement from a peer we already have. */
-static void refresh_peer(PT_Context_Internal *ctx, PT_Peer_Internal *peer,
+static void refresh_peer(const PT_Context_Internal *ctx, PT_Peer_Internal *peer,
                          const char *name)
 {
     /* Update last_seen */

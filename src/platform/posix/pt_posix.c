@@ -635,6 +635,8 @@ static PT_Status posix_tcp_connect(PT_Context_Internal *ctx,
     if (fd < 0) return PT_ERR_DIAL_FAILED;
     if (!fd_fits_select(fd)) return PT_ERR_DIAL_FAILED;
 
+    /* cppcheck-suppress knownConditionTrueFalse ; true where send() can ask
+       for no signal */
     if (!set_nosigpipe(fd)) {
         close(fd);
         return PT_ERR_DIAL_FAILED;
@@ -788,6 +790,7 @@ static void adopt_inbound(PT_Context_Internal *ctx, int newfd, in_addr_t ip)
 
     if (!fd_fits_select(newfd)) return;     /* it closed it */
     /* no address: accept() had none to give */
+    /* cppcheck-suppress knownConditionTrueFalse ; as in connect */
     if (!ip || !set_nosigpipe(newfd)) {
         close(newfd);
         return;
