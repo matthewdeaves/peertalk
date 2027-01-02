@@ -438,6 +438,13 @@ static int sock_flag(int fd, int level, int name)
     return v != 0;
 }
 
+/* The test cannot be set up: say why (used-up ports do it) and stop. */
+static void give_up(const char *what)
+{
+    perror(what);
+    exit(2);
+}
+
 /* A connected pair of loopback TCP sockets, both non-blocking. */
 static void tcp_pair(int sv[2])
 {
@@ -449,9 +456,11 @@ static void tcp_pair(int sv[2])
     a.sin_family = AF_INET;
     a.sin_addr.s_addr = htonl(0x7F000001UL);
     if (bind(l, (struct sockaddr *)&a, sizeof(a)) != 0 || listen(l, 1) != 0 ||
-        getsockname(l, (struct sockaddr *)&a, &len) != 0) exit(2);
+        getsockname(l, (struct sockaddr *)&a, &len) != 0)
+        give_up("tcp_pair listen");
     sv[0] = socket(AF_INET, SOCK_STREAM, 0);
-    if (connect(sv[0], (struct sockaddr *)&a, sizeof(a)) != 0) exit(2);
+    if (connect(sv[0], (struct sockaddr *)&a, sizeof(a)) != 0)
+        give_up("tcp_pair connect");
     sv[1] = accept(l, NULL, NULL);
     close(l);
     fcntl(sv[0], F_SETFL, O_NONBLOCK);
@@ -615,6 +624,7 @@ static void test_run_number(void)
         t_reset();
         t.clock = at[i].clock;
         CHECK(PT_Init(&ctx, "x") == PT_OK, "start");
+        if (!ctx) continue;     /* nothing to read */
         CHECK(((PT_Context_Internal *)ctx)->discovery_pkt[PT_DISCOVERY_RUN] ==
               at[i].run, "the run number");
         PT_Shutdown(ctx);
@@ -1012,7 +1022,7 @@ static int call_in(void)
     a.sin_family = AF_INET;
     a.sin_port = htons(PT_TCP_PORT);
     a.sin_addr.s_addr = htonl(0x7F000001UL);
-    if (connect(fd, (struct sockaddr *)&a, sizeof(a)) != 0) exit(2);
+    if (connect(fd, (struct sockaddr *)&a, sizeof(a)) != 0) give_up("call_in");
     CHECK(readable(g_posix.tcp_listen_fd), "a caller waits");
     FD_ZERO(&g_posix.ev_readfds);
     FD_SET(g_posix.tcp_listen_fd, &g_posix.ev_readfds);
@@ -1178,20 +1188,22 @@ static long slept(int input, int ms, int *can_read)
            (long)(b.tv_usec - a.tv_usec) / 1000;
 }
 
-/* Full, and it stays so: after send() refuses, the kernel may still move bytes
- * to the far end, and there is room again. */
-static void fill(int fd, const char *buf, size_t len)
+/* A link with bytes queued ends a wait only once there is room.  A local
+   pair: full, it stays so, while TCP may take more long after send()
+   refused (up to 0.3 s on Mac OS X 10.4). */
+static void wait_full_link(PT_Peer_Internal *p)
 {
-    fd_set wr;
-    struct timeval tv;
+    int un[2];
+    int can;
+    static char full[4096];
 
-    do {
-        while (send(fd, buf, len, 0) > 0) {}
-        FD_ZERO(&wr);
-        FD_SET(fd, &wr);
-        tv.tv_sec = 0;
-        tv.tv_usec = 100000;
-    } while (select(fd + 1, NULL, &wr, NULL, &tv) > 0);
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, un) != 0) give_up("socketpair");
+    p->platform_peer.tcp_fd = un[0];
+    CHECK(slept(-1, 1000, &can) < 500, "room on the local pair too");
+    fcntl(un[0], F_SETFL, O_NONBLOCK);
+    while (send(un[0], full, sizeof(full), 0) > 0) {}
+    CHECK(slept(-1, 50, &can) >= 45, "a full link does not");
+    if (close(un[0]) != 0 || close(un[1]) != 0) give_up("close");
 }
 
 /* A wait ends for the keyboard, for the network, and for room to send. */
@@ -1203,7 +1215,7 @@ static void test_wait(void)
     static char full[4096];
 
     start();
-    if (pipe(keys) != 0) exit(2);
+    if (pipe(keys) != 0) give_up("pipe");
     t_reset();
     CHECK(slept(keys[0], 50, &can) >= 45 && !can, "nothing: the time passes");
     t_fail(S_SELECT, 0, 1);
@@ -1217,21 +1229,19 @@ static void test_wait(void)
     CHECK(PT_Wait(NULL, keys[0], 50) == 0, "no context, no wait");
     CHECK(slept(FD_SETSIZE, 30, &can) >= 25 && !can, "a number too high");
 
-    if (write(keys[1], "k", 1) != 1) exit(2);
+    if (write(keys[1], "k", 1) != 1) give_up("write to the pipe");
     CHECK(slept(keys[0], 1000, &can) < 500 && can, "a key ends the wait");
 
     tcp_pair(sv);
     p = peer_in(0, sv[0], PT_PEER_CONNECTED);
     CHECK(slept(-1, 50, &can) >= 45, "a quiet link does not");
-    if (send(sv[1], "x", 1, 0) != 1) exit(2);
+    if (send(sv[1], "x", 1, 0) != 1) give_up("send on a link");
     CHECK(slept(-1, 1000, &can) < 500 && !can, "bytes on a link do");
-    if (recv(sv[0], full, 1, 0) != 1) exit(2);
+    if (recv(sv[0], full, 1, 0) != 1) give_up("recv on a link");
 
     p->txq_len = 1;
     CHECK(slept(-1, 1000, &can) < 500, "room for what is queued does");
-    fcntl(sv[0], F_SETFL, O_NONBLOCK);
-    fill(sv[0], full, sizeof(full));
-    CHECK(slept(-1, 50, &can) >= 45, "a full link does not");
+    wait_full_link(p);
     p->txq_len = 0;
 
     peer_out(p);
@@ -1251,9 +1261,9 @@ static void test_wait_closing(void)
     tcp_pair(keys);
     closing_at_slot(1, keys[0], p);
     CHECK(slept(-1, 50, &can) >= 45, "a close with all sent waits");
-    if (send(keys[1], "x", 1, 0) != 1) exit(2);
+    if (send(keys[1], "x", 1, 0) != 1) give_up("send to a closing link");
     CHECK(slept(-1, 1000, &can) < 500, "until the far end says something");
-    if (recv(keys[0], full, 1, 0) != 1) exit(2);
+    if (recv(keys[0], full, 1, 0) != 1) give_up("recv on a closing link");
     g_posix.closing[1].link.parting.left = 1;
     CHECK(slept(-1, 1000, &can) < 500, "or there is room for the rest");
     g_posix.closing[1].link.state = PT_LINK_FREE;
@@ -1570,9 +1580,10 @@ static int meet(const unsigned char *pkt, size_t len)
     a.sin_family = AF_INET;
     a.sin_addr.s_addr = htonl(0x7F000001UL);
     a.sin_port = htons(PT_DISCOVERY_PORT);
-    if (sendto(u, pkt, len, 0, (struct sockaddr *)&a, sizeof(a)) < 0) exit(2);
+    if (sendto(u, pkt, len, 0, (struct sockaddr *)&a, sizeof(a)) < 0)
+        give_up("meet announce");
     a.sin_port = htons(PT_TCP_PORT);
-    if (connect(c, (struct sockaddr *)&a, sizeof(a)) != 0) exit(2);
+    if (connect(c, (struct sockaddr *)&a, sizeof(a)) != 0) give_up("meet call");
     CHECK(readable(g_posix.discovery_fd) && readable(g_posix.tcp_listen_fd),
           "both wait");
     close(u);
@@ -1630,7 +1641,10 @@ static void test_init_address(void)
     t_reset();
     net(NULL);
     add_if("10.0.2.1", UP);
-    if (PT_Init((PT_Context **)&g_ctx, "posix") != PT_OK) exit(2);
+    if (PT_Init((PT_Context **)&g_ctx, "posix") != PT_OK) {
+        printf("PT_Init failed\n");
+        exit(2);
+    }
     CHECK(strcmp(PT_GetLocalAddress((PT_Context *)g_ctx), "10.0.2.1") == 0,
           "the address after PT_Init");
     stop();
@@ -1644,7 +1658,7 @@ static void test_select_sets(void)
     int l = socket(AF_INET, SOCK_STREAM, 0);
     int sv[2];
 
-    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) exit(2);
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) give_up("socketpair");
     start();
     p = peer_in(0, l, PT_PEER_DISCOVERED);
     dial_at(p, 1);                      /* so it is watched for writing */
@@ -1675,7 +1689,7 @@ static void test_dial_pending(void)
     int l = socket(AF_INET, SOCK_STREAM, 0);
 
     start();
-    if (listen(l, 1) != 0) exit(2);
+    if (listen(l, 1) != 0) give_up("listen");
     p = peer_in(0, l, PT_PEER_DISCOVERED);
     dial_at(p, 1);
     CHECK(event(&e) == 0 && e.type == PT_EVT_NONE,
