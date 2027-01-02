@@ -265,11 +265,14 @@ PT_MUST_CHECK PT_Status PT_SetAppID(PT_Context *ctx, const char *app_id);
    PT_OnDisconnected runs. It is PT_ERR_NO_ROOM where the far end said it
    is full, PT_ERR_DIAL_FAILED otherwise. After such a dial auto-mesh waits
    2 s before the next, then twice as long each time up to 60 s, until a
-   link to that peer is heard from; PT_Connect dials at once. A dial is
+   link to that peer is heard from; PT_Connect dials at once. A call can be
+   refused while the far end is taking others, so after PT_OnError with
+   PT_ERR_DIAL_FAILED an app that dials by itself may call PT_Connect again
+   after some seconds. A dial is
    given up after 15 s; one asked for while the last link to that peer is
-   still closing waits for that first (up to 8 s more). PT_OK also means a dial is already under way, or the peer is
-   already connected (then nothing is done and nothing fires). Any other
-   status means no dial was started.
+   still closing waits for that first (up to 8 s more). PT_OK also means a
+   dial is already under way, or the peer is already connected (then nothing
+   is done and nothing fires). Any other status means no dial was started.
 
    A classic Mac knows up to 15 peers and links up to 8 of them (eight
    players and a server; fewer with little memory), whichever it heard
