@@ -877,6 +877,17 @@ static void test_incoming_reentrant_dial(void)
     reset_all_peers();
 }
 
+/* Waits are on the condition, bounded: nothing here depends on how fast the
+   host is. */
+#define WAIT_MS 5000
+
+static unsigned long now_ms(void)
+{
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return (unsigned long)tv.tv_sec * 1000UL + (unsigned long)tv.tv_usec / 1000;
+}
+
 /* POSIX accept path with a real socket: a re-entrant on_connected closes
    the accepted fd (PT_Disconnect) and dials another peer, whose socket()
    reuses that fd number.  The accept code must not close that live dial. */
@@ -884,7 +895,8 @@ static void test_posix_accept_fd_reuse(void)
 {
     PT_Peer_Internal *a = &g_ctx->peers[0], *b = &g_ctx->peers[1];
     struct sockaddr_in sa;
-    int client, i;
+    unsigned long end;
+    int client;
 
     printf("[posix_accept_fd_reuse]\n");
     reset_all_peers();
@@ -913,7 +925,9 @@ static void test_posix_accept_fd_reuse(void)
           "client connects to listener");
 
     PT_OnConnected((PT_Context *)g_ctx, on_conn_reentrant, NULL);
-    for (i = 0; i < 5 && b->dial != PT_DIAL_PENDING; i++)
+    /* macOS may show the caller a moment after connect() returns */
+    end = now_ms() + WAIT_MS;
+    while (b->dial != PT_DIAL_PENDING && now_ms() < end)
         PT_Poll((PT_Context *)g_ctx);
     PT_OnConnected((PT_Context *)g_ctx, on_conn, NULL);
 
@@ -4724,17 +4738,6 @@ static int send_loopback(unsigned short port, const void *d, size_t len)
     ok = sendto(fd, d, len, 0, (struct sockaddr *)&to, sizeof(to)) >= 0;
     close(fd);
     return ok;
-}
-
-/* Waits are on the condition, bounded: nothing here depends on how fast the
-   host is. */
-#define WAIT_MS 5000
-
-static unsigned long now_ms(void)
-{
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    return (unsigned long)tv.tv_sec * 1000UL + (unsigned long)tv.tv_usec / 1000;
 }
 
 static int wait_fd(int fd, short events, int ms)
