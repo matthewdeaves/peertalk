@@ -74,3 +74,7 @@ endforeach()
     set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
                  ${CMAKE_CURRENT_BINARY_DIR}/${backend}-tests.cmake)
 endforeach()
+
+add_test(NAME classic_programs_init_graf
+         COMMAND ${CMAKE_COMMAND} -DSOURCE=${PROJECT_SOURCE_DIR}
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/init_graf.cmake)

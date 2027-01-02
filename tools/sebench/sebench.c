@@ -4,6 +4,7 @@
 
 #include <Devices.h>
 #include <Events.h>
+#include <Quickdraw.h>
 #include <stdio.h>
 #include "peertalk.h"
 
@@ -30,8 +31,12 @@ int main(void)
     PT_Context *ctx = NULL;
     PT_Status status;
     unsigned long from;
-    FILE *out = fopen("PeerTalk Bench Report", "w");
+    FILE *out;
 
+    /* PT_Shutdown may yield with SystemTask, which saves and restores the
+       current port: a Mac program has to set QuickDraw up before that. */
+    InitGraf(&qd.thePort);
+    out = fopen("PeerTalk Bench Report", "w");
     if (!out) return 1;
     /* MacTCP loading itself, which only a program's first user of it pays */
     {

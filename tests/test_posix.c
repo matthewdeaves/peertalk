@@ -1178,6 +1178,22 @@ static long slept(int input, int ms, int *can_read)
            (long)(b.tv_usec - a.tv_usec) / 1000;
 }
 
+/* Full, and it stays so: after send() refuses, the kernel may still move bytes
+ * to the far end, and there is room again. */
+static void fill(int fd, const char *buf, size_t len)
+{
+    fd_set wr;
+    struct timeval tv;
+
+    do {
+        while (send(fd, buf, len, 0) > 0) {}
+        FD_ZERO(&wr);
+        FD_SET(fd, &wr);
+        tv.tv_sec = 0;
+        tv.tv_usec = 100000;
+    } while (select(fd + 1, NULL, &wr, NULL, &tv) > 0);
+}
+
 /* A wait ends for the keyboard, for the network, and for room to send. */
 static void test_wait(void)
 {
@@ -1214,7 +1230,7 @@ static void test_wait(void)
     p->txq_len = 1;
     CHECK(slept(-1, 1000, &can) < 500, "room for what is queued does");
     fcntl(sv[0], F_SETFL, O_NONBLOCK);
-    while (send(sv[0], full, sizeof(full), 0) > 0) {}
+    fill(sv[0], full, sizeof(full));
     CHECK(slept(-1, 50, &can) >= 45, "a full link does not");
     p->txq_len = 0;
 

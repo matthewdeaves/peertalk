@@ -157,7 +157,13 @@ typedef void (*PT_ErrorCallback)(
    before this call, as PeerTalk sizes itself from what is left. A call that
    fails sets *ctx to NULL. PeerTalk logs through the logging library it is
    built with; initialise that first to see why a call failed (see
-   docs/troubleshooting.md). */
+   docs/troubleshooting.md).
+
+   On a classic Mac (not Carbon) call InitGraf(&qd.thePort) first, as any
+   program with a window does. PeerTalk gives the system time while it quits,
+   and without InitGraf the system reads a pointer that was never set: on a
+   68000 that can be a bomb. A Retro68 CONSOLE program has called it once it
+   has printed something. */
 
 /* The release is in the linked name, so that a program built from objects of
    two releases does not link (and does not jump into nothing when run). */

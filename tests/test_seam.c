@@ -5975,26 +5975,27 @@ static void test_shutdown_inside_callback(int from_poll)
 unsigned short seam_port[3];
 
 /* Ports the system says are free.  Every probe socket is held until all are
-   picked, so that no two can be the same. */
+   picked; TCP and UDP number theirs apart, so pick again until all differ. */
 static void pick_ports(void)
 {
     static const int type[3] = {SOCK_DGRAM, SOCK_STREAM, SOCK_DGRAM};
     int fd[3];
     int i;
 
-    for (i = 0; i < 3; i++) {
-        struct sockaddr_in sa;
-        socklen_t len = sizeof(sa);
+    do {
+        for (i = 0; i < 3; i++) {
+            struct sockaddr_in sa;
+            socklen_t len = sizeof(sa);
 
-        fd[i] = socket(AF_INET, type[i], 0);
-        memset(&sa, 0, sizeof(sa));
-        sa.sin_family = AF_INET;
-        if (bind(fd[i], (struct sockaddr *)&sa, sizeof(sa)) == 0 &&
-            getsockname(fd[i], (struct sockaddr *)&sa, &len) == 0) {
+            fd[i] = socket(AF_INET, type[i], 0);
+            memset(&sa, 0, sizeof(sa));
+            sa.sin_family = AF_INET;
+            if (bind(fd[i], (struct sockaddr *)&sa, sizeof(sa)) != 0 ||
+                getsockname(fd[i], (struct sockaddr *)&sa, &len) != 0) exit(2);
             seam_port[i] = ntohs(sa.sin_port);
         }
-    }
-    for (i = 0; i < 3; i++) close(fd[i]);
+        for (i = 0; i < 3; i++) close(fd[i]);
+    } while (seam_port[0] == seam_port[1] || seam_port[1] == seam_port[2]);
 }
 
 /* ------------------------------------------------------------------ */

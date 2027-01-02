@@ -41,17 +41,19 @@ static int g_checks, g_failures;
 static void free_ports(void)
 {
     int i, fd[3];
-    for (i = 0; i < 3; i++) {
-        struct sockaddr_in a;
-        socklen_t len = sizeof(a);
-        fd[i] = socket(AF_INET, i == 1 ? SOCK_STREAM : SOCK_DGRAM, 0);
-        memset(&a, 0, sizeof(a));
-        a.sin_family = AF_INET;
-        if (bind(fd[i], (struct sockaddr *)&a, sizeof(a)) != 0 ||
-            getsockname(fd[i], (struct sockaddr *)&a, &len) != 0) exit(2);
-        seam_port[i] = ntohs(a.sin_port);
-    }
-    for (i = 0; i < 3; i++) close(fd[i]);
+    do {
+        for (i = 0; i < 3; i++) {
+            struct sockaddr_in a;
+            socklen_t len = sizeof(a);
+            fd[i] = socket(AF_INET, i == 1 ? SOCK_STREAM : SOCK_DGRAM, 0);
+            memset(&a, 0, sizeof(a));
+            a.sin_family = AF_INET;
+            if (bind(fd[i], (struct sockaddr *)&a, sizeof(a)) != 0 ||
+                getsockname(fd[i], (struct sockaddr *)&a, &len) != 0) exit(2);
+            seam_port[i] = ntohs(a.sin_port);
+        }
+        for (i = 0; i < 3; i++) close(fd[i]);
+    } while (seam_port[0] == seam_port[1] || seam_port[1] == seam_port[2]);
 }
 
 #endif

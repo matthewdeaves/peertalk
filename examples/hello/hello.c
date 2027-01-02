@@ -132,8 +132,9 @@ int main(int argc, char **argv)
     PT_Status status;
     long until;
 
-    /* On a classic Mac the first printf opens the window: before PT_Init,
-       which takes the memory it needs and calls MaxApplZone to get it. */
+    /* On a classic Mac the first printf opens the window and sets QuickDraw
+       up (InitGraf), which PeerTalk needs: before PT_Init, which takes the
+       memory it needs and calls MaxApplZone to get it. */
     printf("hello: looking for others\n");
     clog_init("hello", CLOG_LVL_WARN);
     status = start(argc > 1 ? argv[1] : "hello");

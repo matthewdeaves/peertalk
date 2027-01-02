@@ -119,6 +119,11 @@ int main(void)
 `PT_Poll` never waits, so a loop with nothing else to do needs a pause, or it
 takes a whole processor. On a classic Mac `WaitNextEvent` is the pause.
 
+On a classic Mac (not Carbon) call `InitGraf(&qd.thePort)` before `PT_Init`, as
+any program with a window does. PeerTalk gives the system time, and the system
+needs QuickDraw set up for that; without it a 68000 can bomb on quitting. A
+Retro68 `CONSOLE` program has done it once it has printed something.
+
 On Linux and Mac OS X, `PT_Wait` pauses until the network wants a `PT_Poll`.
 
 **How long may the pause be?** At most 5 s, also while a menu is held down or a

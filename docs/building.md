@@ -84,6 +84,10 @@ project it takes the build type and the flags you have set before you add it, an
   `add_application` with the sources). `PT_Init`
   calls `MaxApplZone` itself, so that the memory you asked for is there; call
   it yourself first only if you take much before `PT_Init`.
+- **QuickDraw.** On a classic Mac (not Carbon) call `InitGraf(&qd.thePort)`
+  before `PT_Init`, as any program with a window does: PeerTalk gives the
+  system time while it quits, and without it a 68000 can bomb there. A
+  `CONSOLE` program has done it once it has printed something.
 - **The build file.** [`examples/hello/CMakeLists.txt`](../examples/hello/CMakeLists.txt)
   is complete and small. It shows the three things that catch people out:
   `project(name C CXX)`, because a `CONSOLE` program (one whose `printf` opens a
