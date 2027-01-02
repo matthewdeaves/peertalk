@@ -360,14 +360,22 @@ void      PT_RegisterMessage(PT_Context *ctx, unsigned char type,
 PT_MUST_CHECK PT_Status PT_Send(PT_Context *ctx, PT_Peer *peer,
                   unsigned char type, const void *data, size_t len);
 
+/* The peers a PT_Broadcast could not give its message: peer[0] to
+   peer[count - 1]. */
+typedef struct {
+    int count;
+    PT_Peer *peer[PT_MAX_PEERS];
+} PT_Missed;
+
 /* PT_Send to every connected peer (not to peers only discovered). PT_OK if
-   at least one took it, or if none is connected; else what PT_Send said for
-   one that did not. A reliable message that any peer's queue has no room
-   for goes to nobody (PT_ERR_QUEUE_FULL), so that sending it again gives
-   nobody a second copy. A message that is too long is PT_ERR_TOO_LONG either
-   way. Not the same as PT_DebugSend below. */
+   all took it, or if none is connected; else what PT_Send said for one that
+   did not, and the others have it: one full queue holds up nobody. missed
+   lists those who did not, to PT_Send it to later; NULL if you will not.
+   Do not broadcast it again, or some get it twice. A message that is too
+   long, or a reserved type, goes to nobody and lists nobody. Not the same
+   as PT_DebugSend below. */
 PT_MUST_CHECK PT_Status PT_Broadcast(PT_Context *ctx, unsigned char type,
-                       const void *data, size_t len);
+                       const void *data, size_t len, PT_Missed *missed);
 
 /* ------------------------------------------------------------------ */
 /* Event loop                                                          */

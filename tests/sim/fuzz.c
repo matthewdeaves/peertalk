@@ -79,7 +79,7 @@ static void application(PT_Context_Internal *ctx, const unsigned char *d,
     peer = (PT_Peer *)&ctx->peers[(len > 1 ? d[1] : 0) % ctx->max_peers];
     if (!((PT_Peer_Internal *)peer)->in_use) peer = NULL;
     if (what == 0) PT_DisconnectAll(pub);
-    if (what == 1) PT_Broadcast(pub, 1, d, len);
+    if (what == 1) PT_Broadcast(pub, 1, d, len, NULL);
     if (what == 2 && peer) PT_Connect(pub, peer);
     if (what == 3 && peer) PT_Disconnect(pub, peer);
     if (what == 4) PT_EnableAutoMesh(pub, len > 1 && (d[1] & 1));

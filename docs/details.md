@@ -183,6 +183,10 @@ Also changed:
   `PT_Init`, `PT_SetAppID`, `PT_StartDiscovery`, `PT_Connect`, `PT_Send`,
   `PT_Broadcast` or `PT_ServerOpen` is not used. Test it; a `(void)` cast does
   not quiet GCC.
+- **`PT_Broadcast` takes a fifth argument**, `PT_Missed *`, or `NULL`. It now
+  gives the message to everyone who has room and lists the rest, where before a
+  reliable one went to nobody if any queue was full. `PT_Send` it to those
+  listed; do not broadcast it again.
 - **`PT_OnPeerDiscovered` comes before `PT_OnConnected`**, also for a caller that
   nobody had heard announce.
 

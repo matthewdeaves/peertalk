@@ -224,7 +224,7 @@ int main(int argc, char **argv)
         if (g_moves_done && g_connected) {
             if (g_initiated && !g_broadcast_sent) {
                 PT_Status st = PT_Broadcast(g_ctx, MSG_GAME_OVER,
-                                            "GAME_OVER", 9);
+                                            "GAME_OVER", 9, NULL);
                 if (st == PT_OK) {
                     TEST_LOG("[BCAST] Sent GAME_OVER");
                     g_broadcast_sent = 1;

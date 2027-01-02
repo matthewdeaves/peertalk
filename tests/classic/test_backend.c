@@ -215,7 +215,7 @@ static void t_overflow(void)
     for (i = 0; i < 400 && st == PT_OK; i++, taken++)
         st = PT_Send(ctx, g_peer, MSG_R, msg, sizeof(msg));
     CHECK(st == PT_ERR_QUEUE_FULL, "a full queue: try later");
-    CHECK(PT_Broadcast(ctx, MSG_R, msg, sizeof(msg)) == PT_ERR_QUEUE_FULL,
+    CHECK(PT_Broadcast(ctx, MSG_R, msg, sizeof(msg), NULL) == PT_ERR_QUEUE_FULL,
           "said by a broadcast too");
     poll_n(3);
     CHECK(g_disc == 0, "the link is kept");

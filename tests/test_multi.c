@@ -216,7 +216,8 @@ int main(int argc, char **argv)
         }
 
         TEST_LOG("Broadcasting: \"%s\"", hello_buf);
-        if (PT_Broadcast(g_ctx, MSG_CHAT, hello_buf, hello_len) == PT_OK) {
+        if (PT_Broadcast(g_ctx, MSG_CHAT, hello_buf, hello_len, NULL) ==
+            PT_OK) {
             g_broadcast_sent = 1;
             TEST_LOG("Broadcast sent OK");
         } else {

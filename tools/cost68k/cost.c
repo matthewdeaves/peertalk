@@ -281,7 +281,7 @@ static void send_reliable(void)
 
 static void broadcast_fast(void)
 {
-    PT_Broadcast(g_ctx, 1, g_message, PAYLOAD);
+    PT_Broadcast(g_ctx, 1, g_message, PAYLOAD, NULL);
 }
 
 static void receive_fast(void)
@@ -292,7 +292,7 @@ static void receive_fast(void)
 
 static void game_send(void)
 {
-    PT_Broadcast(g_ctx, 1, g_message, GAME);
+    PT_Broadcast(g_ctx, 1, g_message, GAME, NULL);
 }
 
 /* what was last sent comes in: MacTCP's buffers start even */

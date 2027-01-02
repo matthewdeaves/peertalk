@@ -74,8 +74,8 @@ static void on_error(PT_Peer *peer, PT_Status error, const char *description,
 
 static void say(PT_Context *ctx, const char *text, size_t len)
 {
-    if (len > 0 && PT_Broadcast(ctx, MSG_CHAT, text, len) != PT_OK)
-        fprintf(stderr, "* not sent\n");
+    if (len > 0 && PT_Broadcast(ctx, MSG_CHAT, text, len, NULL) != PT_OK)
+        fprintf(stderr, "* not sent to everyone\n");
 }
 
 /* Sends what has been typed, a line at a time. Returns 0 at end of input. */

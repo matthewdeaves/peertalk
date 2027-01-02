@@ -2117,6 +2117,7 @@ static void test_broadcast_results(void)
     PT_Context *pub = (PT_Context *)g_ctx;
     PT_Peer_Internal *p, *q;
     PT_PlatformOps *saved;
+    PT_Missed missed;
 
     printf("[broadcast_results]\n");
     saved = install_mock_ops();
@@ -2124,28 +2125,27 @@ static void test_broadcast_results(void)
     g_ctx->message_types[MSG_TYPE] = PT_RELIABLE;
     reset_recorders();
 
-    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2) == PT_OK,
+    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2, NULL) == PT_OK,
           "nobody connected: PT_OK");
     g_ctx->message_types[MSG_TYPE] = PT_FAST;
-    CHECK(PT_Broadcast(pub, MSG_TYPE, big, PT_MAX_FAST_SIZE + 1) ==
+    CHECK(PT_Broadcast(pub, MSG_TYPE, big, PT_MAX_FAST_SIZE + 1, NULL) ==
           PT_ERR_TOO_LONG, "oversize fast, nobody connected: PT_ERR_TOO_LONG");
     g_ctx->message_types[MSG_TYPE] = PT_RELIABLE;
-    CHECK(PT_Broadcast(pub, MSG_TYPE, big, sizeof(big)) == PT_ERR_TOO_LONG,
+    CHECK(PT_Broadcast(pub, MSG_TYPE, big, sizeof(big), NULL) == PT_ERR_TOO_LONG,
           "oversize, nobody connected: PT_ERR_TOO_LONG");
 
     p = fresh_peer(PT_PEER_CONNECTED);
-    CHECK(PT_Broadcast(pub, MSG_TYPE, big, sizeof(big)) == PT_ERR_TOO_LONG &&
+    CHECK(PT_Broadcast(pub, MSG_TYPE, big, sizeof(big), NULL) == PT_ERR_TOO_LONG &&
           g_tcp_sends == 0, "oversize: PT_ERR_TOO_LONG, nothing sent");
-    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2) == PT_OK,
+    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2, NULL) == PT_OK,
           "a peer took it: PT_OK");
     g_tcp_send_fail = 1;
-    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2) == PT_ERR_SEND_FAILED,
+    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2, NULL) == PT_ERR_SEND_FAILED,
           "no peer took it: PT_ERR_SEND_FAILED");
     CHECK(p->in_use, "the peer is still listed");
     g_tcp_send_fail = 0;
 
-    /* one queue full: a reliable broadcast goes to nobody, so that "try
-       later" does not give anyone the message twice */
+    /* one queue full: the others are given it, and he is named */
     reset_all_peers();
     p = fresh_peer(PT_PEER_CONNECTED);
     q = &g_ctx->peers[1];
@@ -2155,30 +2155,25 @@ static void test_broadcast_results(void)
     g_ctx->peer_top = 2;
     q->txq_len = q->txq_size;
     g_tcp_window = 0;
-    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2) == PT_ERR_QUEUE_FULL &&
-          p->txq_len == 0 && !q->tx_failed, "one full: nobody is given it");
-    q->tx_failed = 1;               /* its link is going: not waited for */
-    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2) == PT_OK && p->txq_len > 0,
-          "a broken one does not hold up the rest");
-    q->tx_failed = 0;
+    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2, &missed) == PT_ERR_QUEUE_FULL &&
+          p->txq_len > 0 && !q->tx_failed, "one full: the other is given it");
+    CHECK(missed.count == 1 && missed.peer[0] == (PT_Peer *)q,
+          "and he is named");
+    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2, NULL) == PT_ERR_QUEUE_FULL,
+          "no list wanted: the same answer");
     q->txq_len = 0;
     p->txq_len = p->txq_size;       /* and the first one full */
-    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2) == PT_ERR_QUEUE_FULL &&
-          q->txq_len == 0, "the first counts too");
-    /* "hi" takes a header and itself in a queue, and behind it must stay
-       room for a goodbye: a byte less, and nobody is given it */
-    p->txq_len = 0;
-    q->txq_len = q->txq_size - (2 * PT_TCP_HEADER_SIZE + 2 - 1);
-    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2) == PT_ERR_QUEUE_FULL &&
-          p->txq_len == 0, "one a byte short: nobody is given it");
-    q->txq_len--;
-    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2) == PT_OK &&
-          p->txq_len == PT_TCP_HEADER_SIZE + 2 &&
-          q->txq_len == q->txq_size - PT_TCP_HEADER_SIZE,
-          "with that byte, both are");
-    q->txq_len = 0;
+    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2, &missed) == PT_ERR_QUEUE_FULL &&
+          q->txq_len > 0 && missed.count == 1 &&
+          missed.peer[0] == (PT_Peer *)p, "the first is named too");
+    p->txq_len = q->txq_len = 0;
+    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2, &missed) == PT_OK &&
+          missed.count == 0, "nobody missed: the list is empty");
+    missed.count = 1;
+    CHECK(PT_Broadcast(pub, MSG_TYPE, big, sizeof(big), &missed) ==
+          PT_ERR_TOO_LONG && missed.count == 0, "refused: nobody is listed");
     g_tcp_window = -1;
-    p->txq_len = 0;
+    p->txq_len = q->txq_len = 0;
 
     g_ctx->platform_ops = saved;
     reset_all_peers();
@@ -2204,14 +2199,14 @@ static void test_broadcast_fast(void)
     g_ctx->current_time = 1000;
     p->last_fast = q->last_fast = 0;
 
-    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2) == PT_OK &&
+    CHECK(PT_Broadcast(pub, MSG_TYPE, "hi", 2, NULL) == PT_OK &&
           g_udp_last_len == PT_UDP_HEADER_SIZE + 2 &&
           memcmp(g_udp_last + PT_UDP_HEADER_SIZE, "hi", 2) == 0,
           "the datagram is what was given");
     CHECK(p->last_fast == 1000 && q->last_fast == 0,
           "sent to the linked one, and not to the other");
     q->linked = 1;
-    CHECK(PT_Broadcast(pub, MSG_TYPE, "yo", 2) == PT_OK &&
+    CHECK(PT_Broadcast(pub, MSG_TYPE, "yo", 2, NULL) == PT_OK &&
           p->last_fast == 1000 && q->last_fast == 1000, "and to both");
     g_ctx->current_time = 2000;
     CHECK(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, "hi", 2) == PT_OK &&
@@ -2294,10 +2289,10 @@ static void test_send_refused(void)
     CHECK(PT_Send(pub, NULL, MSG_TYPE, "x", 1) == PT_ERR_INVALID_ARG &&
           PT_Send(NULL, (PT_Peer *)p, MSG_TYPE, "x", 1) ==
           PT_ERR_INVALID_ARG &&
-          PT_Broadcast(NULL, MSG_TYPE, "x", 1) == PT_ERR_INVALID_ARG &&
-          PT_Broadcast((PT_Context *)g_ctx, MSG_TYPE, NULL, 1) ==
+          PT_Broadcast(NULL, MSG_TYPE, "x", 1, NULL) == PT_ERR_INVALID_ARG &&
+          PT_Broadcast((PT_Context *)g_ctx, MSG_TYPE, NULL, 1, NULL) ==
               PT_ERR_INVALID_ARG &&
-          PT_Broadcast(pub, PT_MSG_TYPE_GOODBYE, "x", 1) ==
+          PT_Broadcast(pub, PT_MSG_TYPE_GOODBYE, "x", 1, NULL) ==
           PT_ERR_INVALID_ARG, "no context, no peer, a reserved type");
 
     p = fresh_peer(PT_PEER_CONNECTED);
@@ -5878,7 +5873,7 @@ static void test_misuse(void)
           PT_Send((PT_Context *)g_ctx, (PT_Peer *)p,
                   PT_MSG_TYPE_KEEPALIVE, "x", 1) == PT_ERR_INVALID_ARG &&
           PT_Broadcast((PT_Context *)g_ctx, PT_MSG_TYPE_GOODBYE,
-                       "x", 1) != PT_OK && g_tcp_sends == 0,
+                       "x", 1, NULL) != PT_OK && g_tcp_sends == 0,
           "the library's own message types are not sent for the app");
     g_ctx->platform_ops = saved;
     reset_all_peers();
@@ -6412,9 +6407,9 @@ static void test_exact_limits(void)
 
     g_ctx->message_types[MSG_TYPE] = PT_FAST;
     CHECK(PT_Send(pub, (PT_Peer *)p, MSG_TYPE, big, PT_MAX_FAST_SIZE) == PT_OK
-          && PT_Broadcast(pub, MSG_TYPE, big, PT_MAX_FAST_SIZE) == PT_OK,
+          && PT_Broadcast(pub, MSG_TYPE, big, PT_MAX_FAST_SIZE, NULL) == PT_OK,
           "the largest fast message goes");
-    CHECK(PT_Broadcast(pub, MSG_TYPE, big, PT_MAX_FAST_SIZE + 1) ==
+    CHECK(PT_Broadcast(pub, MSG_TYPE, big, PT_MAX_FAST_SIZE + 1, NULL) ==
           PT_ERR_TOO_LONG, "one byte more does not");
     g_ctx->message_types[MSG_TYPE] = PT_RELIABLE;
 
@@ -7089,7 +7084,7 @@ static void test_nothing_past_the_last_slot(void)
     CHECK(pt_find_peer_by_ip(g_ctx, away) == NULL, "not found by address");
     CHECK(PT_GetPeer(pub, 0) == NULL, "not listed");
     CHECK(PT_GetPeerRank(pub, NULL) == 0, "not ranked");
-    PT_Broadcast(pub, MSG_TYPE, "hi", 2);
+    PT_Broadcast(pub, MSG_TYPE, "hi", 2, NULL);
     CHECK(g_tcp_sends == 0, "not broadcast to");
     PT_DisconnectAll(pub);
     PT_EnableAutoMesh(pub, 1);
@@ -7812,7 +7807,7 @@ static void test_no_peer_past_the_last(void)
     CHECK(strcmp(PT_GetLocalAddress(pub), "10.9.9.9") == 0,
           "not asked for our own address");
     CHECK(PT_GetPeerRank(pub, NULL) == 0, "not ranked");
-    CHECK(PT_Broadcast(pub, MSG_TYPE, "x", 1) == PT_OK && g_tcp_sends == 0,
+    CHECK(PT_Broadcast(pub, MSG_TYPE, "x", 1, NULL) == PT_OK && g_tcp_sends == 0,
           "not sent to, and nobody to send to is no failure");
 
     forge_peer_past_the_last(ip_from_bytes(10, 9, 9, 200),
@@ -8346,7 +8341,7 @@ static void test_room_for_the_goodbye(void)
     p->txq_size = PT_TCP_HEADER_SIZE;
     pt_messaging_send_goodbye(g_ctx, p);
     CHECK(p->txq_len == PT_TCP_HEADER_SIZE, "and the goodbye takes it");
-    CHECK(PT_Broadcast(pub, MSG_TYPE, NULL, 0) != PT_ERR_INVALID_ARG,
+    CHECK(PT_Broadcast(pub, MSG_TYPE, NULL, 0, NULL) != PT_ERR_INVALID_ARG,
           "nothing may be sent from nowhere");
     p->txq_size = was;
     g_tcp_window = -1;

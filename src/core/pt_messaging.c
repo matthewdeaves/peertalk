@@ -277,26 +277,9 @@ PT_Status PT_Send(PT_Context *pub_ctx, PT_Peer *pub_peer,
 /* Public API: PT_Broadcast                                            */
 /* ------------------------------------------------------------------ */
 
-/* Every link that still works has room for a message of len. */
-static int all_have_room(PT_Context_Internal *ctx, size_t len)
-{
-    int i;
-
-    for (i = 0; i < ctx->peer_top; i++) {   /* mull-ignore: cxx_lt_to_le, a slot more is not in use */
-        PT_Peer_Internal *p = &ctx->peers[i];
-
-        if (p->in_use && PT_LINK_UP(p) && !p->tx_failed &&
-            !room_for(ctx, p, len) && !p->tx_failed) {
-            return 0;
-        }
-    }
-    return 1;
-}
-
 /* What PT_Broadcast answers before it sends to anyone; PT_OK to go on.  Said
    here too, or it is PT_OK with nobody connected. */
-static PT_Status broadcast_refused(PT_Context_Internal *ctx,
-                                   unsigned char type, const void *data,
+static PT_Status broadcast_refused(unsigned char type, const void *data,
                                    size_t len, int reliable)
 {
     if (type == PT_MSG_TYPE_GOODBYE || type == PT_MSG_TYPE_KEEPALIVE) {
@@ -306,24 +289,22 @@ static PT_Status broadcast_refused(PT_Context_Internal *ctx,
     if (len > (size_t)(reliable ? PT_MAX_MESSAGE_SIZE : PT_MAX_FAST_SIZE)) {
         return PT_ERR_TOO_LONG;
     }
-    /* all or nobody: to try again must not give anyone the message twice */
-    if (reliable && !all_have_room(ctx, len)) return PT_ERR_QUEUE_FULL;
     return PT_OK;
 }
 
 PT_Status PT_Broadcast(PT_Context *pub_ctx, unsigned char type,
-                       const void *data, size_t len)
+                       const void *data, size_t len, PT_Missed *missed)
 {
     PT_Context_Internal *ctx = (PT_Context_Internal *)pub_ctx;
     int reliable;
     int i;
     int built = 0;
-    int succeeded = 0;
     PT_Status failed;
 
+    if (missed) missed->count = 0;
     if (!ctx) return PT_ERR_INVALID_ARG;
     reliable = ctx->message_types[type] == PT_RELIABLE;
-    failed = broadcast_refused(ctx, type, data, len, reliable);
+    failed = broadcast_refused(type, data, len, reliable);
     if (failed != PT_OK) return failed;
 
     for (i = 0; i < ctx->peer_top; i++) {   /* mull-ignore: cxx_lt_to_le, a slot more is not in use */
@@ -336,11 +317,12 @@ PT_Status PT_Broadcast(PT_Context *pub_ctx, unsigned char type,
         st = built ? send_built(ctx, p, len) :
              PT_Send(pub_ctx, (PT_Peer *)p, type, data, len);
         built = !reliable;
-        if (st == PT_OK) succeeded = 1;
-        else failed = st;
+        if (st == PT_OK) continue;
+        failed = st;
+        if (missed) missed->peer[missed->count++] = (PT_Peer *)p;
     }
 
-    return succeeded ? PT_OK : failed;
+    return failed;
 }
 
 /* ------------------------------------------------------------------ */

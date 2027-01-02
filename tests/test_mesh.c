@@ -208,7 +208,7 @@ int main(int argc, char **argv)
             char buf[48];
             sprintf(buf, "HB %s %d", g_name, seq++);
             test_said("PT_Broadcast",
-                      PT_Broadcast(g_ctx, HB_MSG, buf, strlen(buf)));
+                      PT_Broadcast(g_ctx, HB_MSG, buf, strlen(buf), NULL));
             last_hb = now;
         }
 
