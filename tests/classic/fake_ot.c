@@ -251,8 +251,14 @@ OSStatus OTInetGetInterfaceInfo(InetInterfaceInfo *info, long index)
     return kOTNoError;
 }
 
+int fake_noisy, fake_noisy_looks, fake_noisy_listens;
+
 OTResult OTLook(EndpointRef ep)
 {
+    /* an end after 1000, so that a lost bound fails and does not hang */
+    if (fake_noisy && ep->listener_qlen && ++fake_noisy_looks < 1000) {
+        return T_DISCONNECT;
+    }
     if (ep->pend & T_DISCONNECT) return T_DISCONNECT;
     if (ep->uderr) return T_UDERR;
     if (ep->nlisten) return T_LISTEN;
@@ -312,6 +318,7 @@ OSStatus OTListen(EndpointRef ep, TCall *call)
     InetAddress *a = (InetAddress *)(void *)call->addr.buf;
     IN_POLL_MODE(ep);
     REQUIRE(ep->listener_qlen && call->addr.maxlen >= sizeof(InetAddress));
+    if (fake_noisy && ++fake_noisy_listens < 1000) return kOTLookErr;
     if (ep->pend & T_DISCONNECT) return kOTLookErr;
     if (s_stuck || !ep->nlisten) return kOTNoDataErr;
     OTInitInetAddress(a, 4000, ep->listen_ip[0]);

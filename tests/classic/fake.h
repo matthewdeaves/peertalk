@@ -76,6 +76,8 @@ extern int fake_fail_upp;     /* the next callback pointer is not had */
 /* The next port asked for is another program's. */
 void fake_port_taken(void);
 extern int fake_dials; /* outgoing dials ever started */
+/* OT: a listener that never goes quiet, and what was asked of it */
+extern int fake_noisy, fake_noisy_looks, fake_noisy_listens;
 int    fake_open_handles(void); /* streams or endpoints not yet released */
 /* Requests a real driver would refuse or treat differently: a parameter
    block not filled in, or a stream used in the wrong state.  Every test

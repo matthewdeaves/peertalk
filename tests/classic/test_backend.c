@@ -777,6 +777,45 @@ static void t_one_round(void)
     CHECK(g_msgs == 3 && g_disc == 1, "the message and the close");
 }
 
+#ifdef PT_PLATFORM_OT
+/* An endpoint that reports an event for ever does not keep PT_Poll. */
+static void t_noisy_listener(void)
+{
+    start();
+    fake_incoming(PEER_IP);
+    fake_noisy = 1;
+    poll_n(1);
+    CHECK(fake_noisy_listens == 4, "asked again three times, then left");
+    CHECK(fake_noisy_looks <= 40, "a few events drained each time");
+    fake_noisy = 0;
+}
+#else
+/* After a dial's event the round goes on to the next stream: the datagrams
+   and the listener are seen to once a poll. */
+static void t_dial_in_one_round(void)
+{
+    static unsigned char f[16];
+    size_t n = frame(f, MSG_R, (const unsigned char *)"x", 1);
+    int c;
+
+    start();
+    PT_EnableAutoMesh(ctx, 1);
+    disc_pkt(PEER_IP + 40UL);    /* higher than ours: we dial it */
+    poll_n(1);
+    c = fake_dialed(PEER_IP + 40UL);
+    CHECK(c >= 0, "dialled");
+    if (c < 0) return;
+    fake_dial_result(c, 1);
+    g_rounds = 0;
+    fake_at_round_window(count_round);
+    PT_Poll(ctx);
+    CHECK(g_rounds == 1, "the dial's end, in one round");
+    fake_feed(c, f, n);
+    poll_n(2);
+    CHECK(g_conn == 1, "and he is there");
+}
+#endif
+
 /* More waits than the receive buffer holds: it is read a buffer at a time,
    nothing is written past the buffer, and a close behind it all loses none
    of it. */
@@ -3893,6 +3932,11 @@ static const Test tests[] = {
     {"read_bounded", t_read_bounded},
     {"closing_drains_bounded", t_closing_drains_bounded},
     {"one_round", t_one_round},
+#ifdef PT_PLATFORM_OT
+    {"noisy_listener", t_noisy_listener},
+#else
+    {"dial_in_one_round", t_dial_in_one_round},
+#endif
     {"data_outlives_their_close", t_data_outlives_their_close},
     {"data_with_connect", t_data_with_connect},
     {"udp_burst", t_udp_burst},
