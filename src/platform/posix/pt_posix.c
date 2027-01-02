@@ -731,27 +731,28 @@ static void watch_fd(int fd, fd_set *set, int *maxfd)
 }
 
 /* Fill the fd sets for this round; returns the highest fd, or -1. */
-static int watch_sockets(const PT_Context_Internal *ctx)
+static int watch_sockets(const PT_Context_Internal *ctx, fd_set *rd,
+                         fd_set *wr)
 {
     int maxfd = -1;
     int i;
 
     if (ctx->discovery_listening && g_posix.discovery_fd >= 0) {
-        watch_fd(g_posix.discovery_fd, &g_posix.ev_readfds, &maxfd);
+        watch_fd(g_posix.discovery_fd, rd, &maxfd);
     }
     if (g_posix.listening && g_posix.tcp_listen_fd >= 0) {
-        watch_fd(g_posix.tcp_listen_fd, &g_posix.ev_readfds, &maxfd);
+        watch_fd(g_posix.tcp_listen_fd, rd, &maxfd);
     }
     if (g_posix.udp_msg_fd >= 0) {
-        watch_fd(g_posix.udp_msg_fd, &g_posix.ev_readfds, &maxfd);
+        watch_fd(g_posix.udp_msg_fd, rd, &maxfd);
     }
     for (i = 0; i < ctx->max_peers; i++) {
         int fd = ctx->peers[i].platform_peer.tcp_fd;
         if (!ctx->peers[i].in_use || fd < 0) continue;
         if (ctx->peers[i].state == PT_PEER_CONNECTED) {
-            watch_fd(fd, &g_posix.ev_readfds, &maxfd);
+            watch_fd(fd, rd, &maxfd);
         } else if (ctx->peers[i].dial > PT_DIAL_IDLE) {
-            watch_fd(fd, &g_posix.ev_writefds, &maxfd);
+            watch_fd(fd, wr, &maxfd);
         }
     }
     return maxfd;
@@ -836,7 +837,7 @@ static void posix_select_round(PT_Context_Internal *ctx)
     FD_ZERO(&g_posix.ev_writefds);
     g_posix.ev_cursor = 0;
 
-    maxfd = watch_sockets(ctx);
+    maxfd = watch_sockets(ctx, &g_posix.ev_readfds, &g_posix.ev_writefds);
     if (maxfd < 0) return;
 
     tv.tv_sec = 0;
@@ -852,6 +853,54 @@ static void posix_select_round(PT_Context_Internal *ctx)
     drain_datagrams(ctx, g_posix.discovery_fd, pt_discovery_receive);
     accept_inbound(ctx);
     drain_datagrams(ctx, g_posix.udp_msg_fd, pt_messaging_process_udp_data);
+}
+
+/* The longest PT_Wait sleeps: PT_Poll has timers of its own. */
+#define WAIT_MAX_MS 1000
+
+/* What a wait watches besides: room for the bytes still queued, and the
+   links that are being closed in the background.  Returns the highest fd. */
+static int watch_unsent(const PT_Context_Internal *ctx, fd_set *rd,
+                        fd_set *wr, int maxfd)
+{
+    int i;
+
+    for (i = 0; i < ctx->max_peers; i++) {
+        int fd = ctx->peers[i].platform_peer.tcp_fd;
+        if (ctx->peers[i].in_use && fd >= 0 && ctx->peers[i].txq_len > 0) {
+            watch_fd(fd, wr, &maxfd);
+        }
+    }
+    for (i = 0; i < PT_MAX_PEERS; i++) {
+        const PosixClosing *c = &g_posix.closing[i];
+        if (c->fd < 0) continue;
+        watch_fd(c->fd, rd, &maxfd);
+        if (c->out.left > 0) watch_fd(c->fd, wr, &maxfd);
+    }
+    return maxfd;
+}
+
+int PT_Wait(PT_Context *context, int input, int ms)
+{
+    const PT_Context_Internal *ctx = (const PT_Context_Internal *)context;
+    fd_set rd, wr;
+    struct timeval tv;
+    int maxfd;
+
+    if (!ctx) return 0;
+    if (ms < 0) ms = 0;
+    if (ms > WAIT_MAX_MS) ms = WAIT_MAX_MS;
+    if (input >= FD_SETSIZE) input = -1;
+
+    FD_ZERO(&rd);
+    FD_ZERO(&wr);
+    maxfd = watch_unsent(ctx, &rd, &wr, watch_sockets(ctx, &rd, &wr));
+    if (input >= 0) watch_fd(input, &rd, &maxfd);
+
+    tv.tv_sec = ms / 1000;
+    tv.tv_usec = (ms % 1000) * 1000;
+    if (select(maxfd + 1, &rd, &wr, NULL, &tv) <= 0) return 0;
+    return input >= 0 && FD_ISSET(input, &rd) ? 1 : 0;
 }
 
 static long posix_tcp_read(PT_Context_Internal *ctx, PT_Peer_Internal *peer)

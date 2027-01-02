@@ -14,7 +14,6 @@
 #include <errno.h>
 #include <signal.h>
 #include <stdio.h>
-#include <sys/select.h>
 #include <unistd.h>
 
 #include <clog.h>
@@ -101,16 +100,9 @@ static int read_keyboard(PT_Context *ctx)
    PeerTalk do its work. Returns 0 when there is nothing more to type. */
 static int step(PT_Context *ctx, int listen_to_keyboard)
 {
-    fd_set         readable;
-    struct timeval wait;
-    int            more = 1;
+    int more = 1;
 
-    FD_ZERO(&readable);
-    if (listen_to_keyboard)
-        FD_SET(STDIN_FILENO, &readable);
-    wait.tv_sec = 0;
-    wait.tv_usec = 20000;
-    if (select(STDIN_FILENO + 1, &readable, NULL, NULL, &wait) > 0)
+    if (PT_Wait(ctx, listen_to_keyboard ? STDIN_FILENO : -1, 1000))
         more = read_keyboard(ctx);
     PT_Poll(ctx);
     return more;

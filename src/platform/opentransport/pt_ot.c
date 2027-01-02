@@ -80,6 +80,7 @@ typedef struct {
     EndpointRef     ep;
     volatile UInt8  flags;
     PT_Link         link;
+    const PT_Wake  *wake;       /* the notifier ends the program's sleep */
     UInt8           ending;     /* END_BITS seen before this round's UDP */
     unsigned char   sent_release, got_release;
     unsigned long   accept_ip;  /* these three while PT_LINK_ACCEPTING */
@@ -90,6 +91,7 @@ typedef struct {
 typedef struct {
     EndpointRef     ep;
     volatile UInt8  flags;
+    const PT_Wake  *wake;
 } OTUDPSlot;
 
 /* ------------------------------------------------------------------ */
@@ -100,6 +102,7 @@ typedef struct {
     /* Listener endpoint (tilisten,tcp) */
     EndpointRef     listener_ep;
     volatile UInt8  listener_flags;
+    PT_Wake         wake;
     SInt8           lost_accepts;   /* failures that named only the listener */
     SInt8           overdue_accepts; /* timed out, may still report that */
     unsigned long   overdue_at;     /* when the last of them did */
@@ -166,6 +169,7 @@ static pascal void listener_notifier(void *context, OTEventCode code,
          * pending on the listener (per XTI state machine rules). */
         OTAtomicSetBit((UInt8 *)&st->listener_flags, EVT_BIT_DISCONNECT);
     }
+    pt_mac_wake(&st->wake);
 }
 
 static pascal void tcp_notifier(void *context, OTEventCode code,
@@ -190,7 +194,10 @@ static pascal void tcp_notifier(void *context, OTEventCode code,
     case T_PASSCON:
         OTAtomicSetBit((UInt8 *)&slot->flags, EVT_BIT_PASSCON);   /* mull-ignore: cxx_remove_void_call, finish_accept asks the state too */
         break;
+    default:
+        return;
     }
+    pt_mac_wake(slot->wake);
 }
 
 static pascal void udp_notifier(void *context, OTEventCode code,
@@ -203,6 +210,7 @@ static pascal void udp_notifier(void *context, OTEventCode code,
        endpoint until consumed, so it wakes the poll too. */
     if (code == T_DATA || code == T_UDERR) {
         OTAtomicSetBit((UInt8 *)&slot->flags, EVT_BIT_UDP_DATA);
+        pt_mac_wake(slot->wake);
     }
 }
 
@@ -652,6 +660,13 @@ static PT_Status ot_init(PT_Context_Internal *ctx)
         return PT_ERR_NO_NETWORK;
     }
     ctx->local_ip = (unsigned long)info.fAddress;
+
+    pt_mac_wake_init(&g_ot.wake);
+    for (i = 0; i < OT_MAX_ENDPOINTS; i++) {   /* mull-ignore: cxx_lt_to_le, one past is no endpoint */
+        g_ot.tcp_eps[i].wake = &g_ot.wake;
+    }
+    g_ot.discovery_udp.wake = &g_ot.wake;
+    g_ot.message_udp.wake = &g_ot.wake;
 
     if (!create_upps()) {
         CLOG_ERR("Failed to create OT UPPs (OOM)");

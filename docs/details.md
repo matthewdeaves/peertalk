@@ -183,10 +183,6 @@ Also changed:
   `PT_Init`, `PT_SetAppID`, `PT_StartDiscovery`, `PT_Connect`, `PT_Send`,
   `PT_Broadcast` or `PT_ServerOpen` is not used. Test it; a `(void)` cast does
   not quiet GCC.
-- **`PT_Broadcast` takes a fifth argument**, `PT_Missed *`, or `NULL`. It now
-  gives the message to everyone who has room and lists the rest, where before a
-  reliable one went to nobody if any queue was full. `PT_Send` it to those
-  listed; do not broadcast it again.
 - **`PT_OnPeerDiscovered` comes before `PT_OnConnected`**, also for a caller that
   nobody had heard announce.
 
@@ -198,3 +194,14 @@ New:
   its link has ended.
 - [`examples/hello/`](../examples/hello) is a small complete program with its own
   build file.
+
+## Upgrading from 3.0.0
+
+- **`PT_Broadcast` takes a fifth argument**, `PT_Missed *`, or `NULL`. It now
+  gives the message to everyone who has room and lists the rest, where before a
+  reliable one went to nobody if any queue was full. `PT_Send` it to those
+  listed; do not broadcast it again.
+- **A loop that sleeps in `select`** can call `PT_Wait` instead (Linux and
+  Mac OS X). It ends as soon as the network wants a `PT_Poll`.
+- **On a classic Mac with System 7 or later** a `WaitNextEvent` sleep now ends
+  early when bytes arrive or a link ends. Nothing to change.

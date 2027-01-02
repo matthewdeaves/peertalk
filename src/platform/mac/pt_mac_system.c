@@ -151,6 +151,20 @@ void pt_platform_log_info(void)
 #endif
 }
 
+void pt_mac_wake_init(PT_Wake *w)
+{
+    long system = 0;
+
+    /* no Process Manager calls before System 7 */
+    w->can = Gestalt(gestaltSystemVersion, &system) == noErr &&
+             system >= 0x0700 && GetCurrentProcess(&w->psn) == noErr;
+}
+
+void pt_mac_wake(const PT_Wake *w)
+{
+    if (w->can) WakeUpProcess(&w->psn);
+}
+
 void pt_platform_peer_clear(PT_PlatformPeer *p)
 {
 #if defined(PT_PLATFORM_MACTCP)

@@ -83,6 +83,7 @@ typedef struct {
     volatile unsigned char ev_data;
     volatile unsigned char ev_closing;
     volatile unsigned char ev_terminated;
+    const PT_Wake *wake;        /* the ASR ends the program's sleep */
     unsigned char ending;       /* END_ bits seen before this round's UDP */
     PT_Link     link;
     unsigned char send_busy[SEND_PBS];
@@ -161,6 +162,7 @@ typedef struct {
     UDPStreamSlot message_udp;
 
     TCPNotifyUPP  tcp_upp;
+    PT_Wake       wake;
     int           listener_count; /* track active listeners to avoid re-scan */
 
     /* Reusable param blocks for hot-path operations (avoid per-call memset) */
@@ -197,7 +199,10 @@ static pascal void tcp_asr(StreamPtr stream, unsigned short event,
     case TCPTerminate:
         ts->ev_terminated = 1;
         break;
+    default:
+        return;
     }
+    pt_mac_wake(ts->wake);
 }
 
 /* ------------------------------------------------------------------ */
@@ -755,6 +760,10 @@ static PT_Status mactcp_init(PT_Context_Internal *ctx)
     }
 
     /* Create UPPs */
+    pt_mac_wake_init(&g_mactcp.wake);
+    for (i = 0; i < MAX_TCP_STREAMS; i++) {
+        g_mactcp.tcp_streams[i].wake = &g_mactcp.wake;
+    }
     g_mactcp.tcp_upp = NewTCPNotifyUPP(tcp_asr);
     if (!g_mactcp.tcp_upp || !alloc_udp_memory()) {
         CLOG_ERR("Out of memory");

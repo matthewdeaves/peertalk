@@ -640,7 +640,7 @@ static void test_descriptor_zero(void)
     g_ctx->discovery_listening = 1;
     FD_ZERO(&g_posix.ev_readfds);
     FD_ZERO(&g_posix.ev_writefds);
-    watch_sockets(g_ctx);
+    watch_sockets(g_ctx, &g_posix.ev_readfds, &g_posix.ev_writefds);
     CHECK(FD_ISSET(0, &g_posix.ev_readfds), "and is watched");
     FD_ZERO(&g_posix.ev_readfds);
     FD_SET(0, &g_posix.ev_readfds);
@@ -1159,6 +1159,74 @@ static void test_fd_held(void)
 /* Sending and reading                                                 */
 /* ------------------------------------------------------------------ */
 
+/* How long PT_Wait slept, in milliseconds, asked to sleep for ms. */
+static long slept(int input, int ms, int *can_read)
+{
+    struct timeval a, b;
+
+    gettimeofday(&a, NULL);
+    *can_read = PT_Wait((PT_Context *)g_ctx, input, ms);
+    gettimeofday(&b, NULL);
+    return (long)(b.tv_sec - a.tv_sec) * 1000 +
+           (long)(b.tv_usec - a.tv_usec) / 1000;
+}
+
+/* A wait ends for the keyboard, for the network, and for room to send. */
+static void test_wait(void)
+{
+    PT_Peer_Internal *p;
+    int keys[2], sv[2];
+    int can;
+    static char full[4096];
+
+    start();
+    if (pipe(keys) != 0) exit(2);
+    t_reset();
+    CHECK(slept(keys[0], 50, &can) >= 45 && !can, "nothing: the time passes");
+    t_fail(S_SELECT, 0, 1);
+    CHECK(PT_Wait((PT_Context *)g_ctx, -1, 60000) == 0 &&
+          t.wait.tv_sec == 1 && t.wait.tv_usec == 0, "never more than 1 s");
+    t_fail(S_SELECT, 0, 1);
+    CHECK(PT_Wait((PT_Context *)g_ctx, -1, -5) == 0 &&
+          t.wait.tv_sec == 0 && t.wait.tv_usec == 0, "nor less than none");
+    t_fail(S_SELECT, EINTR, 1);
+    CHECK(PT_Wait((PT_Context *)g_ctx, keys[0], 50) == 0, "a signal ends it");
+    CHECK(PT_Wait(NULL, keys[0], 50) == 0, "no context, no wait");
+    CHECK(slept(FD_SETSIZE, 30, &can) >= 25 && !can, "a number too high");
+
+    if (write(keys[1], "k", 1) != 1) exit(2);
+    CHECK(slept(keys[0], 1000, &can) < 500 && can, "a key ends the wait");
+
+    tcp_pair(sv);
+    p = peer_in(0, sv[0], PT_PEER_CONNECTED);
+    CHECK(slept(-1, 50, &can) >= 45, "a quiet link does not");
+    if (send(sv[1], "x", 1, 0) != 1) exit(2);
+    CHECK(slept(-1, 1000, &can) < 500 && !can, "bytes on a link do");
+    if (recv(sv[0], full, 1, 0) != 1) exit(2);
+
+    p->txq_len = 1;
+    CHECK(slept(-1, 1000, &can) < 500, "room for what is queued does");
+    fcntl(sv[0], F_SETFL, O_NONBLOCK);
+    while (send(sv[0], full, sizeof(full), 0) > 0) {}
+    CHECK(slept(-1, 50, &can) >= 45, "a full link does not");
+    p->txq_len = 0;
+
+    peer_out(p);
+
+    tcp_pair(keys);
+    g_posix.closing[1].fd = keys[0];
+    g_posix.closing[1].out.left = 0;
+    CHECK(slept(-1, 50, &can) >= 45, "a close with all sent waits");
+    if (send(keys[1], "x", 1, 0) != 1) exit(2);
+    CHECK(slept(-1, 1000, &can) < 500, "until the far end says something");
+    if (recv(keys[0], full, 1, 0) != 1) exit(2);
+    g_posix.closing[1].out.left = 1;
+    CHECK(slept(-1, 1000, &can) < 500, "or there is room for the rest");
+    g_posix.closing[1].fd = -1;
+    g_posix.closing[1].out.left = 0;
+    stop();
+}
+
 static long send_with(PT_Peer_Internal *p, int err, int times, long took)
 {
     t_reset();
@@ -1408,7 +1476,7 @@ static void test_watch(void)
     c = peer_in(g_ctx->max_peers - 1, 450, PT_PEER_DISCOVERED);
     FD_ZERO(&g_posix.ev_readfds);
     FD_ZERO(&g_posix.ev_writefds);
-    high = watch_sockets(g_ctx);
+    high = watch_sockets(g_ctx, &g_posix.ev_readfds, &g_posix.ev_writefds);
     CHECK(high == 500, "the highest number");
     CHECK(FD_ISSET(500, &g_posix.ev_readfds), "a link, for input");
     CHECK(FD_ISSET(400, &g_posix.ev_writefds) &&
@@ -1420,7 +1488,7 @@ static void test_watch(void)
           "not what nobody listens on");
     a->in_use = 0;
     FD_ZERO(&g_posix.ev_readfds);
-    CHECK(watch_sockets(g_ctx) == 400 && !FD_ISSET(500, &g_posix.ev_readfds),
+    CHECK(watch_sockets(g_ctx, &g_posix.ev_readfds, &g_posix.ev_writefds) == 400 && !FD_ISSET(500, &g_posix.ev_readfds),
           "not a free slot");
     peer_out(a);
     peer_out(b);
@@ -1715,6 +1783,7 @@ int main(void)
     test_hand_over();
     test_fd_held();
     test_send();
+    test_wait();
     test_read();
     test_disconnect();
     test_closing_send();

@@ -1,5 +1,7 @@
 #include "mac_types.h"
 #include "fake.h"
+#include <Gestalt.h>
+#include <Processes.h>
 #include <Events.h>
 #include <Memory.h>
 #include <Traps.h>
@@ -142,10 +144,25 @@ void DisposePtr(Ptr p)
     free(h);
 }
 
+long fake_system = 0x0753;
+int fake_wakes;
+
 OSErr Gestalt(unsigned long selector, long *response)
 {
-    (void)selector;
-    *response = 0;
+    *response = selector == gestaltSystemVersion ? fake_system : 0;
+    return noErr;
+}
+
+OSErr GetCurrentProcess(ProcessSerialNumber *psn)
+{
+    psn->highLongOfPSN = 0;
+    psn->lowLongOfPSN = 42;
+    return noErr;
+}
+
+OSErr WakeUpProcess(const ProcessSerialNumber *psn)
+{
+    if (psn->lowLongOfPSN == 42) fake_wakes++;
     return noErr;
 }
 

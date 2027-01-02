@@ -391,6 +391,18 @@ PT_MUST_CHECK PT_Status PT_Broadcast(PT_Context *ctx, unsigned char type,
    event never ends. */
 void PT_Poll(PT_Context *ctx);
 
+/* The pause between two polls for a program on Linux or Mac OS X. It sleeps
+   until the network wants a PT_Poll, until input can be read (a descriptor
+   such as 0, the keyboard; -1 for none), or for ms milliseconds, and never
+   more than 1000, so that PT_Poll's timers are met. Returns 1 if input can
+   be read, else 0; call PT_Poll after it either way.
+
+   A classic Mac has no such call: WaitNextEvent is the pause. On System 7 or
+   later PeerTalk ends that sleep early when bytes arrive on a link or a link
+   ends, so a long sleep does not hold a reliable message. Over MacTCP a
+   caller and a fast message still wait for the sleep to end. */
+int PT_Wait(PT_Context *ctx, int input, int ms);
+
 /* ------------------------------------------------------------------ */
 /* Callback registration                                               */
 /* ------------------------------------------------------------------ */

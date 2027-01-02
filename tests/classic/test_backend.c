@@ -665,6 +665,35 @@ static void t_is_closing(void)
     CHECK(!PT_IsClosing(ctx), "and closed once it has");
 }
 
+/* Bytes and the end of a link wake the program, which may be asleep in
+   WaitNextEvent; System 6 has no such call. */
+static void wakes_on(long system, int wanted)
+{
+    unsigned char one[16];
+    size_t len;
+    int c;
+
+    fake_system = system;
+    start();
+    c = accept_one(PEER_IP);
+    len = frame(one, MSG_R, "x", 1);
+    fake_wakes = 0;
+    fake_feed(c, one, len);
+    CHECK((fake_wakes > 0) == wanted, "bytes arrived");
+    poll_n(3);
+    fake_wakes = 0;
+    fake_close(c, 1);
+    CHECK((fake_wakes > 0) == wanted, "the far end closed");
+    PT_Shutdown(ctx);
+    fake_system = 0x0753;
+}
+
+static void t_wakes_the_program(void)
+{
+    wakes_on(0x0753, 1);
+    wakes_on(0x0608, 0);
+}
+
 /* Item 2: everything that arrived is read, not one segment per event. */
 static void t_read_all(void)
 {
@@ -3859,6 +3888,7 @@ static const Test tests[] = {
     {"dial_takes_listener", t_dial_takes_listener},
 #endif
     {"is_closing", t_is_closing},
+    {"wakes_the_program", t_wakes_the_program},
     {"read_all", t_read_all},
     {"read_bounded", t_read_bounded},
     {"closing_drains_bounded", t_closing_drains_bounded},
