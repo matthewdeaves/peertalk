@@ -32,7 +32,7 @@
 #define PT_MAGIC_2  0x4C  /* 'L' */
 #define PT_MAGIC_3  0x4B  /* 'K' */
 
-#define PT_WIRE_VERSION     2
+#define PT_WIRE_VERSION     3
 #define PT_MSG_TYPE_KEEPALIVE 254
 #define PT_MSG_TYPE_GOODBYE   255
 
@@ -42,7 +42,8 @@
                                            link free for a caller */
 
 #define PT_NAME_MAX         31
-#define PT_DISCOVERY_HEADER 6   /* 4 magic + 1 version + 1 flags */
+#define PT_DISCOVERY_RUN    6   /* where the sender's run number lies */
+#define PT_DISCOVERY_HEADER 7   /* 4 magic + 1 version + 1 flags + 1 run */
 /* header, then an empty string and the app identity if there is one, then
    the name; each string with its NUL */
 #define PT_DISCOVERY_MAX    (PT_DISCOVERY_HEADER + 1 + PT_APP_ID_MAX + 1 + \
@@ -263,8 +264,10 @@ typedef struct PT_Peer_Internal {
     unsigned long last_udp;         /* last fast message from it */
     unsigned long last_tcp_send;    /* for keepalive scheduling */
     unsigned long last_fast;        /* last fast message to it */
-    unsigned short spare;           /* the record is 188 bytes: a 68000
-                                       indexes that in fewer cycles than 186 */
+    unsigned char run;              /* its run, as it last announced it; 0
+                                       unknown */
+    unsigned char spare;            /* a record of 188 bytes: a 68000
+                                       indexes it faster than 186 */
     unsigned long connect_start;    /* when the pending dial was made */
     unsigned long mesh_wait;        /* auto-mesh: waiting for their dial */
     int           in_use;

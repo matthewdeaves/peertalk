@@ -159,8 +159,8 @@ graph LR
 
 ```mermaid
 graph LR
-    subgraph wire ["Wire Protocol v2"]
-        disc["<b>Discovery</b><br/>UDP :7353<br/><i>6B hdr + name (and app identity), every 2s</i>"]
+    subgraph wire ["Wire Protocol v3"]
+        disc["<b>Discovery</b><br/>UDP :7353<br/><i>7B hdr + name (and app identity), every 2s</i>"]
         tcp["<b>TCP Frame</b><br/>TCP :7354<br/><i>4B hdr + payload</i>"]
         chunk["<b>TCP Chunk</b><br/>TCP :7354<br/><i>8B hdr + seq/total</i>"]
         udp["<b>UDP Fast</b><br/>UDP :7355<br/><i>3B hdr, max 1400B</i>"]
@@ -175,7 +175,9 @@ graph LR
     style udp fill:#438dd5,stroke:#2e6295,color:#fff
 ```
 
-The sixth byte of the discovery header, after the magic and the version, is a flag: announce, leave, or full. **Full** is an ordinary announcement, broadcast as a call is refused for want of a link, just before the close; a dial that fails after it reads `PT_ERR_NO_ROOM`. 1.x takes it for one more announcement. It is one datagram: lost or late, the dial fails like any other (`PT_ERR_DIAL_FAILED`).
+The sixth byte of the discovery header, after the magic and the version, is a flag: announce, leave, or full. The seventh is the sender's run number. **Full** is an ordinary announcement, broadcast as a call is refused for want of a link, just before the close; a dial that fails after it reads `PT_ERR_NO_ROOM`. It is one datagram: lost or late, the dial fails like any other (`PT_ERR_DIAL_FAILED`).
+
+The **run number** is one byte, never 0, taken from the clock at `PT_Init`. A leave is obeyed only if it carries the number of the run last heard announcing from that address, so a leave that the network held up does not end the link of a program that has since started again. A caller nobody has heard announce has no number, and any leave from its address ends it. Two runs can share a number (one in 255); a late leave is then obeyed.
 
 ## Discovery and Connection Sequence
 
@@ -186,10 +188,10 @@ sequenceDiagram
     participant B as Peer B (higher IP)
 
     Note over A,B: Discovery Phase (every 2s)
-    A->>LAN: UDP broadcast (PTLK + v2 + "PeerA")
+    A->>LAN: UDP broadcast (PTLK + v3 + "PeerA")
     LAN->>B: Discovery packet
     B->>B: Create peer record, fire on_discovered
-    B->>LAN: UDP broadcast (PTLK + v2 + "PeerB")
+    B->>LAN: UDP broadcast (PTLK + v3 + "PeerB")
     LAN->>A: Discovery packet
     A->>A: Create peer record, fire on_discovered
 
@@ -369,7 +371,7 @@ graph TB
 
 Every PeerTalk program uses the same ports, so without this two different games on one network join each other. The identity travels only in the discovery announcement:
 
-| | Bytes after the 6-byte header |
+| | Bytes after the 7-byte header |
 |---|---|
 | No identity | name, NUL |
 | With identity | NUL, identity, NUL, name, NUL |

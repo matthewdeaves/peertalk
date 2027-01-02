@@ -303,7 +303,7 @@ static void note_other_app(PT_Context_Internal *ctx, const char *app,
 }
 
 static void add_peer(PT_Context_Internal *ctx, unsigned long source_ip,
-                     const char *name)
+                     const char *name, unsigned char run)
 {
     PT_Peer_Internal *peer = pt_alloc_peer(ctx);
     if (!peer) {
@@ -315,7 +315,7 @@ static void add_peer(PT_Context_Internal *ctx, unsigned long source_ip,
     pt_format_ip(source_ip, peer->addr_str);
     memcpy(peer->name, name, strlen(name) + 1);
     peer->last_seen = ctx->current_time;
-    peer->state = PT_PEER_DISCOVERED;
+    peer->run = run;
     ctx->peer_count++;
 
     CLOG_INFO("Discovered peer: %s", pt_who(peer));
@@ -359,18 +359,22 @@ void pt_discovery_receive(PT_Context_Internal *ctx,
     }
     forget_other_app(ctx, source_ip);
 
+    peer = pt_find_peer_by_ip(ctx, source_ip);
     if (pkt[5] == PT_DISCOVERY_FLAG_LEAVE) {
-        drop_departed(ctx, source_ip);
+        /* a leave that was held up ends nothing of a later run */
+        if (!peer || peer->run == 0 || peer->run == pkt[PT_DISCOVERY_RUN]) {
+            drop_departed(ctx, source_ip);
+        }
         return;
     }
 
     /* Find existing peer or create new one */
-    peer = pt_find_peer_by_ip(ctx, source_ip);
     if (peer) {
         if (pkt[5] == PT_DISCOVERY_FLAG_FULL) peer->dial_why = PT_WHY_FULL;
+        peer->run = pkt[PT_DISCOVERY_RUN];
         refresh_peer(ctx, peer, name);
     } else {
-        add_peer(ctx, source_ip, name);
+        add_peer(ctx, source_ip, name, pkt[PT_DISCOVERY_RUN]);
     }
 }
 

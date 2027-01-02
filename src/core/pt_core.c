@@ -406,6 +406,7 @@ static PT_Peer_Internal *pt_new_caller(PT_Context_Internal *ctx,
     }
     peer->ip_addr = peer_ip;
     pt_format_ip(peer_ip, peer->addr_str);
+    peer->run = 0;                  /* it has not announced to us */
     ctx->peer_count++;
     return peer;
 }
@@ -636,6 +637,11 @@ PT_Status PT_Init(PT_Context **out_ctx, const char *name)
     memset(ctx, 0, sizeof(*ctx));
 
     memcpy(ctx->name, checked, strlen(checked) + 1);
+    /* this run's number: never 0, which is "unknown" */
+    ctx->discovery_pkt[PT_DISCOVERY_RUN] = (unsigned char)pt_platform_time();
+    if (ctx->discovery_pkt[PT_DISCOVERY_RUN] == 0) {
+        ctx->discovery_pkt[PT_DISCOVERY_RUN] = 1;
+    }
     pt_discovery_build_packet(ctx);
 
     /* Default all message types to PT_RELIABLE */

@@ -88,7 +88,7 @@ Build every machine's program with the same PeerTalk release. A machine with
 another wire version is ignored, and the log says so, at most once a minute:
 
 ```
-Ignoring <address>: its wire version is 1, ours is 2; build every peer with the same PeerTalk release
+Ignoring <address>: its wire version is 2, ours is 3; build every peer with the same PeerTalk release
 ```
 
 ## Program identities

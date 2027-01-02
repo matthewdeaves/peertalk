@@ -185,6 +185,7 @@ static size_t announcement(unsigned char *d)
     d[n++] = PT_WIRE_VERSION;
     d[n++] = (unsigned char)(sim_rand(5) ? PT_DISCOVERY_FLAG_ANNOUNCE
                                          : sim_rand(256));
+    d[n++] = (unsigned char)sim_rand(4);     /* the run number */
     memset(d + n, 'a' + (int)sim_rand(26), name);
     n += name;
     d[n++] = '\0';

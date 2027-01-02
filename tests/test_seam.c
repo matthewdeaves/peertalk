@@ -300,6 +300,7 @@ static size_t build_discovery(unsigned char *buf, unsigned char version,
     buf[3] = PT_MAGIC_3;
     buf[4] = version;
     buf[5] = flags;
+    buf[PT_DISCOVERY_RUN] = 1;
     memcpy(buf + PT_DISCOVERY_HEADER, name, namelen);
     buf[PT_DISCOVERY_HEADER + namelen] = '\0';
     return PT_DISCOVERY_HEADER + namelen + 1;
@@ -2794,10 +2795,10 @@ static void test_discovery_rejects(void)
 
     /* each in a buffer of exactly its size, for the sanitiser */
     {
-        static const unsigned char NO_NAME[6] =
-            { 'P', 'T', 'L', 'K', PT_WIRE_VERSION, 0 };
-        static const unsigned char NO_IDENTITY[9] =
-            { 'P', 'T', 'L', 'K', PT_WIRE_VERSION, 0, 0, 0, 0 };
+        static const unsigned char NO_NAME[7] =
+            { 'P', 'T', 'L', 'K', PT_WIRE_VERSION, 0, 1 };
+        static const unsigned char NO_IDENTITY[10] =
+            { 'P', 'T', 'L', 'K', PT_WIRE_VERSION, 0, 1, 0, 0, 0 };
         reset_recorders();
         heard(NO_NAME, sizeof(NO_NAME), 0x0A000009UL);
         heard(NO_IDENTITY, sizeof(NO_IDENTITY), 0x0A000009UL);
@@ -4260,10 +4261,11 @@ static void test_multi_homed(void)
     g_ctx->own_count = 2;
 
     memcpy(pkt, "PTLK", 4);
-    pkt[4] = 2;
+    pkt[4] = PT_WIRE_VERSION;
     pkt[5] = 0;
-    memcpy(pkt + 6, "me", 3);
-    len = 9;
+    pkt[PT_DISCOVERY_RUN] = 1;
+    memcpy(pkt + PT_DISCOVERY_HEADER, "me", 3);
+    len = PT_DISCOVERY_HEADER + 3;
     heard(pkt, (size_t)len, second);
     CHECK(PT_GetPeerCount((PT_Context *)g_ctx) == 0,
           "own second address ignored");
@@ -4889,17 +4891,20 @@ static void test_app_id_packet(void)
     unsigned char pkt[PT_DISCOVERY_MAX];
     size_t len;
     static const unsigned char plain[] =
-        { 'P', 'T', 'L', 'K', 2, 0, 'B', 'o', 'b', 0 };
+        { 'P', 'T', 'L', 'K', 3, 0, 9, 'B', 'o', 'b', 0 };
     static const unsigned char with[] =
-        { 'P', 'T', 'L', 'K', 2, 0, 0, 'g', '1', 0, 'B', 'o', 'b', 0 };
+        { 'P', 'T', 'L', 'K', 3, 0, 9, 0, 'g', '1', 0, 'B', 'o', 'b', 0 };
+    const unsigned char run = g_ctx->discovery_pkt[PT_DISCOVERY_RUN];
 
     printf("[app_id_packet]\n");
+    g_ctx->discovery_pkt[PT_DISCOVERY_RUN] = 9;
     len = announcement(pkt, NULL, "Bob", PT_DISCOVERY_FLAG_ANNOUNCE);
     CHECK(len == sizeof(plain) && memcmp(pkt, plain, len) == 0,
           "no identity: the name follows the header");
     len = announcement(pkt, "g1", "Bob", PT_DISCOVERY_FLAG_ANNOUNCE);
     CHECK(len == sizeof(with) && memcmp(pkt, with, len) == 0,
           "with identity: as documented");
+    g_ctx->discovery_pkt[PT_DISCOVERY_RUN] = run;
     len = announcement(pkt, "123456789012345",
                        "1234567890123456789012345678901",
                        PT_DISCOVERY_FLAG_ANNOUNCE);
@@ -6075,6 +6080,50 @@ static void test_mesh_timer_after_wrap(void)
     CHECK(p->dial == PT_DIAL_PENDING, "and at the very second its timer names");
     g_ctx->auto_mesh = 0;
     g_ctx->platform_ops = saved;
+    reset_all_peers();
+}
+
+/* An announcement or a leave of one run of the program at ip. */
+static void heard_run(int flag, unsigned char run, unsigned long ip)
+{
+    unsigned char pkt[64];
+    size_t len = build_discovery(pkt, PT_WIRE_VERSION, (unsigned char)flag,
+                                 "Bob");
+
+    pkt[PT_DISCOVERY_RUN] = run;
+    heard(pkt, len, ip);
+}
+
+/* A leave that the network held up must not end what a later run of the
+   program has begun.  The run number tells them apart. */
+static void test_late_leave(void)
+{
+    PT_PlatformPeer caller;
+    PT_Peer_Internal *p;
+    const unsigned long ip = 0x0A000009UL;
+
+    printf("[late_leave]\n");
+    reset_all_peers();
+    reset_recorders();
+    CHECK(g_ctx->discovery_pkt[PT_DISCOVERY_RUN] != 0,
+          "our announcements carry our run number");
+
+    g_ctx->discovery_listening = 1;
+    heard_run(PT_DISCOVERY_FLAG_ANNOUNCE, 1, ip);
+    heard_run(PT_DISCOVERY_FLAG_ANNOUNCE, 2, ip);    /* it restarted */
+    heard_run(PT_DISCOVERY_FLAG_LEAVE, 1, ip);
+    CHECK(g_ctx->peer_count == 1,
+          "the leave of an earlier run is ignored");
+    heard_run(PT_DISCOVERY_FLAG_LEAVE, 2, ip);
+    CHECK(g_ctx->peer_count == 0, "its own leave ends it");
+
+    /* the slot used again, by a caller nobody has heard announce */
+    g_ctx->peers[0].run = 1;
+    memset(&caller, 0, sizeof(caller));
+    p = pt_handle_incoming_connection(g_ctx, ip, &caller);
+    CHECK(p == &g_ctx->peers[0] && p->run == 0, "its run is not known");
+    heard_run(PT_DISCOVERY_FLAG_LEAVE, 2, ip);
+    CHECK(g_ctx->peer_count == 0, "so any leave of its address ends it");
     reset_all_peers();
 }
 
@@ -8539,6 +8588,7 @@ static void (*const g_tests[])(void) = {
     test_repeated_faults,
     test_failed_dials_reported,
     test_mesh_timer_after_wrap,
+    test_late_leave,
     test_stamps_after_wrap,
     test_app_dial_after_auto_mesh,
     test_held_dial_is_the_apps,

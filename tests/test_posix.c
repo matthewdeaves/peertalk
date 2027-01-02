@@ -1441,8 +1441,8 @@ static void on_caller(PT_Peer *peer, void *ud)
 
 static void test_announcement_first(void)
 {
-    static const unsigned char own[] = {'P','T','L','K',2,0,'b','o','b',0};
-    static const unsigned char other[] = {'P','T','L','K',2,0,
+    static const unsigned char own[] = {'P','T','L','K',3,0,1,'b','o','b',0};
+    static const unsigned char other[] = {'P','T','L','K',3,0,1,
                                           0,'z',0,'b','o','b',0};
     int c;
 

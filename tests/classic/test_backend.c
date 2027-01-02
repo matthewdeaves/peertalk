@@ -119,7 +119,7 @@ static size_t frame(unsigned char *out, unsigned char type,
 
 static void disc_pkt(unsigned long ip)
 {
-    static const unsigned char d[] = {'P','T','L','K',2,0,'h','i',0};
+    static const unsigned char d[] = {'P','T','L','K',3,0,1,'h','i',0};
     fake_udp(7353, d, sizeof(d), ip);
 }
 
@@ -232,7 +232,7 @@ static void t_overflow(void)
    still listen, and a peer no longer heard is still lost. */
 static void t_before_start(void)
 {
-    static const unsigned char d[] = {'P','T','L','K',2,0,'h','i',0};
+    static const unsigned char d[] = {'P','T','L','K',3,0,1,'h','i',0};
     setup();
     fake_udp(7353, d, sizeof(d), OTHER_IP);
     accept_one(PEER_IP);
@@ -321,7 +321,7 @@ static void t_backlog_then_close(void)
    start nor its remainder is taken for a packet. */
 static void t_oversize_datagram(void)
 {
-    static const unsigned char d[] = {'P','T','L','K',2,0,'h','i',0};
+    static const unsigned char d[] = {'P','T','L','K',3,0,1,'h','i',0};
     static unsigned char big[3009];
     memset(big, 'x', sizeof(big));
     memcpy(big, d, sizeof(d));
@@ -898,8 +898,8 @@ static void t_dial_reason(void)
 /* A dial is answered "full" and then reset: the app is told it is full. */
 static void t_full_then_reset(void)
 {
-    static const unsigned char full[] = {'P','T','L','K',2,
-                                         PT_DISCOVERY_FLAG_FULL,'h','i',0};
+    static const unsigned char full[] = {'P','T','L','K',3,
+                                         PT_DISCOVERY_FLAG_FULL,1,'h','i',0};
     PT_Peer *p;
     start();
     g_errs = 0;
@@ -1326,7 +1326,7 @@ static void t_connect_while_closing(void)
 
 static void leave_pkt(void)
 {
-    static const unsigned char d[] = {'P','T','L','K',2,1,'h','i',0};
+    static const unsigned char d[] = {'P','T','L','K',3,1,1,'h','i',0};
     fake_udp(7353, d, sizeof(d), PEER_IP);
 }
 
@@ -1387,7 +1387,7 @@ static int held_dial(void)
    is dialled at once. */
 static void t_leave_frees_slot(void)
 {
-    static const unsigned char leave[] = {'P','T','L','K',2,1,'h','i',0};
+    static const unsigned char leave[] = {'P','T','L','K',3,1,1,'h','i',0};
     static unsigned char msg[3000];
     int c;
 
@@ -3546,7 +3546,7 @@ static void t_udp_short_wait(void)
    then ends, and the next connection starts clean. */
 static void t_leave_then_end(void)
 {
-    static const unsigned char leave[] = {'P','T','L','K',2,1,'h','i',0};
+    static const unsigned char leave[] = {'P','T','L','K',3,1,1,'h','i',0};
     int c, orderly;
 
     start();
@@ -3573,7 +3573,7 @@ static int g_mid, g_mid_orderly;
 
 static void leave_and_close(void)
 {
-    static const unsigned char leave[] = {'P','T','L','K',2,1,'h','i',0};
+    static const unsigned char leave[] = {'P','T','L','K',3,1,1,'h','i',0};
     fake_udp(7353, leave, sizeof(leave), PEER_IP);
     fake_close(g_mid, g_mid_orderly);
 }
@@ -3625,7 +3625,7 @@ static void t_udp_flow(void)
 /* A datagram and a call that are waiting the moment a port is bound. */
 static void t_events_at_bind(void)
 {
-    static const unsigned char d[] = {'P','T','L','K',2,0,'h','i',0};
+    static const unsigned char d[] = {'P','T','L','K',3,0,1,'h','i',0};
     int c;
 
     fake_udp(7353, d, sizeof(d), OTHER_IP);
@@ -3737,7 +3737,7 @@ static void story_opens(void)
 
 static void story_ends(int c3)
 {
-    static const unsigned char leave[] = {'P','T','L','K',2,1,'h','i',0};
+    static const unsigned char leave[] = {'P','T','L','K',3,1,1,'h','i',0};
     static const unsigned char bad[] = {0xFF, 0xF0, MSG_R, 0, 1, 2};
 
     if (c3 >= 0 && !g_gone) fake_feed(c3, bad, sizeof(bad));

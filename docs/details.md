@@ -123,7 +123,7 @@ says how these were counted.
 | `PT_Poll` with nothing to do, no peers | 952 | 0.12 |
 | `PT_Poll` with nothing to do, one peer | 1,078 | 0.14 |
 | `PT_Poll` with nothing to do | 1,960 | 0.25 |
-| `PT_Poll` that sends eight keep-alives (every 2 s when idle) | 44,450 | 5.7 |
+| `PT_Poll` that sends eight keep-alives (every 2 s when idle) | 44,406 | 5.7 |
 | `PT_Poll` with one keep-alive in | 4,094 | 0.52 |
 | `PT_Send`, fast, 32 bytes | 2,514 | 0.32 |
 | `PT_Send`, reliable, 32 bytes | 4,874 | 0.62 |
@@ -142,9 +142,9 @@ times a second and polling every tick, takes this long in PeerTalk:
 | its longest poll | 3.3 |
 | a fast message out, 40 bytes, to one | 0.32 |
 | a reliable one out | 0.62 |
-| the longest join | 1.2 |
+| the longest join | 1.3 |
 | `PT_Disconnect` | 0.55 |
-| the poll that finds a peer gone silent | 5.3 |
+| the poll that finds a peer gone silent | 5.2 |
 | `PT_Shutdown` | 2.4 |
 
 What a game should do with this:
@@ -162,6 +162,8 @@ What a game should do with this:
 
 What to change in a program written for 2.0.0:
 
+- **Rebuild every program on the network.** The wire version is 3: 2.0.0 and
+  2.1.0 do not see each other, and each logs the other's version.
 - **A message that is too long** is `PT_ERR_TOO_LONG`. Code that looked for
   `PT_ERR_NO_ROOM` there must look for this instead.
 - **`PT_OnPeerDiscovered` runs once** for a machine, until `PT_OnPeerLost`. It no
