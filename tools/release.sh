@@ -76,6 +76,8 @@ for name in 68k-mactcp 68k-ot ppc-mactcp ppc-ot carbon; do
     cp "/tmp/classic/$name/libpeertalk.a" "/tmp/classic/$name/clog/libclog.a" \
         "/tmp/pkg/$name/"
 done
+# 68k Open Transport programs need these too.
+cp /tmp/classic/68k-ot/libot_slm_stubs.a /tmp/pkg/68k-ot/
 tar czf /out/libpeertalk-classic-mac.tar.gz -C /tmp/pkg .
 CLASSIC
 
@@ -90,6 +92,7 @@ previous=$(git -C "$repo" describe --tags --abbrev=0 "$tag^" 2>/dev/null || true
   (PeerTalk and clog, which it logs through) and the headers
 - \`libpeertalk-classic-mac.tar.gz\`: the same for classic Macs: 68k and
   PowerPC, MacTCP and Open Transport, and Carbon
+  (for 68k Open Transport, link \`libot_slm_stubs.a\` after Apple's libraries)
 - \`peertalk-sdk-source.tar.gz\`: everything needed for \`add_subdirectory()\`
   or FetchContent in CMake
 
