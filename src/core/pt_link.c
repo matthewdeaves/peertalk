@@ -108,7 +108,9 @@ int PT_IsClosing(const PT_Context *pub_ctx)
     const PT_LinkPool *pool;
     int i;
 
-    if (!ctx || !(pool = ctx->platform_ops->links)) return 0;
+    if (!ctx) return 0;
+    pool = ctx->platform_ops->links;
+    if (!pool) return 0;
     for (i = 0; i < pool->count; i++) {
         const PT_Link *link = pool->at(i);
 

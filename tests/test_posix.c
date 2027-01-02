@@ -1219,7 +1219,19 @@ static void test_wait(void)
     p->txq_len = 0;
 
     peer_out(p);
+    stop();
+}
 
+/* A wait ends too for what a link that is closing waits for. */
+static void test_wait_closing(void)
+{
+    PT_Peer_Internal *p;
+    int keys[2];
+    int can;
+    static char full[4096];
+
+    start();
+    p = &g_ctx->peers[0];
     tcp_pair(keys);
     closing_at_slot(1, keys[0], p);
     CHECK(slept(-1, 50, &can) >= 45, "a close with all sent waits");
@@ -1790,6 +1802,7 @@ int main(void)
     test_fd_held();
     test_send();
     test_wait();
+    test_wait_closing();
     test_read();
     test_disconnect();
     test_closing_send();

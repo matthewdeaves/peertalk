@@ -902,7 +902,7 @@ static int watch_unsent(const PT_Context_Internal *ctx, fd_set *rd,
     return maxfd;
 }
 
-int PT_Wait(PT_Context *context, int input, int ms)
+int PT_Wait(const PT_Context *context, int input, int ms)
 {
     const PT_Context_Internal *ctx = (const PT_Context_Internal *)context;
     fd_set rd, wr;
@@ -920,7 +920,7 @@ int PT_Wait(PT_Context *context, int input, int ms)
     if (input >= 0) watch_fd(input, &rd, &maxfd);
 
     tv.tv_sec = ms / 1000;
-    tv.tv_usec = (ms % 1000) * 1000;
+    tv.tv_usec = (ms % 1000) * 1000L;
     if (select(maxfd + 1, &rd, &wr, NULL, &tv) <= 0) return 0;
     return input >= 0 && FD_ISSET(input, &rd) ? 1 : 0;
 }

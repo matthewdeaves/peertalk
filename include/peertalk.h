@@ -407,7 +407,7 @@ void PT_Poll(PT_Context *ctx);
    later PeerTalk ends that sleep early when bytes arrive on a link or a link
    ends, so a long sleep does not hold a reliable message. Over MacTCP a
    caller and a fast message still wait for the sleep to end. */
-int PT_Wait(PT_Context *ctx, int input, int ms);
+int PT_Wait(const PT_Context *ctx, int input, int ms);
 
 /* ------------------------------------------------------------------ */
 /* Callback registration                                               */
