@@ -5206,7 +5206,7 @@ static void test_posix_parting_full_socket(void)
           memcmp(f.tail + 6, GOODBYE, 4) == 0, "message, then goodbye");
     CHECK(f.end == 1, "then an orderly end");
     close(sv[1]);
-    /* Mac OS X 10.7 brings the other end's close a moment later */
+    /* Mac OS X 10.7 and macOS 27 bring the other end's close a moment later */
     end = now_ms() + WAIT_MS;
     do {
         PT_Poll((PT_Context *)g_ctx);
