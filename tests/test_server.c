@@ -415,6 +415,7 @@ static void test_eight_contexts(void)
         CHECK(PT_Init(&pt[i], "server") == PT_OK, "one of eight");
     }
     CHECK(PT_Init(&pt[i], "server") == PT_ERR_NO_ROOM, "not a ninth");
+    CHECK(!PT_IsClosing(pt[0]), "nothing is on its way out");
     PT_Shutdown(pt[3]);
     CHECK(PT_Init(&pt[3], "server") == PT_OK, "a place given up is had");
     for (i = 0; i < PT_SERVER_CONTEXTS; i++) PT_Shutdown(pt[i]);

@@ -126,7 +126,15 @@ static int t_connect(int fd, const struct sockaddr *a, socklen_t len)
 static int t_accept(int fd, struct sockaddr *a, socklen_t *len)
 {
     if (failing(S_ACCEPT)) return -1;
-    if (t.accept_returns) return t.accept_returns;
+    if (t.accept_returns) {
+        /* with an address: a caller with none is hung up on anyway */
+        struct sockaddr_in *in = (struct sockaddr_in *)a;
+
+        memset(in, 0, sizeof(*in));
+        in->sin_family = AF_INET;
+        in->sin_addr.s_addr = inet_addr("10.0.0.9");
+        return t.accept_returns;
+    }
     if (t.accept_blind) {
         *len = 0;
         return accept(fd, NULL, NULL);
@@ -243,6 +251,7 @@ static int t_setsockopt(int fd, int level, int name, const void *v,
     if (level != SOL_SOCKET || name != SO_NOSIGPIPE)
         return setsockopt(fd, level, name, v, len);
     if (failing(S_NOSIGPIPE)) return -1;
+    if (*(const int *)v != 1) return -1;       /* asked for, not refused */
 #ifdef __APPLE__
     return setsockopt(fd, level, name, v, len);
 #else
@@ -563,6 +572,27 @@ static void test_fd_beyond_select(void)
     CHECK(PT_Init(&ctx, "x") == PT_ERR_INIT, "no sockets, no start");
     CHECK(t.closes == 0, "nothing to close");
     CHECK(fd_fits_select(FD_SETSIZE - 1) == 1, "the last number that fits");
+}
+
+/* The run number our announcements carry follows the clock and is never 0,
+   which means "not heard". */
+static void test_run_number(void)
+{
+    static const struct { time_t clock; unsigned char run; } at[] = {
+        { 0x104, 5 }, { 0xFF, 1 }         /* the second reads 0x100 */
+    };
+    PT_Context *ctx;
+    int i;
+
+    for (i = 0; i < 2; i++) {
+        t_reset();
+        t.clock = at[i].clock;
+        CHECK(PT_Init(&ctx, "x") == PT_OK, "start");
+        CHECK(((PT_Context_Internal *)ctx)->discovery_pkt[PT_DISCOVERY_RUN] ==
+              at[i].run, "the run number");
+        PT_Shutdown(ctx);
+    }
+    t_reset();
 }
 
 static void test_socket_setup(void)
@@ -1647,6 +1677,7 @@ int main(void)
     test_ports_taken();
     test_second_init();
     test_fd_beyond_select();
+    test_run_number();
     test_socket_setup();
     test_descriptor_zero();
     test_shutdown_closes_all();
