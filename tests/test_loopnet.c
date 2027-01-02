@@ -20,7 +20,9 @@ static char g_from[32];
 
 static void on_connected(PT_Peer *peer, void *ctx)
 {
-    PT_Send((PT_Context *)ctx, peer, PING, "ping", 4);
+    if (PT_Send((PT_Context *)ctx, peer, PING, "ping", 4) != PT_OK) {
+        fprintf(stderr, "ping not sent\n");
+    }
 }
 
 static void on_ping(PT_Peer *peer, unsigned char type, const void *data,
@@ -46,7 +48,7 @@ static int machine(int n, const char *other)
     PT_OnConnected(ctx, on_connected, ctx);
     PT_OnMessage(ctx, PING, on_ping, NULL);
     PT_EnableAutoMesh(ctx, 1);
-    PT_StartDiscovery(ctx);
+    if (PT_StartDiscovery(ctx) != PT_OK) return 1;
     while (time(NULL) < until && more > 0) {
         PT_Poll(ctx);
         if (g_done) more--;

@@ -75,7 +75,7 @@ static void on_discovered(PT_Peer *peer, void *data)
     (void)data;
     TEST_LOG("[DISCOVERED] %s", PT_GetPeerName(peer));
     if (g_connected) return;
-    PT_Connect(g_ctx, peer);
+    test_said("PT_Connect", PT_Connect(g_ctx, peer));
 }
 
 static void on_connected(PT_Peer *peer, void *data)

@@ -158,7 +158,9 @@ static void send_round(PT_Context *ctx)
         } else {
             g_refused++;    /* not queued: the same number goes next time */
         }
-        PT_Send(ctx, peer, MSG_FAST, "fast", 4);
+        if (PT_Send(ctx, peer, MSG_FAST, "fast", 4) != PT_OK) {
+            fprintf(stderr, "fast message not sent\n");
+        }
     }
 }
 

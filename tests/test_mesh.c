@@ -67,7 +67,7 @@ static void connect_all_discovered(void)
     int k;
     for (k = 0; k < pc; k++) {
         PT_Peer *pp = PT_GetPeer(g_ctx, k);
-        if (pp && should_dial(pp)) PT_Connect(g_ctx, pp);
+        if (pp && should_dial(pp)) test_said("PT_Connect", PT_Connect(g_ctx, pp));
     }
 }
 
@@ -101,7 +101,7 @@ static void on_discovered(PT_Peer *p, void *d)
        the burst must still be dialed, else a late-booting peer is never
        connected). Otherwise defer to the barrier burst in main(). */
     if (should_dial(p) && (g_conn_threshold == 0 || g_burst_done)) {
-        PT_Connect(g_ctx, p);
+        test_said("PT_Connect", PT_Connect(g_ctx, p));
     }
 }
 
@@ -126,7 +126,7 @@ static void on_disconnected(PT_Peer *p, PT_DisconnectReason r, void *d)
               g_disconnects);
     /* Retry: a permanent dead link will keep failing here; a transient
        drop will recover. Both are visible in the final report. */
-    if (should_dial(p)) PT_Connect(g_ctx, p);
+    if (should_dial(p)) test_said("PT_Connect", PT_Connect(g_ctx, p));
 }
 
 static void on_heartbeat(PT_Peer *p, unsigned char type,
@@ -207,7 +207,8 @@ int main(int argc, char **argv)
         if (now - last_hb >= 3) {
             char buf[48];
             sprintf(buf, "HB %s %d", g_name, seq++);
-            PT_Broadcast(g_ctx, HB_MSG, buf, strlen(buf));
+            test_said("PT_Broadcast",
+                      PT_Broadcast(g_ctx, HB_MSG, buf, strlen(buf)));
             last_hb = now;
         }
 

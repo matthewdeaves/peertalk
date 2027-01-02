@@ -179,7 +179,7 @@ int main(int argc, char **argv)
             } else if (test_time_sec() - g_stop_phase_start >= 5) {
                 PT_SetName(g_ctx, "Renamed");
                 TEST_LOG("Name changed to 'Renamed'");
-                PT_StartDiscovery(g_ctx);
+                test_said("PT_StartDiscovery", PT_StartDiscovery(g_ctx));
                 g_stop_phase_done = 1;
                 TEST_LOG("Discovery restarted");
             }

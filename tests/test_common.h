@@ -89,6 +89,12 @@ static void test_emit_log(int is_warn, const char *fmt, ...)
 #define TEST_LOG(fmt, ...)  test_emit_log(0, fmt, ##__VA_ARGS__)
 #define TEST_WARN(fmt, ...) test_emit_log(1, fmt, ##__VA_ARGS__)
 
+/* A call that says it did not work is written down. */
+static inline void test_said(const char *what, PT_Status st)
+{
+    if (st != PT_OK) TEST_WARN("%s: %s", what, PT_ErrorString(st));
+}
+
 /* A check that failed.  Every verdict requires none: a test must not print
    PASS after one of these. */
 #ifdef __GNUC__

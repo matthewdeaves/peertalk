@@ -83,7 +83,7 @@ static void on_discovered(PT_Peer *peer, void *data)
        judged on receiving it */
     if (!g_connected && !g_moves_done && PT_ShouldInitiate(g_ctx, peer)) {
         g_initiated = 1;
-        PT_Connect(g_ctx, peer);
+        test_said("PT_Connect", PT_Connect(g_ctx, peer));
     }
 }
 
