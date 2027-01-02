@@ -207,4 +207,6 @@ New:
 - **A loop that sleeps in `select`** can call `PT_Wait` instead (Linux and
   Mac OS X). It ends as soon as the network wants a `PT_Poll`.
 - **On a classic Mac with System 7 or later** a `WaitNextEvent` sleep now ends
-  early when bytes arrive or a link ends. Nothing to change.
+  early when bytes arrive or a link ends. Nothing to change. System 6 has no
+  such wake: keep the sleep short there. With 60 ticks for 10, the first
+  message after a quiet spell took 665 ms for 249 (median, emulated SE).
